@@ -8,12 +8,15 @@ function createDiagnosticsView(invoke) {
     const hours = byId("diag-hours");
     const warnings = byId("diag-warnings");
     const benign = byId("diag-benign");
+    const collapseBursts = byId("diag-collapse-bursts");
+    const benignRulesChip = byId("diag-benign-rules-chip");
     const solved = byId("diag-solved");
     const channel = byId("diag-channel");
     const level = byId("diag-level");
     const search = byId("diag-search");
     const status = byId("diag-status");
     const refresh = byId("diag-refresh");
+    const copyBriefButton = byId("diag-copy-brief");
     const exportButton = byId("diag-export");
     const liveButton = byId("diag-live");
     const restoreAllBtn = byId("diag-restore-all");
@@ -42,6 +45,103 @@ function createDiagnosticsView(invoke) {
     let sortDir = -1;
     let lastShownEvents = [];
     const dismissedFindings = new Set();
+    const expandedBursts = new Set();
+    const BENIGN_STORAGE_KEY = "cw.diagx.benignRules.v1";
+    const userBenignRules = new Set((() => {
+        try { return JSON.parse(localStorage.getItem(BENIGN_STORAGE_KEY) || "[]"); }
+        catch { return []; }
+    })());
+
+    const ruleKey = (event) => `${String(event.provider || "").toLowerCase()}|${event.event_id}`;
+    const isEffectiveBenign = (event) => Boolean(event?.benign || userBenignRules.has(ruleKey(event)));
+    function saveUserBenignRules() {
+        try { localStorage.setItem(BENIGN_STORAGE_KEY, JSON.stringify([...userBenignRules])); } catch { /* ignore */ }
+        if (benignRulesChip) {
+            benignRulesChip.hidden = userBenignRules.size === 0;
+            if (userBenignRules.size) benignRulesChip.textContent = `Custom Benign (${userBenignRules.size}) ✕`;
+        }
+    }
+    function toggleUserBenignRule(event) {
+        const key = ruleKey(event);
+        const added = !userBenignRules.has(key);
+        if (added) userBenignRules.add(key);
+        else userBenignRules.delete(key);
+        saveUserBenignRules();
+        if (report) {
+            renderSummary();
+            renderEvents();
+            if (selected) inspect(selected);
+        }
+        window.showToast?.(
+            added ? `Marked ${title(event)} as always benign` : `Removed custom benign rule for ${title(event)}`,
+            "ok",
+            2600
+        );
+    }
+    saveUserBenignRules();
+
+    function redactText(str) {
+        return String(str || "")
+            .replace(/\\Users\\[^\\\s"']+/gi, "\\Users\\<user>")
+            .replace(/\b(?!127\.0\.0\.1\b)(?:\d{1,3}\.){3}\d{1,3}\b/g, "<ip>");
+    }
+
+    function parseCrashFields(event) {
+        const msg = String(event?.message || "");
+        const app = msg.match(/Faulting application name:\s*([^,\r\n]+)/i)?.[1]?.trim() || "";
+        const mod = msg.match(/Faulting module name:\s*([^,\r\n]+)/i)?.[1]?.trim() || "";
+        const exc = msg.match(/Exception code:\s*(0x[0-9a-fA-F]+)/i)?.[1]?.trim() || "";
+        return (app || mod || exc) ? { app, mod, exc } : null;
+    }
+
+    function parseServiceName(event) {
+        const msg = String(event?.message || "");
+        return msg.match(/waiting for the (.+?) service/i)?.[1]?.trim()
+            || msg.match(/The (.+?) service (?:terminated|failed|hung|entered)/i)?.[1]?.trim()
+            || "";
+    }
+
+    async function copyCompactSupportBrief() {
+        if (!report) return;
+        const liveScore = computeLiveScore();
+        const lines = [
+            `### RustCoreWatch · UltimaDiagX Support Brief`,
+            `- **Window:** Last ${report.hours}h · **Health:** ${liveScore.score ?? "—"} (${liveScore.grade})`,
+            `- **Counts:** ${liveScore.crit} critical · ${liveScore.err} errors · ${liveScore.warn} warnings · ${liveScore.benignCount} benign · ${liveScore.solvedCount} solved`
+        ];
+        if (report.crash_brief) {
+            lines.push(`- **Crash Brief:** ${report.crash_brief.headline} (${report.crash_brief.evidence_strength} evidence) — ${report.crash_brief.culprit}`);
+        }
+        const openErrs = new Map();
+        for (const ev of report.events) {
+            if (ev.level > 2 || isEffectiveBenign(ev) || marks.has(signature(ev.key))) continue;
+            const k = `${ev.provider} · ${ev.event_id}`;
+            const cur = openErrs.get(k) || { ev, count: 0 };
+            cur.count += 1;
+            openErrs.set(k, cur);
+        }
+        if (openErrs.size) {
+            lines.push("", "**Top Open Errors:**");
+            for (const [k, { ev, count }] of [...openErrs.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 6)) {
+                const crash = parseCrashFields(ev);
+                const extra = crash ? ` (${crash.app || "app"} → ${crash.mod || "module"} ${crash.exc || ""})`.trim() : "";
+                lines.push(`- \`${k}\` ×${count} [${ev.subsystem || ev.category}]${extra ? " " + extra : ""}`);
+            }
+        }
+        if (report.dumps?.length) {
+            lines.push("", "**Crash Dumps:**");
+            for (const d of report.dumps.slice(0, 4)) {
+                lines.push(`- \`${redactText(d.path)}\` (${d.stop_code || d.stop_hex || d.kind})`);
+            }
+        }
+        if (report.recent_changes?.length) {
+            lines.push("", "**Recent Driver / Update Changes:**");
+            for (const ch of report.recent_changes.slice(0, 4)) {
+                lines.push(`- [${ch.kind}] ${shortTime(ch.time_ms)} — ${redactText(ch.title)}`);
+            }
+        }
+        await copyText(lines.join("\n"), "Compact redacted Support Brief copied");
+    }
 
     const signature = (key) => `${key.channel}|${key.record}|${key.time_ms}`;
     const title = (event) => `${event.provider} · ${event.event_id}`;
@@ -200,6 +300,17 @@ function createDiagnosticsView(invoke) {
             fixEl.hidden = !event.recommended_fix;
             fixEl.textContent = event.recommended_fix ? `💡 Recommended Fix: ${event.recommended_fix}` : "";
         }
+        const parsedEl = byId("diag-detail-parsed");
+        const crash = parseCrashFields(event);
+        if (parsedEl) {
+            parsedEl.hidden = !crash;
+            parsedEl.replaceChildren();
+            if (crash) {
+                if (crash.app) parsedEl.append(element("span", "diag-pill diag-crit", `App: ${crash.app}`));
+                if (crash.mod) parsedEl.append(element("span", "diag-pill diag-warn", `Module: ${crash.mod}`));
+                if (crash.exc) parsedEl.append(element("span", "diag-pill diag-neutral", `Code: ${crash.exc}`));
+            }
+        }
         const codesEl = byId("diag-detail-codes");
         if (codesEl) {
             const codes = event.extracted_codes || [];
@@ -210,6 +321,52 @@ function createDiagnosticsView(invoke) {
                 btn.title = `Translate ${hex} in Windows Code Translator`;
                 return btn;
             }));
+        }
+        const jumpsEl = byId("diag-detail-jumps");
+        if (jumpsEl) {
+            const btns = [];
+            const provLow = String(event.provider || "").toLowerCase();
+            if (provLow.includes("service control manager")) {
+                const svc = parseServiceName(event);
+                const btn = actionButton(svc ? `🛠 Inspect Service (${svc.slice(0, 28)})` : "🛠 Open Windows Services", () => {
+                    void Promise.resolve(window.cwApp?.selectView?.("tasks", { pane: "service" })).then(() => {
+                        const sInput = byId("tasks-search");
+                        if (sInput && svc) { sInput.value = svc; sInput.dispatchEvent(new Event("input", { bubbles: true })); }
+                    });
+                });
+                btn.className = "console-clear-btn btn-accent-action";
+                btns.push(btn);
+            }
+            if (crash) {
+                const sigBtn = actionButton("📋 Copy Crash Signature", () => void copyText(`${crash.app} | ${crash.mod} | ${crash.exc} (${title(event)})`, "Crash signature copied"));
+                sigBtn.className = "console-clear-btn";
+                btns.push(sigBtn);
+                const dumpHit = (report?.dumps || []).find((d) => crash.app && d.path.toLowerCase().includes(crash.app.toLowerCase()));
+                if (dumpHit) {
+                    const dumpBtn = actionButton("📂 Reveal Crash Dump", () => void invoke("diagnostics_open_dump", { path: dumpHit.path }).catch((e) => { status.textContent = String(e); }));
+                    dumpBtn.className = "console-clear-btn btn-accent-action";
+                    btns.push(dumpBtn);
+                }
+            }
+            if (/kernel-pnp|e2fnexpress|netwtw|nvlddmkm|amdkmdag|stornvme|storahci|display/i.test(provLow)) {
+                const devHint = provLow.includes("nvlddmkm") ? "nvidia"
+                    : provLow.includes("amdkmdag") ? "amd"
+                    : provLow.includes("netwtw") || provLow.includes("e2fnexpress") ? "intel" : "";
+                const devBtn = actionButton("🧩 Inspect in Devices & Drivers", () => {
+                    void Promise.resolve(window.cwApp?.selectView?.("devices")).then(() => {
+                        const dInput = byId("devices-search");
+                        if (dInput && devHint) { dInput.value = devHint; dInput.dispatchEvent(new Event("input", { bubbles: true })); }
+                    });
+                });
+                devBtn.className = "console-clear-btn";
+                btns.push(devBtn);
+            }
+            const isMuted = userBenignRules.has(ruleKey(event));
+            const muteBtn = actionButton(isMuted ? "🔊 Remove Benign Rule" : "🔇 Always Benign", () => toggleUserBenignRule(event));
+            muteBtn.className = "console-clear-btn";
+            btns.push(muteBtn);
+            jumpsEl.hidden = !btns.length;
+            jumpsEl.replaceChildren(...btns);
         }
         show("diag-detail-message", event.message ?? "Windows has no formatted message for this event.");
         mark.textContent = marks.has(sig) ? "Restore Event" : "Mark Solved";
@@ -223,7 +380,7 @@ function createDiagnosticsView(invoke) {
         let hasWhea = false, hasStorage = false;
         for (const ev of report.events) {
             if (marks.has(signature(ev.key))) { solvedCount++; continue; }
-            if (ev.benign) { benignCount++; continue; }
+            if (isEffectiveBenign(ev)) { benignCount++; continue; }
             if (ev.level === 1) crit++;
             else if (ev.level === 2) err++;
             else if (ev.level === 3) warn++;
@@ -632,6 +789,30 @@ function createDiagnosticsView(invoke) {
         }) : [element("li", "", "No accessible crash dumps found.")];
         byId("diag-dumps").replaceChildren(...dumpItems);
 
+        const changesList = byId("diag-changes");
+        if (changesList) {
+            const changes = report.recent_changes || [];
+            const changeItems = changes.length ? changes.map((ch) => {
+                const li = element("li", "");
+                const badge = element("span", "diag-change-kind", ch.kind);
+                const btn = actionButton(`${shortTime(ch.time_ms)} · ${ch.title}`, () => {
+                    nearbyCenterMs = ch.time_ms;
+                    bucketFilter = null;
+                    subsystemFilter = "";
+                    channel.value = "";
+                    level.value = "";
+                    renderHistogram();
+                    renderMatrix();
+                    renderEvents();
+                });
+                btn.className = "diag-event-link";
+                btn.title = `${ch.detail || ch.title} — Click to filter events within ±5m of this change`;
+                li.append(badge, btn);
+                return li;
+            }) : [element("li", "", "No driver, Windows Update, or app installs recorded in this window.")];
+            changesList.replaceChildren(...changeItems);
+        }
+
         const choice = channel.value;
         channel.replaceChildren(new Option("All channels", ""), ...report.channels.map((entry) => new Option(entry.name, entry.name)));
         channel.value = choice;
@@ -714,6 +895,13 @@ function createDiagnosticsView(invoke) {
                 id: "filter-id",
                 name: `🔎 Filter by Event ID (${event.event_id})`,
                 run: () => { search.value = String(event.event_id); renderEvents(); }
+            },
+            {
+                id: "toggle-benign-rule",
+                name: userBenignRules.has(ruleKey(event))
+                    ? `🔊 Remove Custom Benign Rule (${event.provider} · ${event.event_id})`
+                    : `🔇 Always Treat as Benign (${event.provider} · ${event.event_id})`,
+                run: () => toggleUserBenignRule(event)
             }
         );
         for (const hex of (event.extracted_codes || []).slice(0, 2)) {
@@ -755,7 +943,7 @@ function createDiagnosticsView(invoke) {
         const query = search.value.trim().toLowerCase();
         const shown = report.events.filter((event) => {
             if (!solved.checked && marks.has(signature(event.key))) return false;
-            if (benign.checked && event.benign) return false;
+            if (benign.checked && isEffectiveBenign(event)) return false;
             if (channel.value && channel.value !== event.key.channel) return false;
             if (level.value && Number(level.value) !== event.level) return false;
             if (subsystemFilter && (event.subsystem || event.category) !== subsystemFilter) return false;
@@ -774,7 +962,28 @@ function createDiagnosticsView(invoke) {
         });
         lastShownEvents = shown;
         const selectedSig = selected ? signature(selected.key) : null;
-        eventRows.replaceChildren(...shown.map((event) => {
+
+        // Collapse consecutive identical Provider + EventID + Level bursts within 60s when enabled
+        const displayEntries = [];
+        const doCollapse = Boolean(collapseBursts?.checked) && sortKey === "time";
+        if (doCollapse) {
+            for (const ev of shown) {
+                const prev = displayEntries[displayEntries.length - 1];
+                if (prev
+                    && prev.lead.provider === ev.provider
+                    && prev.lead.event_id === ev.event_id
+                    && prev.lead.level === ev.level
+                    && Math.abs(prev.lead.key.time_ms - ev.key.time_ms) <= 60_000) {
+                    prev.items.push(ev);
+                } else {
+                    displayEntries.push({ lead: ev, items: [ev] });
+                }
+            }
+        } else {
+            for (const ev of shown) displayEntries.push({ lead: ev, items: [ev] });
+        }
+
+        const buildEventTr = (event, burstCount = 1, burstKey = "") => {
             const sig = signature(event.key);
             const cls = [marks.has(sig) ? "diag-solved" : "", selectedSig === sig ? "is-selected" : ""].filter(Boolean).join(" ");
             const tr = element("tr", cls);
@@ -797,6 +1006,17 @@ function createDiagnosticsView(invoke) {
             const chPill = element("span", "diag-channel-pill", shortChannel(event.key.channel));
             chPill.title = event.key.channel;
             eventHead.append(eventButton, chPill);
+            if (burstCount > 1 && burstKey) {
+                const isExp = expandedBursts.has(burstKey);
+                const burstBtn = actionButton(isExp ? `▾ ×${burstCount} burst` : `▸ ×${burstCount} burst`, () => {
+                    if (expandedBursts.has(burstKey)) expandedBursts.delete(burstKey);
+                    else expandedBursts.add(burstKey);
+                    renderEvents();
+                });
+                burstBtn.className = "diag-burst-pill";
+                burstBtn.title = isExp ? "Collapse burst" : `Expand all ${burstCount} identical events in this 60s burst`;
+                eventHead.append(burstBtn);
+            }
             const previewText = eventPreview(event);
             const snippet = element("span", "diag-event-snippet", previewText);
             if (previewText) snippet.title = previewText;
@@ -807,9 +1027,24 @@ function createDiagnosticsView(invoke) {
                 bindContextMenu(tr, `${title(event)} actions`, () => buildEventContextMenu(event));
             }
             return tr;
-        }));
+        };
+
+        const rowNodes = [];
+        for (const entry of displayEntries) {
+            const bKey = entry.items.length > 1
+                ? `${entry.lead.provider}|${entry.lead.event_id}|${entry.lead.key.time_ms}`
+                : "";
+            rowNodes.push(buildEventTr(entry.lead, entry.items.length, bKey));
+            if (bKey && expandedBursts.has(bKey)) {
+                for (const child of entry.items.slice(1)) {
+                    rowNodes.push(buildEventTr(child, 1, ""));
+                }
+            }
+        }
+        eventRows.replaceChildren(...rowNodes);
         if (scroll) scroll.scrollTop = scrollTop;
-        status.textContent = `${shown.length} of ${report.events.length} events · Scanned ${time(report.time_ms)} · Right-click any row or tile to solve, filter, or copy`;
+        const collapsedNote = doCollapse && displayEntries.length < shown.length ? ` (${displayEntries.length} rows collapsed)` : "";
+        status.textContent = `${shown.length} of ${report.events.length} events${collapsedNote} · Scanned ${time(report.time_ms)} · Click any row to inspect · Right-click to solve, mute, or copy`;
     }
 
     function bindPanelContextMenus() {
@@ -876,6 +1111,7 @@ function createDiagnosticsView(invoke) {
             report = frame.report;
             setMarks(frame.dismissed);
             exportButton.disabled = false;
+            if (copyBriefButton) copyBriefButton.disabled = false;
             renderSummary();
             renderEvents();
         }).catch((error) => { status.textContent = String(error); }).finally(() => {
@@ -902,9 +1138,17 @@ function createDiagnosticsView(invoke) {
     }
 
     for (const input of [hours, warnings]) input.addEventListener("change", scan);
-    for (const input of [level, channel, benign, solved]) input.addEventListener("change", () => {
+    for (const input of [level, channel, benign, solved, collapseBursts].filter(Boolean)) input.addEventListener("change", () => {
         renderCrashBrief();
         renderEvents();
+    });
+    copyBriefButton?.addEventListener("click", () => void copyCompactSupportBrief());
+    benignRulesChip?.addEventListener("click", async () => {
+        if (!userBenignRules.size) return;
+        if (!(await confirmDashboardAction("Clear Custom Benign Rules?", `Remove all ${userBenignRules.size} custom benign Provider + Event ID rule(s)?`, "Clear Rules"))) return;
+        userBenignRules.clear();
+        saveUserBenignRules();
+        if (report) { renderSummary(); renderEvents(); if (selected) inspect(selected); }
     });
     search.addEventListener("input", renderEvents);
     refresh.addEventListener("click", scan);

@@ -770,6 +770,7 @@
                 <button type="button" id="diag-open-ev" class="console-clear-btn" title="Open Windows Event Viewer" data-abbr="Event Viewer|EvtVwr|EV">Event Viewer</button>
                 <button type="button" id="diag-open-rel" class="console-clear-btn" title="Open Windows Reliability Monitor" data-abbr="Reliability Mon|Reliability|Rel">Reliability Mon</button>
                 <button type="button" id="diag-live" class="console-clear-btn console-live-btn" aria-pressed="false" title="Toggle Live Watch: auto-refresh Windows Event Logs every 5 seconds"><span class="console-live-dot" aria-hidden="true"></span><span id="diag-live-label" data-abbr="Live Watch: OFF|Live: OFF|OFF">Live Watch: OFF</span></button>
+                <button type="button" id="diag-copy-brief" class="console-clear-btn" disabled title="Copy compact redacted diagnostic summary for GitHub / Discord / forums" data-abbr="Support Brief|Brief">📋 Support Brief</button>
                 <button type="button" id="diag-export" class="console-clear-btn" disabled title="Left-click: Export full report · Right-click header: Export redacted report" data-abbr="Export Report|Export|Exp">Export Report</button>
                 <button type="button" id="diag-refresh" class="console-clear-btn btn-accent-action" data-abbr="Run Scan|Scan">Run Scan</button>
             </div>
@@ -778,7 +779,9 @@
             <label>Window <select id="diag-hours" class="tab-sort-select"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option></select></label>
             <label><input type="checkbox" id="diag-warnings" checked> Include warnings</label>
             <label><input type="checkbox" id="diag-benign" checked> Hide known benign events</label>
+            <label><input type="checkbox" id="diag-collapse-bursts" checked> Collapse bursts</label>
             <label><input type="checkbox" id="diag-solved"> Show solved</label>
+            <button type="button" id="diag-benign-rules-chip" class="filter-pill" hidden title="Click to manage or reset your custom benign rules"></button>
             <button type="button" id="diag-restore-all" class="console-clear-btn" hidden>↩ Restore All Solved</button>
             <button type="button" id="diag-nearby-chip" class="filter-pill active" hidden title="Clear ±5 min correlation window"></button>
             <button type="button" id="diag-subsys-chip" class="filter-pill active" hidden title="Clear subsystem filter"></button>
@@ -800,6 +803,7 @@
             <details><summary>Channel coverage</summary><ul id="diag-channels"></ul></details>
             <details><summary>Recurring events</summary><ul id="diag-recurring"></ul></details>
             <details><summary>Crash dumps</summary><ul id="diag-dumps"></ul></details>
+            <details id="diag-changes-details"><summary>What Changed? (Drivers &amp; Updates)</summary><ul id="diag-changes"></ul></details>
             <details id="diag-code-details"><summary>Windows code translator</summary><form id="diag-code-form" class="panel-actions"><input id="diag-code-input" class="tab-search-input" aria-label="Hex or decimal Windows error code" placeholder="0x80070005, 0x00000124, or 5" maxlength="24" required><button type="submit" class="console-clear-btn">Translate</button></form><output id="diag-code-result" role="status"></output><p id="diag-code-fix" class="diag-fix-box" hidden></p></details>
         </div>
         <div class="diag-controls diag-filters">
@@ -815,8 +819,10 @@
                 <p id="diag-detail-facts"></p>
                 <p id="diag-detail-summary"></p>
                 <p id="diag-detail-fix" class="diag-fix-box" hidden></p>
+                <div id="diag-detail-parsed" class="panel-actions" hidden></div>
                 <div id="diag-detail-codes" class="panel-actions" hidden></div>
                 <pre id="diag-detail-message"></pre>
+                <div id="diag-detail-jumps" class="panel-actions" hidden></div>
                 <div class="panel-actions">
                     <button type="button" id="diag-detail-nearby" class="console-clear-btn" title="Show events within ±5 minutes">🕐 Nearby (±5m)</button>
                     <button type="button" id="diag-detail-copy" class="console-clear-btn">Copy Event</button>

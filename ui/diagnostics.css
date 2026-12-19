@@ -104,6 +104,21 @@
     border-radius: 999px; border: 1px solid var(--cw-border);
     background: rgba(var(--cw-bg-inset-rgb), 0.72); color: var(--cw-text-muted);
 }
+.diag-burst-pill {
+    flex-shrink: 0; font-size: calc(9.5px * var(--cw-font-scale, 1)); font-weight: 700;
+    padding: 1px 7px; border-radius: 999px;
+    border: 1px solid var(--cw-accent-soft);
+    background: color-mix(in srgb, var(--cw-accent) 22%, transparent);
+    color: var(--cw-accent-soft); cursor: pointer;
+}
+.diag-burst-pill:hover {
+    background: color-mix(in srgb, var(--cw-accent) 34%, transparent);
+}
+.diag-change-kind {
+    display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 3px;
+    font-size: calc(9.5px * var(--cw-font-scale, 1)); font-weight: 700;
+    background: rgba(var(--cw-accent-rgb, 56, 139, 198), 0.2); color: var(--cw-accent-soft);
+}
 .diag-event-snippet {
     display: block; margin-top: 2px; font-size: calc(10.5px * var(--cw-font-scale, 1));
     color: var(--cw-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
