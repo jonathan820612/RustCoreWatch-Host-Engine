@@ -1147,7 +1147,7 @@ function createGamepadLab(invoke) {
             if (gdFilter !== "all" && dev.category !== gdFilter) return false;
             return !q || dev.name.toLowerCase().includes(q) || dev.manufacturer.toLowerCase().includes(q) || dev.connection.toLowerCase().includes(q);
         });
-        show("gd-status", `Showing ${filtered.length} of ${d.total} Bluetooth & connected devices (${adapters.length} Bluetooth radio${adapters.length === 1 ? "" : "s"}).`);
+        show("gd-status", `Showing ${filtered.length} of ${d.total} Bluetooth device${d.total === 1 ? "" : "s"} (${adapters.length} Bluetooth radio${adapters.length === 1 ? "" : "s"}).`);
         grid.replaceChildren();
         if (!filtered.length) {
             grid.append(el("div", "mod-card", "No matching controllers, wireless earbuds, phones, or gaming peripherals found. Click Refresh after pairing or plugging in a device."));

@@ -1,10 +1,13 @@
 use crate::{dashboard_actions, secrets};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
+    io::{Read, Seek, SeekFrom},
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
+    process::Command,
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -81,6 +84,73 @@ pub enum OrganizerAction {
         skip_duplicates: bool,
     },
     UndoLast,
+    ScanDuplicates {
+        source: String,
+        #[serde(default = "default_true")]
+        recursive: bool,
+        #[serde(default)]
+        min_bytes: u64,
+    },
+    PreviewFile {
+        path: String,
+    },
+    RecycleDuplicates {
+        paths: Vec<String>,
+    },
+    RevealFile {
+        path: String,
+    },
+    OpenFile {
+        path: String,
+    },
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateFileEntry {
+    pub path: String,
+    pub file_name: String,
+    pub parent_dir: String,
+    pub extension: String,
+    pub size: u64,
+    pub modified_ms: u64,
+    pub created_ms: u64,
+    pub is_image: bool,
+    pub is_text: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateGroup {
+    pub hash: String,
+    pub size: u64,
+    pub reclaimable_bytes: u64,
+    pub files: Vec<DuplicateFileEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateScanReport {
+    pub scanned_dir: String,
+    pub scanned_files: usize,
+    pub group_count: usize,
+    pub duplicate_file_count: usize,
+    pub reclaimable_bytes: u64,
+    pub groups: Vec<DuplicateGroup>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilePreviewData {
+    pub path: String,
+    pub kind: String,
+    pub text_snippet: Option<String>,
+    pub image_data_url: Option<String>,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -88,6 +158,10 @@ pub enum OrganizerAction {
 pub struct OrganizerResult {
     pub state: OrganizerState,
     pub moves: Vec<PlannedMove>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duplicates: Option<DuplicateScanReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_preview: Option<FilePreviewData>,
     pub message: String,
 }
 
@@ -267,6 +341,8 @@ impl OrganizerManager {
                 Ok(OrganizerResult {
                     state: self.snapshot(),
                     moves: Vec::new(),
+                    duplicates: None,
+                    file_preview: None,
                     message: format!("Saved rule '{}'.", rule.name),
                 })
             }
@@ -284,6 +360,8 @@ impl OrganizerManager {
                 Ok(OrganizerResult {
                     state: self.snapshot(),
                     moves: Vec::new(),
+                    duplicates: None,
+                    file_preview: None,
                     message: if enabled {
                         "Enabled rule."
                     } else {
@@ -302,6 +380,8 @@ impl OrganizerManager {
                 Ok(OrganizerResult {
                     state: self.snapshot(),
                     moves: Vec::new(),
+                    duplicates: None,
+                    file_preview: None,
                     message: "Deleted rule.".into(),
                 })
             }
@@ -312,6 +392,8 @@ impl OrganizerManager {
                 Ok(OrganizerResult {
                     state: self.snapshot(),
                     moves: Vec::new(),
+                    duplicates: None,
+                    file_preview: None,
                     message: "Restored default file organizer rules.".into(),
                 })
             }
@@ -336,6 +418,8 @@ impl OrganizerManager {
                 Ok(OrganizerResult {
                     state: self.snapshot(),
                     moves,
+                    duplicates: None,
+                    file_preview: None,
                     message: msg,
                 })
             }
@@ -409,6 +493,8 @@ impl OrganizerManager {
                 Ok(OrganizerResult {
                     state: self.snapshot(),
                     moves: completed,
+                    duplicates: None,
+                    file_preview: None,
                     message: msg,
                 })
             }
@@ -446,7 +532,118 @@ impl OrganizerManager {
                 Ok(OrganizerResult {
                     state: self.snapshot(),
                     moves: Vec::new(),
+                    duplicates: None,
+                    file_preview: None,
                     message: format!("Undid last run: restored {restored} file(s)."),
+                })
+            }
+            OrganizerAction::ScanDuplicates {
+                source,
+                recursive,
+                min_bytes,
+            } => {
+                let report = scan_duplicates(Path::new(source.trim()), recursive, min_bytes)?;
+                let reclaim_mb = report.reclaimable_bytes as f64 / (1024.0 * 1024.0);
+                let msg = if report.group_count == 0 {
+                    format!(
+                        "Scanned {} file(s) — no duplicates found.",
+                        report.scanned_files
+                    )
+                } else {
+                    format!(
+                        "Found {} duplicate group(s) ({} extra copy/copies · {reclaim_mb:.2} MiB reclaimable) across {} scanned file(s).",
+                        report.group_count, report.duplicate_file_count, report.scanned_files
+                    )
+                };
+                Ok(OrganizerResult {
+                    state: self.snapshot(),
+                    moves: Vec::new(),
+                    duplicates: Some(report),
+                    file_preview: None,
+                    message: msg,
+                })
+            }
+            OrganizerAction::PreviewFile { path } => {
+                let preview = build_file_preview(Path::new(path.trim()))?;
+                Ok(OrganizerResult {
+                    state: self.snapshot(),
+                    moves: Vec::new(),
+                    duplicates: None,
+                    file_preview: Some(preview),
+                    message: "Loaded file preview.".into(),
+                })
+            }
+            OrganizerAction::RecycleDuplicates { paths } => {
+                if paths.is_empty() {
+                    return Err("Select at least one duplicate file to recycle.".into());
+                }
+                let mut recycled = 0usize;
+                let mut reclaimed = 0u64;
+                let mut errors = Vec::new();
+                for raw in paths {
+                    let p = Path::new(raw.trim());
+                    if dashboard_actions::is_protected_system_path(p) {
+                        errors.push(format!("Blocked protected path: {}", p.display()));
+                        continue;
+                    }
+                    let size = fs::symlink_metadata(p).map(|m| m.len()).unwrap_or(0);
+                    match dashboard_actions::recycle_path(p) {
+                        Ok(()) => {
+                            recycled += 1;
+                            reclaimed = reclaimed.saturating_add(size);
+                        }
+                        Err(e) => errors.push(format!("{}: {e}", p.display())),
+                    }
+                }
+                if recycled == 0 && !errors.is_empty() {
+                    return Err(errors.join(" | "));
+                }
+                let reclaimed_mb = reclaimed as f64 / (1024.0 * 1024.0);
+                let suffix = if errors.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({} skipped: {})", errors.len(), errors[0])
+                };
+                Ok(OrganizerResult {
+                    state: self.snapshot(),
+                    moves: Vec::new(),
+                    duplicates: None,
+                    file_preview: None,
+                    message: format!(
+                        "Moved {recycled} duplicate file(s) ({reclaimed_mb:.2} MiB) to Recycle Bin{suffix}."
+                    ),
+                })
+            }
+            OrganizerAction::RevealFile { path } => {
+                let p = Path::new(path.trim());
+                if !p.exists() {
+                    return Err("File no longer exists.".into());
+                }
+                let _ = Command::new("explorer.exe")
+                    .arg(format!("/select,{}", p.display()))
+                    .spawn()
+                    .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+                Ok(OrganizerResult {
+                    state: self.snapshot(),
+                    moves: Vec::new(),
+                    duplicates: None,
+                    file_preview: None,
+                    message: format!("Revealed {} in Explorer.", p.display()),
+                })
+            }
+            OrganizerAction::OpenFile { path } => {
+                let p = Path::new(path.trim());
+                if !p.is_file() {
+                    return Err("File no longer exists.".into());
+                }
+                let s = p.to_string_lossy().into_owned();
+                dashboard_actions::shell_open(&s, None, false)?;
+                Ok(OrganizerResult {
+                    state: self.snapshot(),
+                    moves: Vec::new(),
+                    duplicates: None,
+                    file_preview: None,
+                    message: format!("Opened {}.", p.display()),
                 })
             }
         }
@@ -634,9 +831,355 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn sys_time_ms(t: Result<SystemTime, std::io::Error>) -> u64 {
+    t.ok()
+        .and_then(|st| st.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn is_image_ext(ext: &str) -> bool {
+    matches!(ext, "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg")
+}
+
+fn is_text_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "txt"
+            | "md"
+            | "json"
+            | "toml"
+            | "yaml"
+            | "yml"
+            | "csv"
+            | "log"
+            | "rs"
+            | "js"
+            | "ts"
+            | "html"
+            | "css"
+            | "py"
+            | "ps1"
+            | "xml"
+            | "ini"
+            | "cfg"
+            | "bat"
+            | "sh"
+    )
+}
+
+fn hex_digest(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn quick_hash(path: &Path, size: u64) -> Option<String> {
+    const CHUNK: usize = 64 * 1024;
+    let mut f = fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; CHUNK.min(size as usize)];
+    let n = f.read(&mut buf).ok()?;
+    hasher.update(&buf[..n]);
+    if size > (CHUNK as u64) * 2 {
+        f.seek(SeekFrom::End(-(CHUNK as i64))).ok()?;
+        let mut tail = vec![0u8; CHUNK];
+        let m = f.read(&mut tail).ok()?;
+        hasher.update(&tail[..m]);
+    } else if size > CHUNK as u64 {
+        let rem = (size as usize).saturating_sub(n);
+        let mut tail = vec![0u8; rem];
+        let m = f.read(&mut tail).ok()?;
+        hasher.update(&tail[..m]);
+    }
+    Some(hex_digest(&hasher.finalize()))
+}
+
+fn full_hash(path: &Path) -> Option<String> {
+    let mut f = fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Some(hex_digest(&hasher.finalize()))
+}
+
+fn scan_duplicates(
+    source: &Path,
+    recursive: bool,
+    min_bytes: u64,
+) -> Result<DuplicateScanReport, String> {
+    if !source.is_dir() {
+        return Err(format!("Scan folder does not exist: {}", source.display()));
+    }
+    if dashboard_actions::is_protected_system_path(source) {
+        return Err(
+            "Refusing to scan a protected Windows system or profile root directory.".into(),
+        );
+    }
+
+    type CandidateFile = (PathBuf, u64, u64);
+    type HashBuckets = HashMap<(u64, String), Vec<CandidateFile>>;
+
+    const MAX_SCAN_FILES: usize = 50_000;
+    let floor = min_bytes.max(1); // skip 0-byte empty files
+    let mut by_size: HashMap<u64, Vec<CandidateFile>> = HashMap::new();
+    let mut scanned_files = 0usize;
+    let mut stack = vec![source.to_path_buf()];
+
+    while let Some(dir) = stack.pop() {
+        if scanned_files >= MAX_SCAN_FILES {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if scanned_files >= MAX_SCAN_FILES {
+                break;
+            }
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                if recursive
+                    && (meta.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))
+                        == 0
+                {
+                    stack.push(path);
+                }
+                continue;
+            }
+            if !meta.is_file() || should_skip_file(&path, &meta) {
+                continue;
+            }
+            scanned_files += 1;
+            let size = meta.len();
+            if size < floor {
+                continue;
+            }
+            by_size.entry(size).or_default().push((
+                path,
+                sys_time_ms(meta.modified()),
+                sys_time_ms(meta.created()),
+            ));
+        }
+    }
+
+    // Stage 2: partial hash for same-size buckets (len >= 2)
+    let mut by_quick: HashBuckets = HashMap::new();
+    for (size, items) in by_size {
+        if items.len() < 2 {
+            continue;
+        }
+        for (path, m_ms, c_ms) in items {
+            if let Some(qh) = quick_hash(&path, size) {
+                by_quick
+                    .entry((size, qh))
+                    .or_default()
+                    .push((path, m_ms, c_ms));
+            }
+        }
+    }
+
+    // Stage 3: full SHA-256 verification for files > 128 KiB
+    let mut by_full: HashBuckets = HashMap::new();
+    for ((size, qh), items) in by_quick {
+        if items.len() < 2 {
+            continue;
+        }
+        if size <= 128 * 1024 {
+            by_full.insert((size, qh), items);
+        } else {
+            for (path, m_ms, c_ms) in items {
+                if let Some(fh) = full_hash(&path) {
+                    by_full
+                        .entry((size, fh))
+                        .or_default()
+                        .push((path, m_ms, c_ms));
+                }
+            }
+        }
+    }
+
+    let mut groups = Vec::new();
+    let mut duplicate_file_count = 0usize;
+    let mut reclaimable_bytes = 0u64;
+
+    for ((size, hash), mut items) in by_full {
+        if items.len() < 2 {
+            continue;
+        }
+        items.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let extras = items.len().saturating_sub(1);
+        let group_reclaim = size.saturating_mul(extras as u64);
+        duplicate_file_count += extras;
+        reclaimable_bytes = reclaimable_bytes.saturating_add(group_reclaim);
+
+        let files = items
+            .into_iter()
+            .map(|(path, modified_ms, created_ms)| {
+                let file_name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_owned();
+                let parent_dir = path
+                    .parent()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let extension = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_ascii_lowercase())
+                    .unwrap_or_default();
+                DuplicateFileEntry {
+                    path: path.to_string_lossy().into_owned(),
+                    file_name,
+                    parent_dir,
+                    is_image: is_image_ext(&extension),
+                    is_text: is_text_ext(&extension),
+                    extension,
+                    size,
+                    modified_ms,
+                    created_ms,
+                }
+            })
+            .collect();
+
+        groups.push(DuplicateGroup {
+            hash,
+            size,
+            reclaimable_bytes: group_reclaim,
+            files,
+        });
+    }
+
+    groups.sort_by(|a, b| {
+        b.reclaimable_bytes
+            .cmp(&a.reclaimable_bytes)
+            .then_with(|| b.size.cmp(&a.size))
+    });
+
+    Ok(DuplicateScanReport {
+        scanned_dir: source.to_string_lossy().into_owned(),
+        scanned_files,
+        group_count: groups.len(),
+        duplicate_file_count,
+        reclaimable_bytes,
+        groups,
+    })
+}
+
+fn build_file_preview(path: &Path) -> Result<FilePreviewData, String> {
+    if !path.is_file() {
+        return Err("File does not exist.".into());
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let meta = fs::metadata(path).map_err(|e| format!("Cannot inspect file: {e}"))?;
+    let size = meta.len();
+
+    if is_image_ext(&ext) && size <= 8 * 1024 * 1024 {
+        let bytes = fs::read(path).map_err(|e| format!("Failed reading image: {e}"))?;
+        let mime = match ext.as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "webp" => "image/webp",
+            "gif" => "image/gif",
+            "bmp" => "image/bmp",
+            "svg" => "image/svg+xml",
+            _ => "application/octet-stream",
+        };
+        let b64 = secrets::base64_encode(&bytes);
+        return Ok(FilePreviewData {
+            path: path.to_string_lossy().into_owned(),
+            kind: "image".into(),
+            text_snippet: None,
+            image_data_url: Some(format!("data:{mime};base64,{b64}")),
+            truncated: false,
+        });
+    }
+
+    if is_text_ext(&ext) {
+        const MAX_TEXT: usize = 4096;
+        let mut f = fs::File::open(path).map_err(|e| format!("Failed reading text file: {e}"))?;
+        let mut buf = vec![0u8; MAX_TEXT.min(size as usize)];
+        let n = f.read(&mut buf).unwrap_or(0);
+        let snippet = String::from_utf8_lossy(&buf[..n]).into_owned();
+        return Ok(FilePreviewData {
+            path: path.to_string_lossy().into_owned(),
+            kind: "text".into(),
+            text_snippet: Some(snippet),
+            image_data_url: None,
+            truncated: size > MAX_TEXT as u64,
+        });
+    }
+
+    Ok(FilePreviewData {
+        path: path.to_string_lossy().into_owned(),
+        kind: "binary".into(),
+        text_snippet: None,
+        image_data_url: None,
+        truncated: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_duplicates_and_builds_previews() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let f1 = dir.path().join("notes.txt");
+        let f2 = sub.join("notes_copy.txt");
+        let unique = dir.path().join("other.txt");
+        fs::write(&f1, b"identical content for duplicate check").unwrap();
+        fs::write(&f2, b"identical content for duplicate check").unwrap();
+        fs::write(&unique, b"different content").unwrap();
+
+        let mgr = OrganizerManager::open(Some(dir.path()));
+        let res = mgr
+            .execute(OrganizerAction::ScanDuplicates {
+                source: dir.path().to_string_lossy().into_owned(),
+                recursive: true,
+                min_bytes: 1,
+            })
+            .unwrap();
+        let rep = res.duplicates.unwrap();
+        assert_eq!(rep.scanned_files, 3);
+        assert_eq!(rep.group_count, 1);
+        assert_eq!(rep.duplicate_file_count, 1);
+        assert_eq!(rep.groups[0].files.len(), 2);
+
+        let prev = mgr
+            .execute(OrganizerAction::PreviewFile {
+                path: f1.to_string_lossy().into_owned(),
+            })
+            .unwrap()
+            .file_preview
+            .unwrap();
+        assert_eq!(prev.kind, "text");
+        assert!(prev.text_snippet.unwrap().contains("identical content"));
+    }
 
     #[test]
     fn previews_applies_and_undoes_file_sorting() {

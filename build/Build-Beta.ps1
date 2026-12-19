@@ -2,14 +2,14 @@
 .SYNOPSIS
     Modern Beta release & modular installer build pipeline for RustCoreWatch.
     Runs the full 8-step verification & build pipeline:
-      1. Renders high-DPI Dark/Light installer artwork
-      2. Runs Anti-Cheat static audit, rustfmt --check, bundled UI JS check, and RustSec (cargo-audit)
-      3. Runs Clippy (-D warnings) and Rust unit tests (--locked)
-      4. Builds optimized Release binaries (locked deps)
-      5. Runs live GUI smoke tests (--smoke-test default, --narrow, --maximized)
-      6. Stages release directory (exe + optional agent/sensors + PawnIO)
-      7. Packages Portable.zip, compiles Inno Setup 6.7+ installer, and writes SHA-256 checksums
-      8. Runs Windows Defender behavioral + unexcluded MpCmdRun.exe scan & Event Log audit
+    1. Renders high-DPI Dark/Light installer artwork
+    2. Runs Anti-Cheat static audit, rustfmt --check, bundled UI JS check, and RustSec (cargo-audit)
+    3. Runs Clippy (-D warnings) and Rust unit tests (--locked)
+    4. Builds optimized Release binaries (locked deps)
+    5. Runs live GUI smoke tests (--smoke-test default, --narrow, --maximized)
+    6. Stages release directory (exe + optional agent/sensors + PawnIO)
+    7. Packages Portable.zip, compiles Inno Setup 6.7+ installer, and writes SHA-256 checksums
+    8. Runs Windows Defender behavioral + unexcluded MpCmdRun.exe scan & Event Log audit
 
 .EXAMPLE
     .\build\Build-Beta.ps1

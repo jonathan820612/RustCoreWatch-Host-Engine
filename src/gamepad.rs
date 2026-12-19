@@ -1963,46 +1963,33 @@ fn disable_gamepad_power_saving() -> Result<String, String> {
 }
 
 pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
-    // Run Bluetooth battery probe, audio endpoint enumeration, XInput poll, and filtered PnP WMI
-    // concurrently so Gaming & Wireless Device Manager loads in a fraction of the time!
-    let (bt_peripherals, bt_live_map, xslots, audio_res, pnp_rows) = thread::scope(|s| {
+    // Run Bluetooth battery probe, native Win32 Bluetooth query, audio endpoint enumeration,
+    // and Bluetooth PnP scan concurrently so Bluetooth Devices loads rapidly.
+    let (bt_peripherals, bt_live_map, audio_res, pnp_rows) = thread::scope(|s| {
         let h_bt = s.spawn(battery::bluetooth_peripherals_cached);
         let h_bt_live = s.spawn(query_bluetooth_devices_native);
-        let h_xi = s.spawn(poll_xinput_slots);
         let h_audio = s.spawn(devices::audio_devices);
         let h_pnp = s.spawn(|| {
-            crate::pnp_bus::pnp_entities_by_classes(
-                &[
-                    "HIDClass",
-                    "Bluetooth",
-                    "AudioEndpoint",
-                    "Mouse",
-                    "Keyboard",
-                    "WPD",
-                    "XboxComposite",
-                ],
-                false,
-            )
-            .into_iter()
-            .map(|e| {
-                (
-                    e.name,
-                    e.pnp_class,
-                    e.device_id,
-                    e.manufacturer,
-                    e.error_code,
-                )
-            })
-            .collect::<Vec<_>>()
+            crate::pnp_bus::pnp_entities_by_classes(&["Bluetooth", "HIDClass"], false)
+                .into_iter()
+                .map(|e| {
+                    (
+                        e.name,
+                        e.pnp_class,
+                        e.device_id,
+                        e.manufacturer,
+                        e.error_code,
+                    )
+                })
+                .collect::<Vec<_>>()
         });
         let bt = h_bt.join().unwrap_or_default();
         let bt_live = h_bt_live.join().unwrap_or_default();
-        let (_, xi) = h_xi.join().unwrap_or((None, Vec::new()));
         let aud = h_audio
             .join()
             .unwrap_or_else(|_| Err("Audio scan failed".into()));
         let pnp = h_pnp.join().unwrap_or_default();
-        (bt, bt_live, xi, aud, pnp)
+        (bt, bt_live, aud, pnp)
     });
 
     let mut devices_list: Vec<GamingWirelessDevice> = Vec::new();
@@ -2014,52 +2001,27 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
         bt_batteries.insert(p.name.to_ascii_lowercase(), p.battery_percent);
     }
 
-    // 1. Live XInput Controllers
-    for s in &xslots {
-        let name = format!("XInput Gamepad (Slot {})", s.slot + 1);
-        seen_names.insert(name.to_ascii_lowercase());
-        devices_list.push(GamingWirelessDevice {
-            id: format!("xinput-slot-{}", s.slot),
-            name,
-            category: "controller".into(),
-            connection: if s.battery_type == "Wired" {
-                "USB / XInput".into()
-            } else {
-                "Wireless / XInput".into()
-            },
-            status: format!("Connected · {}", s.battery_level),
-            manufacturer: "Microsoft XInput".into(),
-            battery_percent: s.battery_percent,
-            xinput_slot: Some(s.slot),
-            audio_endpoint_id: None,
-            is_default_audio: false,
-            bluetooth_address: None,
-            bluetooth_connected: None,
-            has_issue: s.battery_percent.is_some_and(|p| p <= 20),
-            issue_detail: s
-                .battery_percent
-                .filter(|&p| p <= 20)
-                .map(|p| format!("Controller battery low ({p}%).")),
-        });
-    }
-
-    // 2. Audio Endpoints (Earbuds, Headsets, Speakers — with 1-click Set Default Output!)
+    // 1. Bluetooth Audio Endpoints (Earbuds, Headsets, Speakers — with 1-click Set Default Output!)
     let mut audio_map: HashMap<String, (String, bool)> = HashMap::new();
     if let Ok(audio_list) = audio_res {
         for a in audio_list.outputs {
             let low = a.name.to_ascii_lowercase();
+            let bat = bt_batteries
+                .iter()
+                .find(|(k, _)| low.contains(k.as_str()) || k.contains(low.as_str()))
+                .map(|(_, v)| *v);
+            let bt_match = bt_live_map.values().find(|b| {
+                let bn = b.name.to_ascii_lowercase();
+                !bn.is_empty() && (low.contains(&bn) || bn.contains(low.as_str()))
+            });
+            let is_bt_audio = low.contains("bluetooth") || bat.is_some() || bt_match.is_some();
+            if !is_bt_audio {
+                continue;
+            }
             audio_map.insert(low.clone(), (a.id.clone(), a.default));
             if let Some(cat) = classify_device_category(&a.name, "AudioEndpoint", "")
                 && seen_names.insert(low.clone())
             {
-                let bat = bt_batteries
-                    .iter()
-                    .find(|(k, _)| low.contains(k.as_str()) || k.contains(low.as_str()))
-                    .map(|(_, v)| *v);
-                let bt_match = bt_live_map.values().find(|b| {
-                    let bn = b.name.to_ascii_lowercase();
-                    !bn.is_empty() && (low.contains(&bn) || bn.contains(low.as_str()))
-                });
                 let bt_addr = bt_match.map(|b| {
                     seen_macs.insert(b.address_hex.clone());
                     b.address_hex.clone()
@@ -2069,11 +2031,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
                     id: format!("audio-{}", a.id),
                     name: a.name,
                     category: cat.into(),
-                    connection: if low.contains("bluetooth") || bat.is_some() || bt_addr.is_some() {
-                        "Bluetooth Audio".into()
-                    } else {
-                        "Audio Output".into()
-                    },
+                    connection: "Bluetooth Audio".into(),
                     status: if a.default {
                         "Active Default Output".into()
                     } else {
@@ -2121,6 +2079,11 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
             });
             continue;
         }
+        // Strictly Bluetooth devices only (exclude USB/HID/WPD/System non-Bluetooth items)
+        let dev_upper = device_id.to_ascii_uppercase();
+        if !pnp_class.eq_ignore_ascii_case("Bluetooth") && !dev_upper.starts_with("BTH") {
+            continue;
+        }
         let Some(cat) = classify_device_category(name, pnp_class, device_id) else {
             continue;
         };
@@ -2136,15 +2099,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
         } else {
             format!("Driver Fault (Code {cm_err})")
         };
-        let connection = if device_id.to_ascii_uppercase().starts_with("BTH") {
-            "Bluetooth".into()
-        } else if device_id.to_ascii_uppercase().starts_with("USB")
-            || device_id.to_ascii_uppercase().starts_with("HID")
-        {
-            "USB / HID".into()
-        } else {
-            "System".into()
-        };
+        let connection: String = "Bluetooth".into();
         let bat = bt_batteries
             .iter()
             .find(|(k, _)| low.contains(k.as_str()) || k.contains(low.as_str()))

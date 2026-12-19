@@ -605,7 +605,9 @@ function createExtraModules(invoke) {
                 btn.addEventListener("click", () => {
                     const src = byId("org-source-input");
                     if (src) src.value = kf.path;
-                    show("org-status", `Selected source folder: ${kf.path}`);
+                    const dupeDir = byId("org-dupe-dir");
+                    if (dupeDir) dupeDir.value = kf.path;
+                    show("org-status", `Selected folder: ${kf.path}`);
                 });
                 chipsEl.append(btn);
             }
@@ -691,7 +693,7 @@ function createExtraModules(invoke) {
         if (!(await confirmDashboardAction("Reset Organizer Rules?", "Restore default file categorization rules?", "Reset"))) return;
         await runOrganizer({ kind: "reset_defaults" }, btn);
     });
-    for (const [btnId, inputId] of [["org-browse-src", "org-source-input"], ["org-browse-dst", "org-dest-input"]]) {
+    for (const [btnId, inputId] of [["org-browse-src", "org-source-input"], ["org-browse-dst", "org-dest-input"], ["org-dupe-browse", "org-dupe-dir"]]) {
         byId(btnId)?.addEventListener("click", (ev) => void withBusy("org-browse", ev.currentTarget, async () => {
             const cur = byId(inputId)?.value || "";
             const picked = await invoke("pick_folder", { initial: cur }).catch(() => null);
@@ -707,6 +709,290 @@ function createExtraModules(invoke) {
             rule: { id: "", name: f.name.value, folder: f.folder.value, extensions: f.extensions.value.split(",").map((s) => s.trim()).filter(Boolean), enabled: true }
         }, submitBtn);
         if (ok) f.reset();
+    });
+
+    // Duplicate Finder & Side-by-Side Comparison
+    let orgDupeReport = null;
+    let activeDupeHash = null;
+    const dupePreviewCache = new Map();
+
+    function setOrgTab(tab) {
+        const isDupes = tab === "dupes";
+        const sortPane = byId("org-pane-sort");
+        const dupesPane = byId("org-pane-dupes");
+        if (sortPane) sortPane.hidden = isDupes;
+        if (dupesPane) dupesPane.hidden = !isDupes;
+        byId("org-tab-sort")?.classList.toggle("active", !isDupes);
+        byId("org-tab-dupes")?.classList.toggle("active", isDupes);
+        byId("org-tab-sort")?.setAttribute("aria-selected", String(!isDupes));
+        byId("org-tab-dupes")?.setAttribute("aria-selected", String(isDupes));
+        if (isDupes) {
+            const dupeDir = byId("org-dupe-dir");
+            const src = byId("org-source-input");
+            if (dupeDir && !dupeDir.value && src?.value) dupeDir.value = src.value;
+        }
+    }
+    byId("org-subtabs")?.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("button[data-org-tab]");
+        if (btn) setOrgTab(btn.dataset.orgTab);
+    });
+
+    const fmtDateMs = (ms) => ms ? new Date(ms).toLocaleString() : "—";
+
+    async function loadFilePreviewInto(hostEl, file) {
+        if (!hostEl || !file) return;
+        const cached = dupePreviewCache.get(file.path);
+        const renderPreview = (prev) => {
+            hostEl.replaceChildren();
+            if (prev?.kind === "image" && prev.imageDataUrl) {
+                const img = document.createElement("img");
+                img.src = prev.imageDataUrl;
+                img.alt = file.fileName;
+                hostEl.append(img);
+            } else if (prev?.kind === "text" && prev.textSnippet != null) {
+                const pre = document.createElement("pre");
+                pre.textContent = prev.textSnippet + (prev.truncated ? "\n… (truncated at 4 KB)" : "");
+                hostEl.append(pre);
+            } else {
+                const wrap = element("div", "panel-actions");
+                const ico = document.createElement("img");
+                ico.className = "cw-app-icon";
+                ico.alt = "";
+                ico.src = `http://corewatch-icon.localhost/?path=${encodeURIComponent(file.path)}`;
+                ico.addEventListener("error", () => { ico.hidden = true; });
+                wrap.append(ico, element("span", "mod-card-sub", `${file.extension ? `.${file.extension.toUpperCase()} ` : ""}Binary file · ${fmtBytes(file.size)}`));
+                hostEl.append(wrap);
+            }
+        };
+        if (cached) {
+            renderPreview(cached);
+            return;
+        }
+        if (!file.isImage && !file.isText) {
+            renderPreview({ kind: "binary" });
+            return;
+        }
+        hostEl.textContent = "Loading preview…";
+        try {
+            const res = await invoke("organizer_action", { action: { kind: "preview_file", path: file.path } });
+            if (res.filePreview) {
+                dupePreviewCache.set(file.path, res.filePreview);
+                if (hostEl.isConnected) renderPreview(res.filePreview);
+            }
+        } catch {
+            if (hostEl.isConnected) renderPreview({ kind: "binary" });
+        }
+    }
+
+    async function recycleDupePaths(paths, triggerBtn) {
+        if (!paths.length) return;
+        const ok = await confirmDashboardAction(
+            `Recycle ${paths.length} Duplicate File(s)?`,
+            `Move ${paths.length} duplicate copy/copies to the Windows Recycle Bin? You can still restore them from the Recycle Bin if needed.`,
+            "Move to Recycle Bin"
+        );
+        if (!ok) return;
+        await withBusy("organizer", triggerBtn, async () => {
+            try {
+                const res = await invoke("organizer_action", { action: { kind: "recycle_duplicates", paths } });
+                show("org-status", res.message);
+                toast(res.message, "ok");
+                const removed = new Set(paths);
+                if (orgDupeReport) {
+                    for (const g of orgDupeReport.groups) {
+                        g.files = g.files.filter((f) => !removed.has(f.path));
+                        g.reclaimableBytes = g.files.length > 1 ? g.size * (g.files.length - 1) : 0;
+                    }
+                    orgDupeReport.groups = orgDupeReport.groups.filter((g) => g.files.length >= 2);
+                    orgDupeReport.groupCount = orgDupeReport.groups.length;
+                    orgDupeReport.duplicateFileCount = orgDupeReport.groups.reduce((s, g) => s + (g.files.length - 1), 0);
+                    orgDupeReport.reclaimableBytes = orgDupeReport.groups.reduce((s, g) => s + g.reclaimableBytes, 0);
+                    renderDupeReport(orgDupeReport);
+                    const nextGroup = orgDupeReport.groups.find((g) => g.hash === activeDupeHash) || null;
+                    renderDupeCompare(nextGroup, 0, 1);
+                }
+            } catch (err) {
+                show("org-status", String(err));
+                toast(String(err), "crit");
+            }
+        });
+    }
+
+    function renderDupeCompare(group, leftIdx = 0, rightIdx = 1) {
+        const panel = byId("org-dupe-compare");
+        if (!panel) return;
+        if (!group || group.files.length < 2) {
+            activeDupeHash = null;
+            panel.hidden = true;
+            panel.replaceChildren();
+            return;
+        }
+        activeDupeHash = group.hash;
+        const lIdx = Math.min(Math.max(0, leftIdx), group.files.length - 1);
+        let rIdx = Math.min(Math.max(0, rightIdx), group.files.length - 1);
+        if (rIdx === lIdx) rIdx = lIdx === 0 ? 1 : 0;
+
+        panel.hidden = false;
+        panel.replaceChildren();
+
+        const head = element("div", "mod-card-head");
+        const titleWrap = element("div", "panel-actions");
+        titleWrap.append(
+            element("strong", "", `⚖️ Side-by-Side Comparison · ${group.files[0].fileName}`),
+            pill(`${group.files.length} identical copies`, "warn"),
+            pill(`${fmtBytes(group.size)} each`, "neutral"),
+            pill(`SHA-256 ${group.hash.slice(0, 12)}`, "neutral")
+        );
+        head.append(titleWrap, actionButton("✕ Close", () => renderDupeCompare(null)));
+        panel.append(head);
+
+        if (group.files.length > 2) {
+            const pickBar = element("div", "mod-toolbar");
+            const mkSel = (curIdx, otherIdx, onPick) => {
+                const sel = document.createElement("select");
+                sel.className = "tab-sort-select";
+                group.files.forEach((f, idx) => {
+                    sel.append(new Option(`#${idx + 1} ${f.fileName} (${f.parentDir})`, String(idx), idx === curIdx, idx === curIdx));
+                });
+                sel.addEventListener("change", () => onPick(Number(sel.value)));
+                return sel;
+            };
+            pickBar.append(
+                element("span", "mod-card-sub", "Left:"),
+                mkSel(lIdx, rIdx, (n) => renderDupeCompare(group, n, rIdx)),
+                element("span", "mod-card-sub", "Right:"),
+                mkSel(rIdx, lIdx, (n) => renderDupeCompare(group, lIdx, n))
+            );
+            panel.append(pickBar);
+        }
+
+        const grid = element("div", "org-compare-grid");
+        const buildSide = (file, idx, sideLabel) => {
+            const card = element("div", "org-compare-side");
+            const sHead = element("div", "mod-card-head");
+            const badges = element("div", "panel-actions");
+            badges.append(element("strong", "", `${sideLabel}: ${file.fileName}`));
+            if (idx === 0) badges.append(pill("OLDEST", "ok"));
+            else if (idx === group.files.length - 1) badges.append(pill("NEWEST", "neutral"));
+            sHead.append(badges);
+
+            const prevBox = element("div", "org-compare-preview");
+            void loadFilePreviewInto(prevBox, file);
+
+            const meta = element("div", "org-compare-meta");
+            meta.append(
+                element("span", "", "Full Path"), element("span", "mod-mono", file.path),
+                element("span", "", "Folder"), element("span", "", file.parentDir),
+                element("span", "", "Size"), element("span", "", fmtBytes(file.size)),
+                element("span", "", "Modified"), element("span", "", fmtDateMs(file.modifiedMs)),
+                element("span", "", "Created"), element("span", "", fmtDateMs(file.createdMs))
+            );
+
+            const acts = element("div", "panel-actions");
+            const keepBtn = actionButton(
+                group.files.length === 2 ? "✅ Keep This (Recycle Other)" : `✅ Keep This (Recycle ${group.files.length - 1} Others)`,
+                () => {
+                    const others = group.files.filter((f) => f.path !== file.path).map((f) => f.path);
+                    void recycleDupePaths(others, keepBtn);
+                }
+            );
+            keepBtn.className = "console-clear-btn btn-accent-action";
+
+            const delThisBtn = actionButton("🗑️ Recycle This", () => void recycleDupePaths([file.path], delThisBtn));
+            delThisBtn.className = "console-clear-btn btn-danger";
+
+            acts.append(
+                keepBtn,
+                delThisBtn,
+                actionButton("📂 Reveal", () => {
+                    invoke("organizer_action", { action: { kind: "reveal_file", path: file.path } }).catch((e) => show("org-status", String(e)));
+                }),
+                actionButton("↗ Open", () => {
+                    invoke("organizer_action", { action: { kind: "open_file", path: file.path } }).catch((e) => show("org-status", String(e)));
+                })
+            );
+
+            card.append(sHead, prevBox, meta, acts);
+            return card;
+        };
+
+        grid.append(
+            buildSide(group.files[lIdx], lIdx, `Copy #${lIdx + 1}`),
+            buildSide(group.files[rIdx], rIdx, `Copy #${rIdx + 1}`)
+        );
+        panel.append(grid);
+        byId("org-scroll")?.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function renderDupeReport(report) {
+        const kpi = byId("org-dupe-kpi");
+        if (kpi && report) {
+            kpi.replaceChildren(
+                kpiChip("Files Scanned", report.scannedFiles),
+                kpiChip("Duplicate Groups", report.groupCount, report.groupCount ? "warn" : "ok"),
+                kpiChip("Extra Copies", report.duplicateFileCount, report.duplicateFileCount ? "warn" : "ok"),
+                kpiChip("Reclaimable", fmtBytes(report.reclaimableBytes), report.reclaimableBytes ? "ok" : "")
+            );
+        }
+        const tbody = byId("org-dupe-rows");
+        if (!tbody) return;
+        tbody.replaceChildren();
+        if (!report || !report.groups.length) {
+            const tr = document.createElement("tr");
+            const td = element("td", "mod-card-sub", report ? "No duplicate files found in this directory." : "Pick a folder above and click Scan for Duplicates.");
+            td.colSpan = 6;
+            tr.append(td);
+            tbody.append(tr);
+            return;
+        }
+        for (const g of report.groups) {
+            const tr = document.createElement("tr");
+            const sample = g.files[0];
+            const nameTd = document.createElement("td");
+            nameTd.append(element("div", "", sample.fileName), element("div", "mod-card-sub mod-mono", `SHA-256 ${g.hash.slice(0, 12)}`));
+            const folders = [...new Set(g.files.map((f) => f.parentDir))];
+            const folderText = folders.length <= 2 ? folders.join(" · ") : `${folders[0]} (+${folders.length - 1} folders)`;
+            const acts = element("div", "panel-actions");
+            const cmpBtn = actionButton("⚖️ Compare", () => renderDupeCompare(g, 0, g.files.length - 1));
+            cmpBtn.className = "console-clear-btn btn-accent-action";
+            acts.append(cmpBtn);
+            tr.append(
+                nameTd,
+                (() => { const td = document.createElement("td"); td.append(pill(`${g.files.length} copies`, "warn")); return td; })(),
+                element("td", "mod-mono", fmtBytes(g.size)),
+                element("td", "mod-mono", fmtBytes(g.reclaimableBytes)),
+                element("td", "mod-card-sub", folderText),
+                (() => { const td = document.createElement("td"); td.append(acts); return td; })()
+            );
+            tbody.append(tr);
+        }
+    }
+
+    byId("org-dupe-scan-btn")?.addEventListener("click", (ev) => {
+        const dir = (byId("org-dupe-dir")?.value || "").trim();
+        if (!dir) { show("org-status", "Select or enter a directory to scan for duplicates."); return; }
+        void withBusy("organizer", ev.currentTarget, async () => {
+            show("org-status", `Scanning ${dir} for duplicate files (SHA-256)…`);
+            try {
+                const res = await invoke("organizer_action", {
+                    action: {
+                        kind: "scan_duplicates",
+                        source: dir,
+                        recursive: Boolean(byId("org-dupe-recursive")?.checked),
+                        min_bytes: Number(byId("org-dupe-min-size")?.value || 1)
+                    }
+                });
+                dupePreviewCache.clear();
+                orgDupeReport = res.duplicates || null;
+                renderDupeReport(orgDupeReport);
+                renderDupeCompare(null);
+                show("org-status", res.message);
+                toast(res.message, orgDupeReport?.groupCount ? "warn" : "ok");
+            } catch (err) {
+                show("org-status", String(err));
+                toast(String(err), "crit");
+            }
+        });
     });
 
     // =========================================================================

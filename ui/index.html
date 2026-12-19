@@ -1764,33 +1764,61 @@
                 <button id="org-reset-btn" class="console-clear-btn" type="button">Reset Defaults</button>
             </div>
         </div>
-        <p id="org-status" class="mod-status" role="status">Rule-based native Rust file sorter with dry-run preview and 1-click undo.</p>
+        <p id="org-status" class="mod-status" role="status">Rule-based native Rust file sorter with dry-run preview, 1-click undo, and SHA-256 duplicate finder.</p>
         <div id="org-known-folders" class="org-folder-chips"></div>
-        <div class="mod-scroll">
-            <div class="mod-form">
-                <label>Source Folder<span class="panel-actions"><input id="org-source-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Downloads"><button id="org-browse-src" class="console-clear-btn" type="button" aria-label="Browse source folder">…</button></span></label>
-                <label>Destination Root (blank = sort inside source)<span class="panel-actions"><input id="org-dest-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Organized"><button id="org-browse-dst" class="console-clear-btn" type="button" aria-label="Browse destination folder">…</button></span></label>
-                <div class="mod-form-actions">
-                    <label class="settings-check"><input id="org-recursive" type="checkbox"> Include Subfolders</label>
-                    <label class="settings-check"><input id="org-skip-dupes" type="checkbox"> Skip Duplicates</label>
-                    <button id="org-preview-btn" class="console-clear-btn" type="button">🔍 Dry-Run Preview</button>
-                    <button id="org-apply-btn" class="console-clear-btn btn-accent-action" type="button">⚡ Organize Now</button>
+        <div id="org-subtabs" class="mod-filter-bar" role="tablist" aria-label="File Organizer mode">
+            <button id="org-tab-sort" type="button" class="mod-filter-pill active" data-org-tab="sort" role="tab" aria-selected="true">⚡ Rule Sorter</button>
+            <button id="org-tab-dupes" type="button" class="mod-filter-pill" data-org-tab="dupes" role="tab" aria-selected="false">👯 Duplicate Finder</button>
+        </div>
+        <div class="mod-scroll" id="org-scroll">
+            <div id="org-pane-sort">
+                <div class="mod-form">
+                    <label>Source Folder<span class="panel-actions"><input id="org-source-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Downloads"><button id="org-browse-src" class="console-clear-btn" type="button" aria-label="Browse source folder">…</button></span></label>
+                    <label>Destination Root (blank = sort inside source)<span class="panel-actions"><input id="org-dest-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Organized"><button id="org-browse-dst" class="console-clear-btn" type="button" aria-label="Browse destination folder">…</button></span></label>
+                    <div class="mod-form-actions">
+                        <label class="settings-check"><input id="org-recursive" type="checkbox"> Include Subfolders</label>
+                        <label class="settings-check"><input id="org-skip-dupes" type="checkbox"> Skip Duplicates</label>
+                        <button id="org-preview-btn" class="console-clear-btn" type="button">🔍 Dry-Run Preview</button>
+                        <button id="org-apply-btn" class="console-clear-btn btn-accent-action" type="button">⚡ Organize Now</button>
+                    </div>
+                </div>
+                <pre id="org-preview-pre" class="mod-pre"></pre>
+                <details class="dashboard-option-group mod-collapsible">
+                    <summary>+ Add Sorting Rule</summary>
+                    <form id="org-add-rule-form" class="mod-form">
+                        <label>Rule Name<input name="name" class="tab-search-input" placeholder="3D Models" required></label>
+                        <label>Subfolder<input name="folder" class="tab-search-input" placeholder="3D" required></label>
+                        <label>Extensions (comma)<input name="extensions" class="tab-search-input" placeholder="stl, obj, 3mf" required></label>
+                        <div class="mod-form-actions">
+                            <button class="console-clear-btn btn-accent-action" type="submit">+ Add Rule</button>
+                        </div>
+                    </form>
+                </details>
+                <div class="mod-table-wrap">
+                    <table class="mod-table"><thead><tr><th>Rule</th><th>Target Folder</th><th>Extensions</th><th>State</th><th>Actions</th></tr></thead><tbody id="org-rules-rows"></tbody></table>
                 </div>
             </div>
-            <pre id="org-preview-pre" class="mod-pre"></pre>
-            <details class="dashboard-option-group mod-collapsible">
-                <summary>+ Add Sorting Rule</summary>
-                <form id="org-add-rule-form" class="mod-form">
-                    <label>Rule Name<input name="name" class="tab-search-input" placeholder="3D Models" required></label>
-                    <label>Subfolder<input name="folder" class="tab-search-input" placeholder="3D" required></label>
-                    <label>Extensions (comma)<input name="extensions" class="tab-search-input" placeholder="stl, obj, 3mf" required></label>
+            <div id="org-pane-dupes" hidden>
+                <div class="mod-form">
+                    <label>Directory to Scan for Duplicates<span class="panel-actions"><input id="org-dupe-dir" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Downloads"><button id="org-dupe-browse" class="console-clear-btn" type="button" aria-label="Browse duplicate scan folder">…</button></span></label>
+                    <label>Minimum File Size
+                        <select id="org-dupe-min-size" class="tab-sort-select">
+                            <option value="1" selected>Any (&gt; 0 B)</option>
+                            <option value="10240">≥ 10 KB</option>
+                            <option value="1048576">≥ 1 MB</option>
+                            <option value="10485760">≥ 10 MB</option>
+                        </select>
+                    </label>
                     <div class="mod-form-actions">
-                        <button class="console-clear-btn btn-accent-action" type="submit">+ Add Rule</button>
+                        <label class="settings-check"><input id="org-dupe-recursive" type="checkbox" checked> Include Subfolders</label>
+                        <button id="org-dupe-scan-btn" class="console-clear-btn btn-accent-action" type="button">🔍 Scan for Duplicates</button>
                     </div>
-                </form>
-            </details>
-            <div class="mod-table-wrap">
-                <table class="mod-table"><thead><tr><th>Rule</th><th>Target Folder</th><th>Extensions</th><th>State</th><th>Actions</th></tr></thead><tbody id="org-rules-rows"></tbody></table>
+                </div>
+                <div id="org-dupe-kpi" class="mod-kpi-strip" style="margin:8px 0;"></div>
+                <div id="org-dupe-compare" class="org-compare-card" hidden></div>
+                <div class="mod-table-wrap">
+                    <table class="mod-table"><thead><tr><th>Duplicate File</th><th>Copies</th><th>File Size</th><th>Reclaimable</th><th>Folders</th><th>Actions</th></tr></thead><tbody id="org-dupe-rows"></tbody></table>
+                </div>
             </div>
         </div>
     </section>
