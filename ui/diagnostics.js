@@ -779,6 +779,12 @@ function createDiagnosticsView(invoke) {
             const cls = [marks.has(sig) ? "diag-solved" : "", selectedSig === sig ? "is-selected" : ""].filter(Boolean).join(" ");
             const tr = element("tr", cls);
             tr.dataset.eventSig = sig;
+            tr.style.cursor = "pointer";
+            tr.title = `${title(event)} — Click row to inspect`;
+            tr.addEventListener("click", (ev) => {
+                if (ev.target.closest("button, a")) return;
+                inspect(event);
+            });
             const timeCell = element("td", "diag-time-cell", shortTime(event.key.time_ms));
             timeCell.title = time(event.key.time_ms);
             const tone = element("td", "diag-sev-cell");
