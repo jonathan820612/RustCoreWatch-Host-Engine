@@ -447,14 +447,14 @@ if (Test-Path -LiteralPath $StageDir) {
         $null = New-Item -ItemType Directory -Path $staleDir -Force
         $movedAny = $false
         $idx = 0
-        Get-ChildItem -LiteralPath $StageDir -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+        foreach ($file in @(Get-ChildItem -LiteralPath $StageDir -Recurse -File -Force -ErrorAction SilentlyContinue)) {
             try {
-                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
+                Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
             } catch {
                 $idx++
-                $dest = Join-Path $staleDir ("{0}_{1}" -f $idx, $_.Name)
+                $dest = Join-Path $staleDir ("{0}_{1}" -f $idx, $file.Name)
                 try {
-                    Move-Item -LiteralPath $_.FullName -Destination $dest -Force -ErrorAction Stop
+                    Move-Item -LiteralPath $file.FullName -Destination $dest -Force -ErrorAction Stop
                     $movedAny = $true
                 } catch {}
             }
