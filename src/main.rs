@@ -7,6 +7,7 @@ mod app_settings;
 mod backup_sync;
 mod battery;
 mod config_doctor;
+mod creator_studio;
 mod dashboard_actions;
 mod dashboard_runtimes;
 mod details;
@@ -25,6 +26,7 @@ mod game_profiles;
 mod gamepad;
 mod github;
 mod historian;
+mod home_assistant;
 mod homelab;
 mod hud_fps;
 mod hud_win32;
@@ -39,6 +41,7 @@ mod net_traffic;
 mod network;
 mod network_test;
 mod night_light;
+mod obs_ws;
 mod pdh;
 mod phone_link;
 mod plugins;
@@ -47,6 +50,7 @@ mod popouts;
 mod power_resume;
 mod preferences;
 mod profiles;
+mod proxmox;
 mod publisher;
 mod rgb_hid;
 mod rgb_nvapi;
@@ -70,9 +74,11 @@ mod tasks;
 mod telemetry_hub;
 mod thermal;
 mod thermal_providers;
+mod truenas;
 mod update_center;
 mod vigem;
 mod webview_mem;
+mod wifi_analyzer;
 mod window_menu;
 mod write_watch;
 mod wsl;
@@ -2430,6 +2436,7 @@ fn profiles_state(mgr: State<'_, Arc<profiles::ProfileManager>>) -> profiles::Pr
 
 #[tauri::command]
 async fn profiles_action(
+    app: tauri::AppHandle,
     dashboard: State<'_, Arc<Dashboard>>,
     mgr: State<'_, Arc<profiles::ProfileManager>>,
     rgb: State<'_, Arc<rgb_studio::RgbEngine>>,
@@ -2445,10 +2452,37 @@ async fn profiles_action(
         .map_err(|e| e.to_string())??;
     if let Some(id) = activated_id {
         let rgb = rgb.inner().clone();
-        tauri::async_runtime::spawn_blocking(move || rgb.on_profile_activated(&id));
+        let id_rgb = id.clone();
+        tauri::async_runtime::spawn_blocking(move || rgb.on_profile_activated(&id_rgb));
+        trigger_ha_profile_rules(&app, &id);
     }
     dashboard.wake();
     Ok(out)
+}
+
+fn trigger_ha_profile_rules(app: &tauri::AppHandle, profile_id: &str) {
+    let Some(rules_store) = app.try_state::<Arc<home_assistant::HaRuleStore>>() else {
+        return;
+    };
+    let Some(hl_mgr) = app.try_state::<Arc<homelab::HomelabManager>>() else {
+        return;
+    };
+    let matching = rules_store.matching_rules(profile_id);
+    if matching.is_empty() {
+        return;
+    }
+    let mgr = hl_mgr.inner().clone();
+    let _ = std::thread::Builder::new()
+        .name("corewatch-ha-profile-rules".into())
+        .spawn(move || {
+            for rule in matching {
+                if let Ok(conn) =
+                    mgr.server_connection(&rule.server_id, "homeassistant", 8123, "Home Assistant")
+                {
+                    let _ = home_assistant::execute_rule(&conn, &rule);
+                }
+            }
+        });
 }
 
 #[tauri::command]
@@ -2844,6 +2878,7 @@ fn apply_scene_orchestration(
         }) {
             Ok(_) => {
                 let _ = tauri::Emitter::emit_to(app, "main", "profiles-changed", ());
+                trigger_ha_profile_rules(app, prof_id);
                 log.push(format!("Profile: {prof_id}"));
             }
             Err(err) => log.push(format!("Profile {prof_id} failed: {err}")),
@@ -4329,6 +4364,141 @@ async fn homelab_action(
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn proxmox_action(
+    mgr: State<'_, Arc<homelab::HomelabManager>>,
+    action: proxmox::ProxmoxAction,
+) -> Result<proxmox::ProxmoxResponse, String> {
+    let mgr = mgr.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = match action.node_id() {
+            Some(id) => Some(mgr.proxmox_connection(id)?),
+            None => None,
+        };
+        proxmox::execute(conn.as_ref(), action)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn truenas_action(
+    mgr: State<'_, Arc<homelab::HomelabManager>>,
+    action: truenas::TrueNasAction,
+) -> Result<truenas::TrueNasResponse, String> {
+    let mgr = mgr.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = mgr.server_connection(action.node_id(), "truenas", 443, "TrueNAS")?;
+        truenas::execute(&conn, action)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn home_assistant_action(
+    mgr: State<'_, Arc<homelab::HomelabManager>>,
+    rules: State<'_, Arc<home_assistant::HaRuleStore>>,
+    action: home_assistant::HomeAssistantAction,
+) -> Result<home_assistant::HomeAssistantResponse, String> {
+    let mgr = mgr.inner().clone();
+    let rules = rules.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = match &action {
+            home_assistant::HomeAssistantAction::TestRule { rule_id } => {
+                let rule = rules
+                    .list()
+                    .into_iter()
+                    .find(|r| r.id == *rule_id)
+                    .ok_or("Rule not found.")?;
+                Some(mgr.server_connection(
+                    &rule.server_id,
+                    "homeassistant",
+                    8123,
+                    "Home Assistant",
+                )?)
+            }
+            _ => match action.node_id() {
+                Some(id) => {
+                    Some(mgr.server_connection(id, "homeassistant", 8123, "Home Assistant")?)
+                }
+                None => None,
+            },
+        };
+        home_assistant::execute(conn.as_ref(), &rules, action)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn creator_studio_action(
+    mgr: State<'_, Arc<creator_studio::CreatorManager>>,
+    action: creator_studio::CreatorAction,
+) -> Result<creator_studio::CreatorResponse, String> {
+    let mgr = mgr.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || mgr.execute(action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn obs_action(
+    mgr: State<'_, Arc<obs_ws::ObsManager>>,
+    action: obs_ws::ObsAction,
+) -> Result<obs_ws::ObsResponse, String> {
+    let mgr = mgr.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || mgr.execute(action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn creator_on_air_orchestrate(
+    active: bool,
+    obs: State<'_, Arc<obs_ws::ObsManager>>,
+    creator: State<'_, Arc<creator_studio::CreatorManager>>,
+    thermal: State<'_, Arc<thermal::ThermalEngine>>,
+) -> Result<serde_json::Value, String> {
+    let cfg = obs.config_for_ui();
+    let creator = creator.inner().clone();
+    let thermal = thermal.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut actions_taken: Vec<String> = Vec::new();
+        if cfg.auto_quiet_fans {
+            let preset = if active {
+                if cfg.quiet_thermal_preset.trim().is_empty() {
+                    "silent".to_owned()
+                } else {
+                    cfg.quiet_thermal_preset.clone()
+                }
+            } else {
+                "balanced".to_owned()
+            };
+            if thermal
+                .execute(thermal::ThermalAction::ApplyPreset {
+                    preset: preset.clone(),
+                })
+                .is_ok()
+            {
+                actions_taken.push(format!("Fans → {preset}"));
+            }
+        }
+        if cfg.auto_key_lights
+            && let Ok(msg) = creator.set_all_lights_power(active)
+        {
+            actions_taken.push(msg);
+        }
+        Ok(serde_json::json!({
+            "active": active,
+            "streamerMode": cfg.auto_streamer_mode && active,
+            "actions": actions_taken,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 struct MainMeshHost {
     app: tauri::AppHandle,
     state: Arc<Dashboard>,
@@ -4624,6 +4794,21 @@ async fn jira_action(
     tauri::async_runtime::spawn_blocking(move || mgr.execute(action))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn wifi_analyzer_scan(
+    active_scan: Option<bool>,
+) -> Result<wifi_analyzer::WifiAnalyzerReport, String> {
+    let trigger = active_scan.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || wifi_analyzer::scan(trigger))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn wifi_open_location_settings() -> Result<(), String> {
+    wifi_analyzer::open_location_settings()
 }
 
 #[tauri::command]
@@ -6255,6 +6440,12 @@ fn main() {
             phone_link_action,
             homelab_list,
             homelab_action,
+            proxmox_action,
+            truenas_action,
+            home_assistant_action,
+            creator_studio_action,
+            obs_action,
+            creator_on_air_orchestrate,
             lan_mesh_state,
             lan_mesh_active_peer,
             lan_mesh_action,
@@ -6275,6 +6466,8 @@ fn main() {
             jira_action,
             pick_folder,
             pick_file,
+            wifi_analyzer_scan,
+            wifi_open_location_settings,
             snapshots_export,
             import_dashboard_preferences,
             set_dashboard_wallpaper,
@@ -6526,6 +6719,12 @@ fn main() {
             let alerts_engine = Arc::new(smart_alerts::AlertsEngine::open(data_dir.as_deref()));
             let backup_mgr = Arc::new(backup_sync::BackupManager::open(data_dir.as_deref()));
             let homelab_mgr = Arc::new(homelab::HomelabManager::open(data_dir.as_deref()));
+            let ha_rules = Arc::new(home_assistant::HaRuleStore::open(data_dir.as_deref()));
+            let creator_mgr = Arc::new(creator_studio::CreatorManager::open(data_dir.as_deref()));
+            let obs_mgr = Arc::new(obs_ws::ObsManager::open(data_dir.as_deref()));
+            app.manage(ha_rules);
+            app.manage(creator_mgr);
+            app.manage(obs_mgr);
             let organizer_mgr =
                 Arc::new(file_organizer::OrganizerManager::open(data_dir.as_deref()));
             let jira_mgr = Arc::new(jira::JiraManager::open(data_dir.as_deref()));

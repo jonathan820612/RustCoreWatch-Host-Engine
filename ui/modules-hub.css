@@ -69,8 +69,10 @@
     justify-content: space-between;
     gap: 6px;
 }
-.mod-card-head strong {
+.mod-card-head strong,
+.mod-card-title {
     font-size: calc(11.5px * var(--cw-font-scale, 1));
+    font-weight: 700;
     color: var(--cw-text-primary);
     overflow-wrap: anywhere;
 }
@@ -739,6 +741,27 @@
 .mod-port-link:hover {
     background: rgba(var(--cw-accent-rgb), 0.28);
 }
+@media (max-width: 600px) {
+    .mod-panel {
+        padding: 8px;
+        gap: 5px;
+    }
+    .mod-toolbar {
+        gap: 4px;
+    }
+    .mod-kpi-strip {
+        gap: 4px;
+    }
+    #viewSystemDevicesPanel #devices-search,
+    #viewSystemDevicesPanel #devices-class-filter {
+        flex: 1 1 110px;
+        min-width: 0;
+        max-width: 48%;
+    }
+    #viewSystemDevicesPanel [data-driver-vendor] {
+        display: none;
+    }
+}
 .proxmox-card {
     grid-column: 1 / -1;
 }
@@ -891,4 +914,305 @@
     flex-direction: column;
     gap: 4px;
     font-size: calc(11px * var(--cw-font-scale, 1));
+}
+
+/* Standalone Native Win32 Wi-Fi Analyzer */
+.wifi-head-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.wifi-native-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 99px;
+    font-size: calc(9px * var(--cw-font-scale, 1));
+    font-weight: 700;
+    letter-spacing: 0.55px;
+    text-transform: uppercase;
+    background: rgba(var(--cw-accent-rgb), 0.16);
+    border: 1px solid rgba(var(--cw-accent-rgb), 0.42);
+    color: var(--cw-accent-soft);
+}
+.wifi-scroll {
+    gap: 10px;
+}
+.wifi-card {
+    resize: none;
+    overflow: hidden;
+    flex: 0 0 auto;
+    padding: 10px 12px;
+    gap: 8px;
+}
+.wifi-active-card {
+    border-left: 3px solid var(--cw-border-strong);
+}
+.wifi-active-card.is-connected {
+    border-left-color: var(--cw-accent-light);
+    background: linear-gradient(90deg, rgba(var(--cw-accent-rgb), 0.08), rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha)) 45%);
+}
+.wifi-privacy-banner {
+    border-color: rgba(245, 158, 11, 0.55);
+    background: rgba(245, 158, 11, 0.09);
+}
+.wifi-chart-head {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.wifi-chart-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.wifi-charts-grid {
+    display: grid;
+    grid-template-columns: minmax(340px, 1.45fr) minmax(260px, 1fr);
+    gap: 10px;
+}
+@media (max-width: 980px) {
+    .wifi-charts-grid {
+        grid-template-columns: 1fr;
+    }
+}
+.wifi-canvas {
+    width: 100%;
+    height: 215px;
+    display: block;
+    background: var(--cw-bg-app);
+    border: 1px solid var(--cw-border);
+    border-radius: 4px;
+}
+.wifi-best-strip {
+    margin-top: 2px;
+}
+.wifi-table-toolbar {
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 0;
+}
+.wifi-ap-count {
+    white-space: nowrap;
+    margin-left: auto;
+}
+.wifi-table-wrap {
+    flex: 1 1 220px;
+    min-height: 180px;
+}
+.wifi-ssid-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.wifi-sig-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+}
+.wifi-sig-bar {
+    width: 46px;
+    height: 6px;
+    border-radius: 99px;
+    background: rgba(var(--cw-text-muted-rgb, 148, 163, 184), 0.22);
+    border: 1px solid var(--cw-border);
+    overflow: hidden;
+    flex-shrink: 0;
+}
+.wifi-sig-fill {
+    height: 100%;
+    border-radius: 99px;
+    background: var(--cw-accent-light);
+    transition: width 160ms ease;
+}
+.wifi-sig-fill.tone-ok { background: #34d399; }
+.wifi-sig-fill.tone-warn { background: #fbbf24; }
+.wifi-sig-fill.tone-crit { background: #f87171; }
+.wifi-row-connected td {
+    background: rgba(var(--cw-accent-rgb), 0.08);
+}
+
+/* Dedicated Proxmox VE Management Workspace */
+.pve-ws-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+    padding: 8px 10px;
+    border-radius: 5px;
+    border: 1px solid var(--cw-border);
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+}
+.pve-ws-left {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.pve-inline-lbl {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: calc(10.5px * var(--cw-font-scale, 1));
+    color: var(--cw-text-secondary);
+}
+.pve-card {
+    resize: none;
+    overflow: hidden;
+    padding: 10px 12px;
+    gap: 8px;
+}
+.pve-inspector {
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+    border: 1px solid var(--cw-accent-soft);
+    border-left: 3px solid var(--cw-accent-light);
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.pve-insp-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.pve-power-bar {
+    padding: 6px 8px;
+    border-radius: 4px;
+    background: rgba(var(--cw-bg-app-rgb, 15, 23, 42), 0.4);
+    border: 1px solid var(--cw-border);
+}
+.pve-insp-net {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.pve-ip-row {
+    align-items: center;
+    gap: 6px;
+}
+.pve-ip-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--cw-border-strong);
+    background: var(--cw-bg-app);
+}
+.pve-insp-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.pve-subbox {
+    padding: 8px 10px;
+    border-radius: 4px;
+    border: 1px solid var(--cw-border);
+    background: rgba(var(--cw-bg-app-rgb, 15, 23, 42), 0.45);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.pve-cdrom-row {
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.pve-hw-grid,
+.pve-dual-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 8px;
+}
+.pve-filter-toolbar {
+    justify-content: space-between;
+    margin-bottom: 6px;
+    gap: 6px;
+}
+.pve-bulk-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 10px;
+    margin-bottom: 6px;
+    border-radius: 4px;
+    border: 1px solid rgba(var(--cw-accent-rgb), 0.45);
+    background: rgba(var(--cw-accent-rgb), 0.1);
+}
+.pve-main-table-wrap {
+    max-height: 460px;
+    overflow: auto;
+}
+.pve-subtable-wrap {
+    max-height: 240px;
+    overflow: auto;
+}
+.pve-name-cell {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+.pve-tag-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 99px;
+    font-size: calc(9px * var(--cw-font-scale, 1));
+    background: rgba(var(--cw-accent-rgb), 0.16);
+    border: 1px solid rgba(var(--cw-accent-rgb), 0.35);
+    color: var(--cw-accent-soft);
+}
+.pve-row-selected td {
+    background: rgba(var(--cw-accent-rgb), 0.14);
+}
+.pve-bar-track {
+    width: 100%;
+    height: 7px;
+    border-radius: 99px;
+    background: rgba(var(--cw-text-muted-rgb, 148, 163, 184), 0.2);
+    border: 1px solid var(--cw-border);
+    overflow: hidden;
+}
+.pve-bar-fill {
+    height: 100%;
+    border-radius: 99px;
+    background: var(--cw-accent-light);
+    transition: width 180ms ease;
+}
+.pve-bar-fill.is-warn { background: #fbbf24; }
+.pve-bar-fill.is-crit { background: #f87171; }
+
+/* Home Assistant Smart Home Cards & Sliders */
+.ha-entity-card {
+    border-left: 3px solid var(--cw-border-strong);
+    transition: border-color 140ms ease, background 140ms ease;
+}
+.ha-entity-card.is-on {
+    border-left-color: var(--cw-accent-light);
+    background: linear-gradient(110deg, rgba(var(--cw-accent-rgb), 0.1), rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha)) 55%);
+}
+.ha-pin-btn {
+    padding: 2px 6px !important;
+    min-width: 24px;
+}
+.ha-ctrl-row {
+    align-items: center;
+    gap: 8px;
+}
+.ha-slider {
+    flex: 1 1 90px;
+    accent-color: var(--cw-accent-light);
+    cursor: pointer;
 }

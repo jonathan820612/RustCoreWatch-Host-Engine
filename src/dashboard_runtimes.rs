@@ -568,16 +568,22 @@ pub fn powershell_update() -> Result<PowerShellUpdate, String> {
     if install.channel == PowerShellChannel::Portable {
         return Ok(select_release(install, Vec::new()));
     }
-    let output = curl(RELEASES, "8388608")?
-        .output()
-        .map_err(|error| error.to_string())?;
-    if !output.status.success() {
+    let resp = crate::secrets::http_request(
+        "GET",
+        RELEASES,
+        &[("Accept", "application/vnd.github+json")],
+        None,
+        15_000,
+        false,
+        8 * 1024 * 1024,
+    )?;
+    if !(200..300).contains(&resp.status) {
         return Err(format!(
-            "Could not check PowerShell releases. {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            "Could not check PowerShell releases (HTTP {}).",
+            resp.status
         ));
     }
-    let releases = serde_json::from_slice(&output.stdout)
+    let releases = serde_json::from_slice(&resp.body)
         .map_err(|error| format!("Could not read PowerShell releases. {error}"))?;
     Ok(select_release(install, releases))
 }

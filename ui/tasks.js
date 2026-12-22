@@ -343,6 +343,37 @@ function createTasksView(invoke) {
         const prefix = treeBranch ? [element("span", "tasks-tree-branch", treeBranch)] : [];
         attachProcessIcon(procCell, process.path, prefix);
         row.append(procCell, element("td", "tasks-number", locale.format(process.pid)), cpuTd, ramTd, hdlTd, thrTd, actions);
+        if (typeof bindContextMenu === "function") {
+            bindContextMenu(row, `${process.name} (PID ${process.pid})`, () => {
+                const items = [
+                    { id: "inspect", name: "🔍 Inspect Process Details", run: () => renderProcessDetail(process) }
+                ];
+                if (process.path) {
+                    items.push(
+                        { id: "folder", name: "📂 Open Executable Folder", run: () => act({ kind: "folder", pid: process.pid }, "Reveal process executable") },
+                        { id: "copy-path", name: "📋 Copy Executable Path", run: () => navigator.clipboard?.writeText(process.path).then(() => window.showToast?.("Copied executable path", "ok", 2000)) }
+                    );
+                }
+                if (process.cmd_line) {
+                    items.push({ id: "copy-cmd", name: "📋 Copy Command Line", run: () => navigator.clipboard?.writeText(process.cmd_line).then(() => window.showToast?.("Copied command line", "ok", 2000)) });
+                }
+                const sockCount = (snapshot?.sockets || []).filter((s) => s.pid === process.pid).length;
+                if (sockCount) {
+                    items.push({ id: "sockets", name: `🔌 View Open Sockets (${sockCount})`, run: () => { search.value = String(process.pid); select("socket"); } });
+                }
+                const svcCount = (snapshot?.services || []).filter((s) => s.process_id === process.pid).length;
+                if (svcCount) {
+                    items.push({ id: "services", name: `🛠 View Hosted Services (${svcCount})`, run: () => { search.value = String(process.pid); select("service"); } });
+                }
+                if (process.token) {
+                    items.push(
+                        { kind: "separator" },
+                        { id: "end", name: `🛑 End ${process.name} (PID ${process.pid})`, tone: "danger", run: () => act({ kind: "terminate", pid: process.pid, token: process.token }, `End ${process.name} (PID ${process.pid})`, true) }
+                    );
+                }
+                return items;
+            });
+        }
         return row;
     }
 

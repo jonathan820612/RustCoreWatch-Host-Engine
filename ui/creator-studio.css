@@ -1,0 +1,222 @@
+/* Creator Studio — Streamer & YouTuber Control Center */
+.cs-head-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.cs-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 99px;
+    font-size: calc(9px * var(--cw-font-scale, 1));
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    background: rgba(var(--cw-accent-rgb), 0.16);
+    border: 1px solid rgba(var(--cw-accent-rgb), 0.42);
+    color: var(--cw-accent-soft);
+}
+.cs-card {
+    resize: none;
+    overflow: hidden;
+    flex: 0 0 auto;
+    padding: 10px 12px;
+    gap: 8px;
+}
+.cs-onair-btn.is-onair {
+    background: rgba(239, 68, 68, 0.22) !important;
+    border-color: rgba(239, 68, 68, 0.78) !important;
+    color: #fca5a5 !important;
+    box-shadow: 0 0 12px rgba(239, 68, 68, 0.25);
+}
+.cs-check-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 8px;
+}
+.cs-check-card {
+    border-left: 3px solid var(--cw-border-strong);
+}
+.cs-check-card.tone-ok { border-left-color: #34d399; }
+.cs-check-card.tone-warn { border-left-color: #fbbf24; }
+.cs-check-card.tone-crit { border-left-color: #f87171; }
+
+/* Live Mic Peak Meter */
+.cs-mic-meter-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 5px;
+    border: 1px solid var(--cw-border-strong);
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+}
+.cs-meter-track {
+    width: 100%;
+    height: 12px;
+    border-radius: 99px;
+    background: var(--cw-bg-app);
+    border: 1px solid var(--cw-border);
+    overflow: hidden;
+    position: relative;
+}
+.cs-meter-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 99px;
+    background: linear-gradient(90deg, #22c55e 0%, #22c55e 65%, #f59e0b 82%, #ef4444 96%);
+    transition: width 90ms linear;
+}
+.cs-audio-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 4px;
+    border: 1px solid var(--cw-border);
+    background: rgba(var(--cw-bg-app-rgb, 15, 23, 42), 0.4);
+}
+.cs-audio-row.is-default {
+    border-color: var(--cw-accent-soft);
+    background: rgba(var(--cw-accent-rgb), 0.08);
+}
+.cs-audio-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 160px;
+    flex: 1 1 200px;
+}
+.cs-audio-ctrls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.cs-slider {
+    width: 110px;
+    accent-color: var(--cw-accent-light);
+    cursor: pointer;
+}
+
+/* Virtual Macro Control Deck */
+.cs-deck-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+    gap: 8px;
+}
+.cs-deck-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 82px;
+    padding: 10px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--cw-border-strong);
+    border-top: 3px solid var(--cs-tile-color, var(--cw-accent-light));
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+    color: var(--cw-text-primary);
+    cursor: pointer;
+    text-align: center;
+    transition: transform 100ms ease, border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+.cs-deck-tile:hover {
+    transform: translateY(-1px);
+    border-color: var(--cs-tile-color, var(--cw-accent-light));
+    background: rgba(var(--cw-accent-rgb), 0.14);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+}
+.cs-deck-tile:active {
+    transform: translateY(0) scale(0.98);
+}
+.cs-deck-ico {
+    font-size: 20px;
+    line-height: 1;
+}
+.cs-deck-lbl {
+    font-size: calc(10.5px * var(--cw-font-scale, 1));
+    font-weight: 600;
+    line-height: 1.25;
+}
+
+/* OBS Scenes & Triage */
+.cs-obs-scenes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.cs-scene-btn {
+    padding: 6px 12px;
+    border-radius: 5px;
+    border: 1px solid var(--cw-border-strong);
+    background: rgba(var(--cw-bg-app-rgb, 15, 23, 42), 0.5);
+    color: var(--cw-text-primary);
+    font-size: calc(11px * var(--cw-font-scale, 1));
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+}
+.cs-scene-btn:hover {
+    border-color: var(--cw-accent-soft);
+}
+.cs-scene-btn.is-active {
+    background: rgba(var(--cw-accent-rgb), 0.26);
+    border-color: var(--cw-accent-light);
+    color: var(--cw-text-primary);
+    box-shadow: 0 0 0 1px rgba(var(--cw-accent-rgb), 0.35);
+}
+
+/* USB Controller Map */
+.cs-usb-card.is-crowded {
+    border-color: rgba(245, 158, 11, 0.65);
+    border-left: 3px solid #fbbf24;
+}
+.cs-usb-dev-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.cs-usb-dev-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 7px;
+    border-radius: 3px;
+    background: rgba(var(--cw-bg-app-rgb, 15, 23, 42), 0.4);
+    font-size: calc(10.5px * var(--cw-font-scale, 1));
+}
+
+/* Studio Lights & Media Pipeline */
+.cs-dual-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 10px;
+}
+.cs-light-card.is-on {
+    border-left: 3px solid var(--cw-accent-light);
+    background: linear-gradient(110deg, rgba(var(--cw-accent-rgb), 0.1), rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha)) 55%);
+}
+.cs-chapter-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 170px;
+    overflow: auto;
+}
+.cs-chapter-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--cw-border);
+    background: var(--cw-bg-app);
+}

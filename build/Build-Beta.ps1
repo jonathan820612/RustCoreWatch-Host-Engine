@@ -419,10 +419,70 @@ if (-not $SkipSmokeTests -and -not $SkipTests) {
 
 # 5. Stage Release Directory (RustCoreWatch + corewatch-agent + proven LHM Hardware Sensor Helper)
 Write-Host "[6/8] Staging release directory: $StageDir" -ForegroundColor Gray
-if (Test-Path -LiteralPath $StageDir) {
-    Remove-Item -LiteralPath $StageDir -Recurse -Force
+if (Test-Path -LiteralPath $DistRoot) {
+    Get-ChildItem -LiteralPath $DistRoot -Directory -Filter ".stale-*" -ErrorAction SilentlyContinue | ForEach-Object {
+        try { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop } catch {}
+    }
 }
-$null = New-Item -ItemType Directory -Path $StageDir -Force
+if (Test-Path -LiteralPath $StageDir) {
+    $stagePrefix = ([System.IO.Path]::GetFullPath($StageDir)).TrimEnd('\') + '\'
+    foreach ($procName in @('RustCoreWatch', 'CoreWatchSensorHelper', 'corewatch-agent')) {
+        Get-Process -Name $procName -ErrorAction SilentlyContinue | ForEach-Object {
+            $pPath = $null
+            try { $pPath = $_.MainModule.FileName } catch {}
+            if ($pPath -and $pPath.StartsWith($stagePrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                Write-Host "  -> Stopping running $procName (PID $($_.Id)) from staging directory..." -ForegroundColor Yellow
+                try {
+                    Stop-Process -Id $_.Id -Force -ErrorAction Stop
+                    Start-Sleep -Milliseconds 300
+                } catch {}
+            }
+        }
+    }
+    try {
+        Remove-Item -LiteralPath $StageDir -Recurse -Force -ErrorAction Stop
+    } catch {
+        # On Windows NTFS, a running (even elevated) .exe/.dll cannot be deleted, but it CAN be moved out of the way.
+        $staleDir = Join-Path $DistRoot (".stale-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+        $null = New-Item -ItemType Directory -Path $staleDir -Force
+        $movedAny = $false
+        $idx = 0
+        Get-ChildItem -LiteralPath $StageDir -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            try {
+                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
+            } catch {
+                $idx++
+                $dest = Join-Path $staleDir ("{0}_{1}" -f $idx, $_.Name)
+                try {
+                    Move-Item -LiteralPath $_.FullName -Destination $dest -Force -ErrorAction Stop
+                    $movedAny = $true
+                } catch {}
+            }
+        }
+        if ($movedAny) {
+            Write-Host "  -> Moved locked running binary out of staging to $staleDir (will auto-clean once closed)." -ForegroundColor Yellow
+        }
+        # Remove any now-empty subdirectories inside $StageDir (deepest first).
+        Get-ChildItem -LiteralPath $StageDir -Recurse -Directory -Force -ErrorAction SilentlyContinue |
+            Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
+                try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch {}
+            }
+        # Try removing $StageDir itself; if a running process holds $StageDir as its working directory,
+        # reuse the now-empty directory in place as long as no files remain inside it.
+        try {
+            Remove-Item -LiteralPath $StageDir -Recurse -Force -ErrorAction Stop
+        } catch {
+            $remainingFiles = @(Get-ChildItem -LiteralPath $StageDir -Recurse -File -Force -ErrorAction SilentlyContinue)
+            if ($remainingFiles.Count -gt 0) {
+                throw "Could not clear staging directory '$StageDir' — locked file(s) remain: $($remainingFiles.Name -join ', '). Original error: $($_.Exception.Message)"
+            }
+            Write-Host "  -> Staging directory is held as a process working directory; reusing empty folder in place." -ForegroundColor Yellow
+        }
+    }
+}
+if (-not (Test-Path -LiteralPath $StageDir)) {
+    $null = New-Item -ItemType Directory -Path $StageDir -Force
+}
 Copy-Item -LiteralPath $ReleaseExe -Destination (Join-Path $StageDir "RustCoreWatch.exe") -Force
 $HasAgent = $false
 if ($IncludeFleetAgent -and (Test-Path -LiteralPath $AgentExe)) {

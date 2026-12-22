@@ -176,7 +176,12 @@ body { overflow: hidden; }
 }
 .app-header-deck[data-header-density="abbreviated"] .header-brand-title,
 .app-header-deck[data-header-density="minimal"] .header-brand-title,
-.app-header-deck[data-header-density="minimal"] #header-version {
+.app-header-deck[data-header-density="minimal"] #header-version,
+.app-header-deck[data-header-density="abbreviated"] .cw-hdr-breadcrumb,
+.app-header-deck[data-header-density="minimal"] .cw-hdr-breadcrumb,
+.app-header-deck[data-header-density="abbreviated"] .cw-hdr-nav-btn,
+.app-header-deck[data-header-density="minimal"] .cw-hdr-nav-btn,
+.app-header-deck[data-header-density="minimal"] #btnSidebarToggle {
     display: none;
 }
 .app-header-deck[data-header-density="minimal"] .nav-label-full,
@@ -829,20 +834,55 @@ html[data-color-scheme="light"] .text-state-warn { color: #b45309; }
     pointer-events: none; max-width: min(360px, calc(100vw - 28px));
 }
 .cw-toast {
+    position: relative;
+    overflow: hidden;
     pointer-events: auto; display: flex; align-items: center; gap: 8px;
-    padding: 7px 11px; border-radius: 4px;
-    background: rgba(var(--cw-bg-surface-rgb), 0.96);
+    padding: 8px 10px 10px 11px; border-radius: 6px;
+    background: rgba(var(--cw-bg-surface-rgb), 0.94);
+    backdrop-filter: blur(12px);
     border: 1px solid var(--cw-border-strong); border-left: 3px solid var(--cw-accent-light);
     color: var(--cw-text-primary); font-size: calc(11px * var(--cw-font-scale, 1));
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
     animation: cwToastIn 0.16s ease-out;
 }
-html[data-card-blur="on"] .cw-toast { backdrop-filter: blur(8px); }
 .cw-toast.tone-ok { border-left-color: #48bb78; }
 .cw-toast.tone-warn { border-left-color: #ecc94b; }
 .cw-toast.tone-crit { border-left-color: #f56565; }
+.cw-toast-ico { font-weight: 700; flex-shrink: 0; font-size: 12px; color: var(--cw-accent-soft); }
+.cw-toast.tone-ok .cw-toast-ico { color: #68d391; }
+.cw-toast.tone-warn .cw-toast-ico { color: #f6e05e; }
+.cw-toast.tone-crit .cw-toast-ico { color: #fc8181; }
+.cw-toast-msg { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.cw-toast-action {
+    padding: 2px 7px; border-radius: 3px; border: 1px solid var(--cw-accent-soft);
+    background: rgba(var(--cw-accent-rgb), 0.2); color: var(--cw-text-primary);
+    font: inherit; font-size: 10px; font-weight: 600; cursor: pointer; flex-shrink: 0;
+}
+.cw-toast-action:hover { background: rgba(var(--cw-accent-rgb), 0.35); }
+.cw-toast-close {
+    background: transparent; border: 0; color: var(--cw-text-muted); cursor: pointer;
+    padding: 0 3px; font-size: 11px; line-height: 1; flex-shrink: 0;
+}
+.cw-toast-close:hover { color: var(--cw-text-primary); }
+.cw-toast-bar {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+    background: var(--cw-accent-soft); opacity: 0.65;
+    transform-origin: left center;
+    animation: cwToastBar linear forwards;
+}
+.cw-toast.tone-ok .cw-toast-bar { background: #48bb78; }
+.cw-toast.tone-warn .cw-toast-bar { background: #ecc94b; }
+.cw-toast.tone-crit .cw-toast-bar { background: #f56565; }
 .cw-toast.is-leaving { opacity: 0; transform: translateY(4px); transition: opacity 0.18s ease, transform 0.18s ease; }
 @keyframes cwToastIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes cwToastBar { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.cw-skeleton {
+    border-radius: 4px;
+    background: linear-gradient(90deg, rgba(148, 163, 184, 0.08) 25%, rgba(148, 163, 184, 0.18) 50%, rgba(148, 163, 184, 0.08) 75%);
+    background-size: 200% 100%;
+    animation: cwShimmer 1.3s ease-in-out infinite;
+}
+@keyframes cwShimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .cmdk-footer-hint {
     margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--cw-border);
     font-size: calc(10px * var(--cw-font-scale, 1)); color: var(--cw-text-muted); text-align: right;
@@ -1247,18 +1287,26 @@ html[data-color-scheme="light"] .console-box .log-ok { color: #15803d; }
     max-width: min(360px, calc(100vw - 16px));
     max-height: min(320px, calc(100dvh - 24px));
     overflow-y: auto;
-    background: var(--cw-bg-surface);
+    background: rgba(var(--cw-bg-surface-rgb), 0.92);
+    backdrop-filter: blur(14px) saturate(135%);
+    -webkit-backdrop-filter: blur(14px) saturate(135%);
     color: var(--cw-text-primary);
-    border: 1px solid var(--cw-border-strong);
-    border-radius: 5px;
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.48);
+    border: 1px solid color-mix(in srgb, var(--cw-border-strong) 85%, var(--cw-accent-soft) 15%);
+    border-radius: 8px;
+    padding: 5px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.54), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
     font-size: calc(11px * var(--cw-font-scale, 1));
     z-index: 9000;
+}
+@keyframes cwMenuPopIn {
+    from { opacity: 0; transform: translateY(-3px) scale(0.975); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
 }
 .cw-inline-dropdown:popover-open {
     display: flex;
     flex-direction: column;
     gap: 2px;
+    animation: cwMenuPopIn 90ms cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 .cw-dd-header {
     padding: 4px 8px 2px;
@@ -1271,34 +1319,52 @@ html[data-color-scheme="light"] .console-box .log-ok { color: #15803d; }
 }
 .cw-dd-sep {
     height: 1px;
-    margin: 3px 4px;
-    background: var(--cw-border);
+    margin: 4px 6px;
+    background: color-mix(in srgb, var(--cw-border) 80%, transparent);
 }
 .cw-dd-item {
     display: flex;
-    align-items: flex-start;
-    gap: 7px;
+    align-items: center;
+    gap: 8px;
     width: 100%;
-    padding: 5px 8px;
+    padding: 6px 9px;
     border: 1px solid transparent;
-    border-radius: 3px;
+    border-radius: 5px;
     background: transparent;
     color: var(--cw-text-primary);
     font: inherit;
     text-align: left;
     cursor: pointer;
     box-sizing: border-box;
+    transition: background 90ms ease, border-color 90ms ease, color 90ms ease;
 }
 .cw-dd-item:hover:not(:disabled),
 .cw-dd-item:focus-visible {
-    background: var(--cw-bg-control);
-    border-color: var(--cw-border);
+    background: color-mix(in srgb, var(--cw-accent) 18%, var(--cw-bg-control));
+    border-color: color-mix(in srgb, var(--cw-accent-soft) 40%, var(--cw-border));
     outline: none;
+}
+.cw-dd-item.tone-danger:hover:not(:disabled),
+.cw-dd-item.tone-danger:focus-visible {
+    background: rgba(229, 62, 62, 0.22);
+    border-color: rgba(252, 129, 129, 0.55);
+    color: #feb2b2;
 }
 .cw-dd-item.is-active {
     background: color-mix(in srgb, var(--cw-accent) 18%, transparent);
     border-color: color-mix(in srgb, var(--cw-accent) 48%, transparent);
     color: var(--cw-text-primary);
+}
+.cw-dd-shortcut {
+    margin-left: auto;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-size: calc(9.5px * var(--cw-font-scale, 1));
+    font-family: ui-monospace, Consolas, monospace;
+    color: var(--cw-text-muted);
+    background: rgba(0, 0, 0, 0.22);
+    border: 1px solid var(--cw-border);
+    flex-shrink: 0;
 }
 .cw-dd-item:disabled {
     opacity: 0.55;
@@ -1600,6 +1666,7 @@ html[data-color-scheme="light"] .streamer-mode-btn.is-streamer-on {
 html[data-streamer-mode="on"] #viewDashboardGrid [data-sensitive="true"],
 html[data-streamer-mode="on"] #dashboard-dock [data-sensitive="true"],
 html[data-streamer-mode="on"] #dashboard-attention-bar [data-sensitive="true"],
+html[data-streamer-mode="on"] #tabViewHost [data-sensitive="true"],
 html[data-streamer-mode="on"] #dashboard-dns-ipv4,
 html[data-streamer-mode="on"] #dashboard-dns-ipv6 {
     color: transparent !important;
@@ -1625,7 +1692,13 @@ html[data-streamer-mode="on"] #dashboard-dock [data-sensitive="true"]::selection
     background: transparent;
     color: transparent;
 }
-/* Lock icon indicator next to sensitive tabs & menu items while Streamer Mode is active */
+/* Lock icon indicator next to sensitive tabs, sidebar items & menu items while Streamer Mode is active */
+html[data-streamer-mode="on"] .cw-sb-item[data-streamer-sensitive="true"]::after {
+    content: "🔒";
+    margin-left: auto;
+    font-size: 0.85em;
+    opacity: 0.88;
+}
 html[data-streamer-mode="on"] .modular-tabs > .tab-btn[data-streamer-sensitive="true"]::after {
     content: " 🔒";
     font-size: 0.88em;

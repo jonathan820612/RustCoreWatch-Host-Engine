@@ -17,6 +17,11 @@
       "description": "Dashboard, Network, Tasks & Ports, UltimaDiagX, RGB Studio, Profiles, Smart Alerts, App Center, Startup Apps, and Disk Map."
     },
     {
+      "id": "creator",
+      "name": "Creator & Streamer",
+      "description": "Dashboard, Creator Studio (OBS WebSocket v5, Audio Guard, USB Map, Studio Lights, Deck, Media Pipeline), Network, Thermal Lab, RGB Studio, Profiles, Disk Map, WriteWatch, Backup & Sync, Smart Alerts, and Homelab."
+    },
+    {
       "id": "itpro",
       "name": "IT & SysAdmin Suite",
       "description": "Dashboard, Network, Tasks & Ports, UltimaDiagX, Smart Alerts, Snapshots, Backup Sync, Security, SSH & Certs, Homelab, Profiles, Startup, Sharing, App Center, Disk Map, and Devices."
@@ -382,6 +387,23 @@
         "src\\file_organizer.rs"
       ],
       "installerTypes": ["full", "essentials"],
+      "defaultEnabled": true
+    },
+    {
+      "id": "creatorstudio",
+      "name": "Creator Studio (OBS, Audio Guard, USB Map, Studio Lights & Media Pipeline)",
+      "shortName": "Creator Studio",
+      "icon": "🎙️",
+      "group": "Gaming & Creator",
+      "navSlot": "gaming",
+      "tabButtonId": "tabCreatorStudio",
+      "panelId": "viewCreatorStudioPanel",
+      "description": "Go-Live Readiness Doctor, zero-driver Win32 WASAPI per-app mixer & mic peak meter, USB xHCI controller bandwidth map, native OBS WebSocket v5 live control & chapter markers, Elgato Key Light/WLED studio lighting, Virtual Macro Control Deck, NLE media cache cleaner (FilmCraft, Premiere, DaVinci Resolve, CapCut, OBS), and FFmpeg batch prep.",
+      "files": [
+        "src\\creator_studio.rs",
+        "src\\obs_ws.rs"
+      ],
+      "installerTypes": ["full", "creator", "gamer"],
       "defaultEnabled": true
     },
     {

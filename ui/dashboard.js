@@ -5,11 +5,51 @@ const unavailable = "—";
 const smokeErrors = [];
 let statusErrorUntil = 0;
 
-function showToast(message, tone = "info") {
+function showToast(message, tone = "info", durationMs = 3400, action = null) {
     if (!message) return;
-    const stack = byId("cwToastStack");
-    if (stack && stack.childElementCount > 0) stack.replaceChildren();
     log(message, tone);
+    const stack = byId("cwToastStack");
+    if (!stack || document.hidden) return;
+    const normTone = tone === "ok" || tone === "warn" || tone === "crit" ? tone : "info";
+    const icons = { ok: "✓", warn: "⚠", crit: "✕", info: "ℹ" };
+    const card = document.createElement("div");
+    card.className = `cw-toast tone-${normTone}`;
+    card.setAttribute("role", "status");
+    const ico = element("span", "cw-toast-ico", icons[normTone]);
+    const text = element("span", "cw-toast-msg", String(message));
+    card.append(ico, text);
+    const dismiss = () => {
+        if (card.dataset.dismissed) return;
+        card.dataset.dismissed = "1";
+        card.classList.add("is-leaving");
+        setTimeout(() => card.remove(), 190);
+    };
+    if (action?.label && typeof action.onClick === "function") {
+        const actBtn = document.createElement("button");
+        actBtn.type = "button";
+        actBtn.className = "cw-toast-action";
+        actBtn.textContent = action.label;
+        actBtn.addEventListener("click", () => {
+            dismiss();
+            action.onClick();
+        });
+        card.append(actBtn);
+    }
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "cw-toast-close";
+    closeBtn.setAttribute("aria-label", "Dismiss notification");
+    closeBtn.textContent = "✕";
+    closeBtn.addEventListener("click", dismiss);
+    card.append(closeBtn);
+    const ms = Math.max(1800, Math.min(10000, Number(durationMs) || 3400));
+    const bar = document.createElement("div");
+    bar.className = "cw-toast-bar";
+    bar.style.animationDuration = `${ms}ms`;
+    card.append(bar);
+    stack.append(card);
+    while (stack.childElementCount > 4) stack.firstElementChild?.remove();
+    setTimeout(dismiss, ms);
 }
 window.showToast = showToast;
 
@@ -320,6 +360,7 @@ function recordSmokeError(msg) {
         origConsoleError(...args);
     };
     window.addEventListener("error", (ev) => {
+        if (/ResizeObserver loop/i.test(String(ev.message || ""))) return;
         recordSmokeError(`JS error: ${ev.message} (${ev.filename}:${ev.lineno})`);
     });
     window.addEventListener("unhandledrejection", (ev) => {
@@ -1364,6 +1405,10 @@ function openInlineDropdown(anchor, itemsOrLoader, options = {}) {
             }
             let lastGroup = null;
             for (const item of items) {
+                if (item.kind === "separator") {
+                    menu.append(element("div", "cw-dd-sep"));
+                    continue;
+                }
                 if (item.group && item.group !== lastGroup) {
                     if (lastGroup !== null) menu.append(element("div", "cw-dd-sep"));
                     menu.append(element("div", "cw-dd-header", item.group));
@@ -1371,7 +1416,9 @@ function openInlineDropdown(anchor, itemsOrLoader, options = {}) {
                 }
                 const btn = document.createElement("button");
                 btn.type = "button";
-                btn.className = "cw-dd-item" + (item.active ? " is-active" : "");
+                btn.className = "cw-dd-item"
+                    + (item.active ? " is-active" : "")
+                    + (item.tone === "danger" ? " tone-danger" : "");
                 btn.setAttribute("role", options.point ? "menuitem" : "menuitemradio");
                 if (!options.point) btn.setAttribute("aria-checked", String(Boolean(item.active)));
                 btn.dataset.dropdownValue = String(item.id);
@@ -1386,6 +1433,7 @@ function openInlineDropdown(anchor, itemsOrLoader, options = {}) {
                 body.append(element("span", "cw-dd-label", item.name));
                 if (item.detail) body.append(element("span", "cw-dd-detail", item.detail));
                 btn.append(body);
+                if (item.shortcut) btn.append(element("span", "cw-dd-shortcut", item.shortcut));
                 btn.addEventListener("click", () => finish(String(item.id), true));
                 menu.append(btn);
             }
@@ -1803,7 +1851,14 @@ async function start() {
         return phoneLink;
     });
     const ensureModulesHub = () => modulesHub ? Promise.resolve(modulesHub) : loadOnce("moduleshub", async () => {
-        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureScript("modules-hub.js")]);
+        await Promise.all([
+            ensureStyle("style-modules.css"),
+            ensureStyle("modules-hub.css"),
+            ensureScript("proxmox-manager.js"),
+            ensureScript("truenas-manager.js"),
+            ensureScript("home-assistant.js"),
+            ensureScript("modules-hub.js")
+        ]);
         withPanelsMounted(MODULES_HUB_PANELS, () => { modulesHub = createModulesHub(invoke, { closeDropdowns }); });
         return modulesHub;
     });
@@ -2000,6 +2055,8 @@ async function start() {
     const views = [
         ["dashboard", "tabDashboard", "viewDashboardGrid", null, null],
         ["network", "tabNetwork", "viewNetworkManagerPanel", "netmanager", null],
+        ["wifianalyzer", "tabWifiAnalyzer", "viewWifiAnalyzerPanel", "netmanager", null],
+        ["creatorstudio", "tabCreatorStudio", "viewCreatorStudioPanel", "creatorstudio", "tabGamingMenu"],
         ["tasks", "tabTasksPorts", "viewTasksPortsPanel", "tasksports", null],
         ["diagx", "tabUltimaDiagX", "viewUltimaDiagXPanel", "diagx", null],
         ["github", "tabGitHubManager", "viewGitHubPanel", "github", "tabDevMenu"],
@@ -2198,14 +2255,14 @@ async function start() {
             const leftEl = headerDeck.querySelector(".header-left-group");
             const tabsEl = headerDeck.querySelector(".modular-tabs");
             const rightEl = headerDeck.querySelector(".header-right-group");
-            if (!clockEl || !stageEl || !leftEl || !tabsEl || !rightEl) return;
+            if (!clockEl || !stageEl || !leftEl || !rightEl) return;
             const deckRect = headerDeck.getBoundingClientRect();
             if (deckRect.width <= 0) return;
             const leftRect = leftEl.getBoundingClientRect();
-            const tabsRect = tabsEl.getBoundingClientRect();
+            const tabsRect = tabsEl?.getBoundingClientRect() || null;
             const rightRect = rightEl.getBoundingClientRect();
             const clockW = Math.max(clockEl.offsetWidth, clockEl.scrollWidth);
-            const tabsOnRow1 = sameHeaderRow(tabsRect, leftRect);
+            const tabsOnRow1 = tabsRect ? sameHeaderRow(tabsRect, leftRect) : false;
             const rightOnRow1 = sameHeaderRow(rightRect, leftRect);
 
             if (!rightOnRow1) {
@@ -2418,12 +2475,21 @@ async function start() {
         renderCrash();
         for (const entry of volumeRows.values()) entry.map.hidden = !diskMapAvailable || !mapEligible(entry.volume);
         for (const [, button, , module] of views) {
-            if (module) byId(button).hidden = disabled.includes(module);
+            const el = byId(button);
+            if (module && el) el.hidden = disabled.includes(module);
+        }
+        const netDisabled = disabled.includes("netmanager");
+        for (const subBtn of document.querySelectorAll("#cwSidebar [data-net-sub]")) {
+            subBtn.hidden = netDisabled;
         }
         for (const [triggerId, menuId] of dropdownPairs.slice(0, 4)) {
-            const anyVisible = [...byId(menuId).querySelectorAll(".nav-menu-item")].some((b) => !b.hidden);
-            byId(triggerId).parentElement.hidden = !anyVisible;
+            const menuEl = byId(menuId);
+            const trigEl = byId(triggerId);
+            if (!menuEl || !trigEl?.parentElement) continue;
+            const anyVisible = [...menuEl.querySelectorAll(".nav-menu-item")].some((b) => !b.hidden);
+            trigEl.parentElement.hidden = !anyVisible;
         }
+        syncSidebarGroupVisibility();
         if (views.some(([view, , , module]) => view === currentView && disabled.includes(module))) {
             if (panels.tab) void nativeWindow.close().catch((error) => log(String(error)));
             else void selectView("dashboard");
@@ -2439,13 +2505,13 @@ async function start() {
     const shortMenuNames = {
         github: "🐙 GitHub", jira: "📋 Jira", wsl: "🐧 WSL", docker: "🐳 Docker", sshcerts: "🔐 SSH", homelab: "🌐 Homelab",
         alerts: "🔔 Alerts", updates: "📦 App Center", snapshots: "📸 Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", phonelink: "📱 Phone Link", security: "🛡️ Security",
-        gamepad: "🕹️ Input Lab", gamingdevices: "📡 Bluetooth Devices", rgbstudio: "🌈 RGB Studio", gameblackbox: "📊 Capture & Compare", gameprofiles: "🎮 Game Profiles", steamprofile: "🎲 Steam Profile",
+        creatorstudio: "🎙️ Creator Studio", gamepad: "🕹️ Input Lab", gamingdevices: "📡 Bluetooth Devices", rgbstudio: "🌈 RGB Studio", gameblackbox: "📊 Capture & Compare", gameprofiles: "🎮 Game Profiles", steamprofile: "🎲 Steam Profile",
         profiles: "⚡ Profiles", startup: "🚀 Startup", sharing: "📂 Sharing", apps: "📦 App Center", appstore: "⬇️ Installer",
         diskmap: "🗺️ Disk Map", writewatch: "✍️ WriteWatch", devices: "🧩 Devices", organizer: "🗂️ Organizer", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
     };
 
     const STREAMER_SENSITIVE_VIEWS = new Set([
-        "network", "tasks", "diagx",
+        "network", "wifianalyzer", "tasks", "diagx",
         "github", "jira", "wsl", "docker", "sshcerts", "homelab",
         "snapshots", "backupsync", "security",
         "gamingdevices",
@@ -2570,6 +2636,8 @@ async function start() {
         closeDropdowns();
         if (prevView && prevView !== name) {
             if (prevView === "network") networkView?.leave?.();
+            if (prevView === "wifianalyzer") wifiAnalyzer?.leave?.();
+        if (prevView === "creatorstudio") creatorStudio?.leave?.();
             if (prevView === "diskmap") diskMap?.leave?.();
             if (prevView === "writewatch") writeWatch?.leave?.();
             if (prevView === "thermal") thermalLab?.leave?.();
@@ -2614,12 +2682,28 @@ async function start() {
             const active = view === name;
             const panelActive = panel === activePanel;
             const btn = byId(button);
-            btn.classList.toggle("active", panelActive);
-            if (btn.getAttribute("role") !== "menuitem") {
-                btn.setAttribute("aria-pressed", String(panelActive));
+            if (btn) {
+                const isNetMain = button === "tabNetwork" && name === "network" && subview && subview !== "adapters";
+                btn.classList.toggle("active", panelActive && !isNetMain);
+                if (btn.getAttribute("role") !== "menuitem") {
+                    btn.setAttribute("aria-pressed", String(panelActive && !isNetMain));
+                }
             }
             if (active && parentDropdown) activeDropdowns.add(parentDropdown);
         }
+        for (const subBtn of document.querySelectorAll("#cwSidebar [data-net-sub]")) {
+            const subActive = name === "network" && subview === subBtn.dataset.netSub;
+            subBtn.classList.toggle("active", subActive);
+        }
+        const crumbEl = byId("hdrBreadcrumb");
+        if (crumbEl) {
+            const subNames = { adapters: "Adapters & IP", diagnostics: "Active Diagnostics", wifiroutes: "Routes & ARP", traffic: "App Traffic & Firewall" };
+            crumbEl.textContent = name === "network" && subview && subNames[subview]
+                ? `📡 Network › ${subNames[subview]}`
+                : (name === "wifianalyzer" ? "📶 Network › Wi-Fi Analyzer" : name === "creatorstudio" ? "🎙️ Gaming & Creator › Creator Studio" : viewLabel(name));
+        }
+        syncHistoryButtons();
+        renderPinnedSidebar();
         window.cwApp?.syncAdaptiveLabels?.(true);
         for (const [triggerId, [labelId, fallbackFull, fallbackShort]] of Object.entries(dropdownDefaults)) {
             const active = activeDropdowns.has(triggerId);
@@ -2659,6 +2743,14 @@ async function start() {
                 const nv = await ensureNetworkView();
                 if (seq !== viewSeq) return;
                 await nv.select(subview ?? "adapters");
+            } else if (name === "wifianalyzer") {
+                const wa = await ensureWifiAnalyzer();
+                if (seq !== viewSeq) return;
+                await wa.show();
+            } else if (name === "creatorstudio") {
+                const cs = await ensureCreatorStudio();
+                if (seq !== viewSeq) return;
+                await cs.show();
             } else if (name === "diskmap") {
                 const dm = await ensureDiskMap();
                 if (seq !== viewSeq) return;
@@ -2721,6 +2813,138 @@ async function start() {
         }
     }
 
+    function syncHistoryButtons() {
+        const backBtn = byId("btnNavBack");
+        const fwdBtn = byId("btnNavForward");
+        if (backBtn) backBtn.disabled = viewHistoryIndex <= 0;
+        if (fwdBtn) fwdBtn.disabled = viewHistoryIndex >= viewHistory.length - 1;
+    }
+    byId("btnNavBack")?.addEventListener("click", () => void navigateViewHistory(-1));
+    byId("btnNavForward")?.addEventListener("click", () => void navigateViewHistory(1));
+
+    // Standalone Native Win32 Wi-Fi Analyzer (lazy CSS + JS loader)
+    let wifiAnalyzer = null;
+    const ensureWifiAnalyzer = () => wifiAnalyzer ? Promise.resolve(wifiAnalyzer) : loadOnce("wifianalyzer", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureScript("wifi-analyzer.js")]);
+        withPanelsMounted(["viewWifiAnalyzerPanel"], () => {
+            wifiAnalyzer = typeof createWifiAnalyzer === "function" ? createWifiAnalyzer(invoke) : { show: () => {}, leave: () => {} };
+        });
+        return wifiAnalyzer;
+    });
+
+    // Creator Studio (OBS WebSocket v5, WASAPI Mixer, USB Map, Studio Lights, Media Pipeline)
+    let creatorStudio = null;
+    const ensureCreatorStudio = () => creatorStudio ? Promise.resolve(creatorStudio) : loadOnce("creatorstudio", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("creator-studio.css"), ensureScript("creator-studio.js")]);
+        withPanelsMounted(["viewCreatorStudioPanel"], () => {
+            creatorStudio = typeof createCreatorStudio === "function"
+                ? createCreatorStudio(invoke, { openView: (v) => void selectView(v) })
+                : { show: () => {}, leave: () => {} };
+        });
+        return creatorStudio;
+    });
+
+    const SB_COLLAPSE_KEY = "cw.sidebar.collapsed.v1";
+    const SB_PINNED_KEY = "cw.sidebar.pinned.v1";
+    const SB_FOLDED_KEY = "cw.sidebar.folded.v1";
+    const sidebarEl = byId("cwSidebar");
+    const sidebarToggleBtn = byId("btnSidebarToggle");
+    let pinnedViews = (() => {
+        try { const a = JSON.parse(localStorage.getItem(SB_PINNED_KEY) || "[]"); return Array.isArray(a) ? a : []; }
+        catch { return []; }
+    })();
+    const foldedGroups = new Set((() => {
+        try { return JSON.parse(localStorage.getItem(SB_FOLDED_KEY) || "[]"); }
+        catch { return []; }
+    })());
+
+    function setSidebarCollapsed(collapsed, persist = true) {
+        if (!sidebarEl) return;
+        sidebarEl.classList.toggle("is-collapsed", collapsed);
+        sidebarToggleBtn?.setAttribute("aria-expanded", String(!collapsed));
+        if (persist) {
+            try { localStorage.setItem(SB_COLLAPSE_KEY, collapsed ? "1" : "0"); } catch { /* ignore */ }
+        }
+    }
+    if (sidebarEl) {
+        if (panels.kind) {
+            sidebarEl.hidden = true;
+            if (sidebarToggleBtn) sidebarToggleBtn.hidden = true;
+        } else {
+            const savedCol = (() => { try { return localStorage.getItem(SB_COLLAPSE_KEY); } catch { return null; } })();
+            setSidebarCollapsed(savedCol === "1" || (savedCol == null && window.innerWidth < 920), false);
+        }
+    }
+    sidebarToggleBtn?.addEventListener("click", () => {
+        if (!sidebarEl) return;
+        setSidebarCollapsed(!sidebarEl.classList.contains("is-collapsed"), true);
+    });
+
+    function syncSidebarGroupVisibility() {
+        if (!sidebarEl) return;
+        for (const grp of sidebarEl.querySelectorAll(".cw-sb-group[data-sb-group]")) {
+            const items = [...grp.querySelectorAll(".cw-sb-item")];
+            if (!items.length) continue;
+            grp.hidden = !items.some((b) => !b.hidden);
+        }
+        renderPinnedSidebar();
+    }
+
+    function renderPinnedSidebar() {
+        const wrap = byId("cwSidebarPinnedWrap");
+        const list = byId("cwSidebarPinnedList");
+        if (!wrap || !list) return;
+        const valid = pinnedViews.filter((v) => {
+            const entry = views.find(([name]) => name === v);
+            return entry && (!entry[3] || !hiddenModules.includes(entry[3]));
+        });
+        wrap.hidden = !valid.length;
+        list.replaceChildren(...valid.map((v, idx) => {
+            const srcBtn = byId(views.find(([name]) => name === v)?.[1]);
+            const ico = srcBtn?.querySelector(".cw-sb-ico")?.textContent || "⭐";
+            const lbl = srcBtn?.querySelector(".cw-sb-lbl")?.textContent || v;
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "cw-sb-item" + (currentView === v ? " active" : "");
+            btn.title = `${lbl} (Ctrl+${idx + 1})`;
+            btn.append(element("span", "cw-sb-ico", ico), element("span", "cw-sb-lbl", lbl));
+            btn.addEventListener("click", () => void selectView(v));
+            bindContextMenu(btn, `${lbl} favorite`, () => [
+                { id: "open", name: "📂 Open", run: () => selectView(v) },
+                { id: "unpin", name: "✕ Unpin from Favorites", tone: "danger", run: () => togglePinnedView(v) }
+            ]);
+            return btn;
+        }));
+    }
+
+    function togglePinnedView(view) {
+        if (pinnedViews.includes(view)) pinnedViews = pinnedViews.filter((v) => v !== view);
+        else pinnedViews = [...pinnedViews.slice(0, 8), view];
+        try { localStorage.setItem(SB_PINNED_KEY, JSON.stringify(pinnedViews)); } catch { /* ignore */ }
+        renderPinnedSidebar();
+    }
+
+    for (const grp of document.querySelectorAll("#cwSidebar .cw-sb-group[data-sb-group]")) {
+        const key = grp.dataset.sbGroup;
+        const hdr = grp.querySelector(".cw-sb-group-hdr");
+        if (!hdr) continue;
+        if (foldedGroups.has(key)) {
+            grp.classList.add("is-folded");
+            hdr.setAttribute("aria-expanded", "false");
+        }
+        hdr.addEventListener("click", () => {
+            const folded = grp.classList.toggle("is-folded");
+            hdr.setAttribute("aria-expanded", String(!folded));
+            if (folded) foldedGroups.add(key);
+            else foldedGroups.delete(key);
+            try { localStorage.setItem(SB_FOLDED_KEY, JSON.stringify([...foldedGroups])); } catch { /* ignore */ }
+        });
+    }
+    for (const subBtn of document.querySelectorAll("#cwSidebar [data-net-sub]")) {
+        subBtn.addEventListener("click", () => void selectView("network", subBtn.dataset.netSub));
+    }
+    renderPinnedSidebar();
+
     async function navigateViewHistory(delta) {
         if (panels.kind || document.querySelector("dialog[open]")) return false;
         const nextIdx = viewHistoryIndex + delta;
@@ -2733,6 +2957,7 @@ async function start() {
             await selectView(target.name, target.subview, false, target.quickRun);
         } finally {
             navigatingHistory = false;
+            syncHistoryButtons();
         }
         return true;
     }
@@ -2760,6 +2985,32 @@ async function start() {
     }, true);
 
     window.addEventListener("keydown", (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "b") {
+            if (ev.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+            ev.preventDefault();
+            sidebarToggleBtn?.click();
+            return;
+        }
+        if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && /^[1-9]$/.test(ev.key)) {
+            if (ev.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+            const target = pinnedViews[Number(ev.key) - 1];
+            if (target) {
+                ev.preventDefault();
+                void selectView(target);
+                return;
+            }
+        }
+        if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === "/") {
+            if (ev.target?.closest?.("input, textarea, select, [contenteditable='true']") || document.querySelector("dialog[open]")) return;
+            const visibleSearch = [...document.querySelectorAll('#cwMainStage input[type="search"], #cwMainStage .tab-search-input')]
+                .find((el) => !el.disabled && el.offsetParent !== null);
+            if (visibleSearch) {
+                ev.preventDefault();
+                visibleSearch.focus();
+                visibleSearch.select?.();
+                return;
+            }
+        }
         if (ev.key === "BrowserBack" || (ev.altKey && !ev.ctrlKey && !ev.shiftKey && ev.key === "ArrowLeft")) {
             if (ev.key !== "BrowserBack" && ev.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
             ev.preventDefault();
@@ -2838,9 +3089,18 @@ async function start() {
             for (const row of adaptiveRows) fitAdaptiveRow(row, force);
         });
     }
+    const adaptivePending = new Set();
+    let adaptiveObsRaf = 0;
     const adaptiveObserver = typeof ResizeObserver !== "undefined"
         ? new ResizeObserver((entries) => {
-            for (const entry of entries) fitAdaptiveRow(entry.target, false);
+            for (const entry of entries) adaptivePending.add(entry.target);
+            if (!adaptiveObsRaf) {
+                adaptiveObsRaf = requestAnimationFrame(() => {
+                    adaptiveObsRaf = 0;
+                    for (const row of adaptivePending) fitAdaptiveRow(row, false);
+                    adaptivePending.clear();
+                });
+            }
         })
         : null;
     function registerAdaptiveScope(root = document) {
@@ -2984,14 +3244,18 @@ async function start() {
                 items.push({ id: "refresh-tab", name: "↻ Refresh Tab", run: () => refreshTabView(view) });
                 items.push({ id: "go-dashboard", name: "🏠 Back to Dashboard", run: () => selectView("dashboard") });
             }
-            items.push({
-                id: "manage-modules",
-                name: "⚙️ Manage Modules in Settings…",
-                run: () => {
-                    byId("preferences-toggle")?.click();
-                    setTimeout(() => document.querySelector('[data-settings-tab="modules"]')?.click(), 30);
+            items.push(
+                { id: "pin-fav", name: pinnedViews.includes(view) ? "✕ Unpin from Favorites" : "📌 Pin to Favorites", run: () => togglePinnedView(view) },
+                { kind: "separator" },
+                {
+                    id: "manage-modules",
+                    name: "⚙️ Manage Modules in Settings…",
+                    run: () => {
+                        byId("preferences-toggle")?.click();
+                        setTimeout(() => document.querySelector('[data-settings-tab="modules"]')?.click(), 30);
+                    }
                 }
-            });
+            );
             return items;
         });
     }
@@ -3012,14 +3276,18 @@ async function start() {
                     { id: "go-dashboard", name: "🏠 Back to Dashboard", run: () => selectView("dashboard") }
                 );
             }
-            items.push({
-                id: "manage-modules",
-                name: "⚙️ Manage Modules in Settings…",
-                run: () => {
-                    byId("preferences-toggle")?.click();
-                    setTimeout(() => document.querySelector('[data-settings-tab="modules"]')?.click(), 30);
+            items.push(
+                { id: "pin-fav", name: pinnedViews.includes(view) ? "✕ Unpin from Favorites" : "📌 Pin to Favorites", run: () => togglePinnedView(view) },
+                { kind: "separator" },
+                {
+                    id: "manage-modules",
+                    name: "⚙️ Manage Modules in Settings…",
+                    run: () => {
+                        byId("preferences-toggle")?.click();
+                        setTimeout(() => document.querySelector('[data-settings-tab="modules"]')?.click(), 30);
+                    }
                 }
-            });
+            );
             return items;
         });
     }
@@ -4295,6 +4563,7 @@ async function start() {
             try { localStorage.setItem(STREAMER_KEY, on ? "1" : "0"); } catch {}
         }
     }
+    window.cwSetStreamerMode = (enabled) => applyStreamerMode(enabled, true);
     try { applyStreamerMode(localStorage.getItem(STREAMER_KEY) === "1", false); } catch { applyStreamerMode(false, false); }
     for (const btn of streamerBtns) {
         btn.addEventListener("click", () => {
@@ -5207,25 +5476,63 @@ async function start() {
                     if (telLive.telemetryMode !== "live" || !byId("status").classList.contains("is-live")) {
                         throw new Error("Telemetry pill did not resume Live (green) state.");
                     }
-                    // Verify header dropdown toggle & Escape close + window lock round-trip
-                    byId("tabSystemMenu").click();
-                    if (!byId("navSystemMenu").classList.contains("open") || !byId("tabSystemMenu").closest(".nav-dropdown").classList.contains("open")) {
-                        throw new Error("Header dropdown menu did not open properly.");
+                    // Verify Sidebar collapse/expand + Header More menu Escape close + window lock round-trip
+                    const sbEl = byId("cwSidebar");
+                    const sbBtn = byId("btnSidebarToggle");
+                    if (sbEl && sbBtn) {
+                        const wasCol = sbEl.classList.contains("is-collapsed");
+                        sbBtn.click();
+                        if (sbEl.classList.contains("is-collapsed") === wasCol) {
+                            throw new Error("Sidebar toggle button did not toggle collapsed state.");
+                        }
+                        sbBtn.click();
+                    }
+                    byId("btnHeaderMore")?.click();
+                    if (!byId("navHeaderMoreMenu")?.classList.contains("open")) {
+                        throw new Error("Header More dropdown menu did not open properly.");
                     }
                     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-                    if (byId("navSystemMenu").classList.contains("open")) {
-                        throw new Error("Header dropdown menu did not close on Escape.");
+                    if (byId("navHeaderMoreMenu")?.classList.contains("open")) {
+                        throw new Error("Header More dropdown menu did not close on Escape.");
                     }
                     await invoke("set_window_lock_mode", { mode: "position" });
                     await invoke("set_window_lock_mode", { mode: "all" });
                     await invoke("set_window_lock_mode", { mode: "none" });
                     // Verify newly translated native Rust module views (lazy templates + dynamic JS/CSS)
                     const viewPanels = new Map(views.map(([v, , p]) => [v, p]));
-                    for (const viewName of ["profiles", "startup", "alerts", "snapshots", "backupsync", "battery", "security", "docker", "wsl", "sshcerts", "homelab", "apps", "appstore", "devices", "organizer", "writewatch", "github", "jira", "sharing", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"]) {
+                    for (const viewName of ["wifianalyzer", "creatorstudio", "profiles", "startup", "alerts", "snapshots", "backupsync", "battery", "security", "docker", "wsl", "sshcerts", "homelab", "apps", "appstore", "devices", "organizer", "writewatch", "github", "jira", "sharing", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"]) {
                         await selectView(viewName);
                         const panelEl = byId(viewPanels.get(viewName));
                         if (!panelEl || !panelEl.getClientRects().length) {
                             throw new Error(`Module view '${viewName}' panel did not become visible.`);
+                        }
+                        if (viewName === "creatorstudio") {
+                            if (!byId("cs-readiness-grid")?.children.length || !byId("cs-deck-grid")?.children.length) {
+                                throw new Error("Creator Studio did not render Go-Live readiness checks and Virtual Control Deck.");
+                            }
+                        }
+                        if (viewName === "wifianalyzer") {
+                            const waRows = byId("wifi-rows");
+                            const waPill = panelEl.querySelector(".mod-filter-pill");
+                            if (!waRows || !waRows.children.length) {
+                                throw new Error("Wi-Fi Analyzer did not initialize or render its table state.");
+                            }
+                            if (!waPill || parseFloat(getComputedStyle(waPill).borderTopLeftRadius || "0") < 10) {
+                                throw new Error("Wi-Fi Analyzer stylesheet (modules-hub.css) did not apply to filter pills.");
+                            }
+                        }
+                        if (viewName === "homelab") {
+                            for (const [tabId, paneId, label] of [
+                                ["homelab-tab-proxmox", "homelab-pane-proxmox", "Proxmox VE"],
+                                ["homelab-tab-truenas", "homelab-pane-truenas", "TrueNAS"],
+                                ["homelab-tab-ha", "homelab-pane-ha", "Home Assistant"]
+                            ]) {
+                                byId(tabId)?.click();
+                                if (!byId(paneId) || byId(paneId).hidden) {
+                                    throw new Error(`Homelab ${label} workspace sub-tab did not activate.`);
+                                }
+                            }
+                            byId("homelab-tab-mesh")?.click();
                         }
                         if (viewName === "devices") {
                             const devWrap = panelEl.querySelector(".mod-table-wrap");

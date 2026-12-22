@@ -7,9 +7,8 @@ use std::{
     hash::{BuildHasher, Hasher},
     io::{Read, Write},
     net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
-    os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -26,7 +25,6 @@ const MAX_DROP_FILE_BYTES: usize = 25 * 1024 * 1024;
 const PAIR_TTL_MS: u64 = 120_000;
 const REPLAY_WINDOW_SECS: i64 = 300;
 const ACTIVE_NOTICE_TTL_MS: u64 = 30_000;
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2063,21 +2061,51 @@ fn launch_installed_companion(
 }
 
 pub fn write_windows_clipboard_text(text: &str) -> Result<(), String> {
-    let mut child = Command::new("clip.exe")
-        .stdin(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|e| format!("clip.exe failed: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(text.as_bytes())
-            .map_err(|e| format!("clip.exe write failed: {e}"))?;
-    }
-    let status = child.wait().map_err(|e| e.to_string())?;
-    if status.success() {
+    use windows_sys::Win32::{
+        Foundation::GlobalFree,
+        System::{
+            DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
+            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+        },
+    };
+    const CF_UNICODETEXT: u32 = 13;
+
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = wide.len() * std::mem::size_of::<u16>();
+
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return Err("Could not open Windows clipboard (in use by another app).".into());
+        }
+        struct ClipGuard;
+        impl Drop for ClipGuard {
+            fn drop(&mut self) {
+                unsafe {
+                    CloseClipboard();
+                }
+            }
+        }
+        let _guard = ClipGuard;
+
+        if EmptyClipboard() == 0 {
+            return Err("Could not clear Windows clipboard.".into());
+        }
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if hmem.is_null() {
+            return Err("Failed allocating clipboard memory.".into());
+        }
+        let dst = GlobalLock(hmem);
+        if dst.is_null() {
+            GlobalFree(hmem);
+            return Err("Failed locking clipboard memory.".into());
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), dst.cast::<u16>(), wide.len());
+        GlobalUnlock(hmem);
+        if SetClipboardData(CF_UNICODETEXT, hmem).is_null() {
+            GlobalFree(hmem);
+            return Err("Failed setting Windows clipboard text.".into());
+        }
         Ok(())
-    } else {
-        Err("clip.exe exited with error.".into())
     }
 }
 

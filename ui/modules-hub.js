@@ -2501,7 +2501,29 @@ function createModulesHub(invoke, helpers) {
     // =========================================================================
     // 12. MULTI-PC / HOMELAB MONITOR (Parallel Multi-Protocol + Launchers)
     // =========================================================================
+    const proxmoxMgr = typeof createProxmoxManager === "function"
+        ? createProxmoxManager(invoke, {
+            showStatus: (msg) => show("homelab-status", msg),
+            onServerAdded: (list) => renderHomelab(list)
+        })
+        : null;
+    const trueNasMgr = typeof createTrueNasManager === "function"
+        ? createTrueNasManager(invoke, {
+            showStatus: (msg) => show("homelab-status", msg),
+            onServerAdded: (list) => renderHomelab(list)
+        })
+        : null;
+    const haMgr = typeof createHomeAssistantManager === "function"
+        ? createHomeAssistantManager(invoke, {
+            showStatus: (msg) => show("homelab-status", msg),
+            onServerAdded: (list) => renderHomelab(list)
+        })
+        : null;
+
     function renderHomelab(nodes) {
+        proxmoxMgr?.setServers(nodes);
+        trueNasMgr?.setServers(nodes);
+        haMgr?.setServers(nodes);
         const kpi = byId("homelab-kpi");
         if (kpi) {
             const online = nodes.filter((n) => n.online === true).length;
@@ -2521,11 +2543,13 @@ function createModulesHub(invoke, helpers) {
         for (const n of nodes) {
             const proto = (n.protocol || "").toLowerCase();
             const isProxmox = proto === "proxmox";
+            const isTrueNas = proto === "truenas";
+            const isHa = proto === "homeassistant";
             const card = element("div", isProxmox ? "mod-card proxmox-card" : "mod-card");
             const head = element("div", "mod-card-head");
             const statusText = n.online == null ? "UNCHECKED" : n.online ? `ONLINE · ${n.latencyMs}ms` : "OFFLINE";
             const tone = n.online == null ? "neutral" : n.online ? "ok" : "crit";
-            const icon = proto === "agent" ? "🛰️" : isProxmox ? "🟠" : "🌐";
+            const icon = proto === "agent" ? "🛰️" : isProxmox ? "🟠" : isTrueNas ? "💾" : isHa ? "🏠" : "🌐";
             head.append(element("strong", "", `${icon} ${n.name}`), pill(statusText, tone));
             const acts = element("div", "panel-actions");
             const probeBtn = actionButton("Probe", () => void runHomelabAction({ kind: "probe_one", id: n.id }, probeBtn));
@@ -2540,9 +2564,30 @@ function createModulesHub(invoke, helpers) {
                 rdpBtn.className = "console-clear-btn btn-accent-action";
                 acts.append(rdpBtn);
             }
-            if (proto === "http" || proto === "https" || isProxmox) {
+            if (isProxmox) {
+                const mgrBtn = actionButton("🟠 Manage VMs", () => {
+                    setHomelabSubtab("proxmox", n.id);
+                });
+                mgrBtn.className = "console-clear-btn btn-accent-action";
+                acts.append(mgrBtn);
+            }
+            if (isTrueNas) {
+                const tnBtn = actionButton("💾 Manage NAS", () => {
+                    setHomelabSubtab("truenas", n.id);
+                });
+                tnBtn.className = "console-clear-btn btn-accent-action";
+                acts.append(tnBtn);
+            }
+            if (isHa) {
+                const haBtn = actionButton("🏠 Smart Home", () => {
+                    setHomelabSubtab("ha", n.id);
+                });
+                haBtn.className = "console-clear-btn btn-accent-action";
+                acts.append(haBtn);
+            }
+            if (proto === "http" || proto === "https" || isProxmox || isTrueNas || isHa) {
                 const webBtn = actionButton("Open Web", () => void runHomelabAction({ kind: "open_web", id: n.id }, webBtn));
-                webBtn.className = "console-clear-btn btn-accent-action";
+                webBtn.className = (isProxmox || isTrueNas || isHa) ? "console-clear-btn" : "console-clear-btn btn-accent-action";
                 acts.append(webBtn);
             }
             const delBtn = actionButton("Delete", async () => {
@@ -2906,16 +2951,30 @@ function createModulesHub(invoke, helpers) {
         });
     }
 
-    function setHomelabSubtab(tab) {
-        const isMesh = tab !== "fleet";
-        const meshPane = byId("homelab-pane-mesh");
-        const fleetPane = byId("homelab-pane-fleet");
-        if (meshPane) meshPane.hidden = !isMesh;
-        if (fleetPane) fleetPane.hidden = isMesh;
-        byId("homelab-tab-mesh")?.classList.toggle("is-active", isMesh);
-        byId("homelab-tab-fleet")?.classList.toggle("is-active", !isMesh);
-        byId("homelab-tab-mesh")?.setAttribute("aria-selected", String(isMesh));
-        byId("homelab-tab-fleet")?.setAttribute("aria-selected", String(!isMesh));
+    function setHomelabSubtab(tab, focusId = "") {
+        const valid = new Set(["mesh", "proxmox", "truenas", "ha", "fleet"]);
+        const active = valid.has(tab) ? tab : "mesh";
+        const panes = [
+            ["mesh", "homelab-pane-mesh", "homelab-tab-mesh"],
+            ["proxmox", "homelab-pane-proxmox", "homelab-tab-proxmox"],
+            ["truenas", "homelab-pane-truenas", "homelab-tab-truenas"],
+            ["ha", "homelab-pane-ha", "homelab-tab-ha"],
+            ["fleet", "homelab-pane-fleet", "homelab-tab-fleet"]
+        ];
+        for (const [t, paneId, tabId] of panes) {
+            const pane = byId(paneId);
+            if (pane) pane.hidden = active !== t;
+            const btn = byId(tabId);
+            if (!btn) continue;
+            btn.classList.toggle("is-active", active === t);
+            btn.classList.toggle("active", active === t);
+            btn.setAttribute("aria-selected", String(active === t));
+        }
+        if (active === "proxmox") void proxmoxMgr?.activate(focusId);
+        else proxmoxMgr?.deactivate();
+        if (active === "truenas") void trueNasMgr?.activate(focusId);
+        if (active === "ha") void haMgr?.activate(focusId);
+        else haMgr?.deactivate();
     }
     byId("homelab-subtabs")?.addEventListener("click", (ev) => {
         const btn = ev.target.closest("button[data-hl-tab]");
@@ -3019,13 +3078,17 @@ function createModulesHub(invoke, helpers) {
         const tokenInput = byId("homelab-token-input");
         const val = ev.currentTarget.value;
         if (portInput) {
-            const defaults = { agent: 9177, proxmox: 8006, ssh: 22, http: 80, https: 443, rdp: 3389, winrm: 5985, icmp: 0, tcp: 22 };
+            const defaults = { agent: 9177, proxmox: 8006, truenas: 443, homeassistant: 8123, ssh: 22, http: 80, https: 443, rdp: 3389, winrm: 5985, icmp: 0, tcp: 22 };
             portInput.value = String(defaults[val] ?? 9177);
         }
         if (tokenInput) {
             tokenInput.placeholder = val === "proxmox"
                 ? "user@pam!tokenid=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                : "Agent Bearer or Proxmox user@pam!id=secret";
+                : val === "truenas"
+                    ? "TrueNAS API Key (1-xxxxxxxx...)"
+                    : val === "homeassistant"
+                        ? "Home Assistant Long-Lived Access Token (eyJ...)"
+                        : "Agent Bearer or API Token";
         }
     });
     byId("homelab-copy-agent")?.addEventListener("click", () => {
@@ -3218,6 +3281,9 @@ function createModulesHub(invoke, helpers) {
             } else if (viewName === "docker") {
                 byId("docker-containers-rows")?.replaceChildren();
                 byId("docker-images-rows")?.replaceChildren();
+            } else if (viewName === "homelab") {
+                proxmoxMgr?.deactivate();
+                haMgr?.deactivate();
             }
         }
     };

@@ -23,75 +23,15 @@
         <div class="header-left-group" data-tauri-drag-region>
             <button id="corewatch-project" class="icon-square-frame" type="button" aria-label="Open RustCoreWatch on GitHub" title="Open CoreWatch on GitHub (https://github.com/jonathan820612/CoreWatch-Host-Engine)"><img src="icon-64.png" class="header-corner-brand" alt="" draggable="false"></button>
             <span class="header-brand-title" data-tauri-drag-region>RUSTCOREWATCH</span>
-            <button id="header-version" class="rust-version rust-version-btn" type="button" title="Click to check for RustCoreWatch updates" aria-label="RustCoreWatch version — click to check for updates">v2.4.0-beta.1</button>
+            <button id="header-version" class="rust-version rust-version-btn" type="button" title="Click to check for RustCoreWatch updates" aria-label="RustCoreWatch version — click to check for updates">v2.4.0-beta.3</button>
+            <button id="btnSidebarToggle" class="tab-btn header-icon-btn" type="button" title="Toggle Navigation Sidebar (Ctrl+B)" aria-label="Toggle Navigation Sidebar" aria-expanded="true">☰</button>
+            <button id="btnNavBack" class="tab-btn header-icon-btn cw-hdr-nav-btn" type="button" title="Back (Mouse4 / Alt+←)" aria-label="Navigate Back" disabled>←</button>
+            <button id="btnNavForward" class="tab-btn header-icon-btn cw-hdr-nav-btn" type="button" title="Forward (Mouse5 / Alt+→)" aria-label="Navigate Forward" disabled>→</button>
+            <span id="hdrBreadcrumb" class="cw-hdr-breadcrumb" data-tauri-drag-region>📟 Dashboard</span>
             <button id="cmd-palette-toggle" class="tab-btn nav-cmdk-btn header-icon-btn" type="button" title="Quick Command Palette (Ctrl+K)" aria-label="Quick Command Palette">⌘<span class="nav-btn-label"> Ctrl+K</span></button>
             <button id="lock-window" class="tab-btn nav-lock-btn header-icon-btn" type="button" aria-label="Cycle window lock mode" aria-pressed="false" title="Window Unlocked — Click to lock position"><span id="lock-window-icon">🔓</span></button>
             <button id="pin" class="tab-btn nav-pin-btn header-icon-btn" type="button" aria-label="Keep CoreWatch on top" aria-pressed="false" title="Keep CoreWatch on top">📌</button>
         </div>
-        <nav class="modular-tabs" aria-label="RustCoreWatch views">
-            <button id="tabDashboard" class="tab-btn active" type="button" aria-controls="viewDashboardGrid" aria-pressed="true" title="Dashboard">📟 <span class="nav-label-full">Dashboard</span><span class="nav-label-short" aria-hidden="true">Dash</span></button>
-            <button id="tabNetwork" class="tab-btn" type="button" aria-controls="viewNetworkManagerPanel" aria-pressed="false" title="Network Manager">📡 <span class="nav-label-full">Network</span><span class="nav-label-short" aria-hidden="true">Net</span></button>
-            <button id="tabTasksPorts" class="tab-btn" type="button" aria-controls="viewTasksPortsPanel" aria-pressed="false" title="Tasks &amp; Ports">🧭 <span class="nav-label-full">Tasks &amp; Ports</span><span class="nav-label-short" aria-hidden="true">Tasks</span></button>
-            <button id="tabUltimaDiagX" class="tab-btn" type="button" aria-controls="viewUltimaDiagXPanel" aria-pressed="false" title="UltimaDiagX Diagnostics">🩺 <span class="nav-label-full">UltimaDiagX</span><span class="nav-label-short" aria-hidden="true">DiagX</span></button>
-            <div class="nav-dropdown" id="navDevDropdown">
-                <button id="tabDevMenu" class="tab-btn nav-dropdown-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="Developer &amp; Infrastructure Tools">
-                    <span id="lblDevMenuText"><span class="nav-label-full">💻 Dev &amp; Work</span><span class="nav-label-short" aria-hidden="true">💻 Dev</span></span> <span class="nav-caret">▾</span>
-                </button>
-                <div class="nav-dropdown-menu" id="navDevMenu" role="menu">
-                    <button id="tabGitHubManager" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🐙</span><span class="nav-mi-body"><strong>GitHub Manager</strong><small>Local Git repos, VS Code/Terminal launcher, clone &amp; releases</small></span></button>
-                    <button id="tabJiraManager" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📋</span><span class="nav-mi-body"><strong>Jira Manager</strong><small>Assigned Jira Cloud/DC tasks, comments &amp; JQL queries</small></span></button>
-                    <button id="tabWslManager" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🐧</span><span class="nav-mi-body"><strong>WSL Manager</strong><small>Linux distros, terminal launch, catalog &amp; .wslconfig</small></span></button>
-                    <button id="tabDockerServices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🐳</span><span class="nav-mi-body"><strong>Docker &amp; Dev Services</strong><small>Containers, logs, prune &amp; local dev services</small></span></button>
-                    <button id="tabSshCerts" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🔐</span><span class="nav-mi-body"><strong>SSH &amp; Certificates</strong><small>~/.ssh/config launcher, keys &amp; Windows cert expiry</small></span></button>
-                    <button id="tabHomelab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌐</span><span class="nav-mi-body"><strong>Multi-PC / Homelab</strong><small>Probe &amp; monitor remote servers, desktops &amp; NAS</small></span></button>
-                </div>
-            </div>
-            <div class="nav-dropdown" id="navOpsDropdown">
-                <button id="tabOpsMenu" class="tab-btn nav-dropdown-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="Protection, Updates, Backups, Power &amp; Security">
-                    <span id="lblOpsMenuText"><span class="nav-label-full">🛡️ Ops &amp; Guard</span><span class="nav-label-short" aria-hidden="true">🛡️ Ops</span></span> <span class="nav-caret">▾</span>
-                </button>
-                <div class="nav-dropdown-menu" id="navOpsMenu" role="menu">
-                    <button id="tabSmartAlerts" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🔔</span><span class="nav-mi-body"><strong>Smart Alerts &amp; Watchdog</strong><small>Thermal, RAM, storage &amp; network rules + toasts</small></span></button>
-                    <button id="tabUpdateCenter" class="nav-menu-item" type="button" role="menuitem" hidden><span class="nav-mi-icon">🔄</span><span class="nav-mi-body"><strong>Unified Update Center</strong><small>WinGet upgrades, pin/ignore, PowerShell &amp; CoreWatch</small></span></button>
-                    <button id="tabSnapshots" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📸</span><span class="nav-mi-body"><strong>System Snapshots &amp; Diff</strong><small>Restore Points + Before/After system state diff</small></span></button>
-                    <button id="tabBackupSync" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">💾</span><span class="nav-mi-body"><strong>Backup &amp; Folder Sync</strong><small>Robocopy incremental/mirror sync with dry-run</small></span></button>
-                    <button id="tabBatteryPeripherals" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🔋</span><span class="nav-mi-body"><strong>Battery &amp; Peripherals</strong><small>Battery health, wear, reports &amp; Bluetooth power</small></span></button>
-                    <button id="tabPhoneLink" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📱</span><span class="nav-mi-body"><strong>Phone Link (Android Hub)</strong><small>Screen mirror (scrcpy), wireless ADB, battery, screenshots &amp; file send</small></span></button>
-                    <button id="tabSecurityRepair" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🛡️</span><span class="nav-mi-body"><strong>Security &amp; Repair</strong><small>Secure Boot, HVCI, BitLocker, hosts &amp; SFC/DISM</small></span></button>
-                </div>
-            </div>
-            <div class="nav-dropdown" id="navGamingDropdown">
-                <button id="tabGamingMenu" class="tab-btn nav-dropdown-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="Gaming, Controllers, Wireless Peripherals &amp; RGB">
-                    <span id="lblGamingMenuText"><span class="nav-label-full">🎮 Gaming</span><span class="nav-label-short" aria-hidden="true">🎮 Game</span></span> <span class="nav-caret">▾</span>
-                </button>
-                <div class="nav-dropdown-menu" id="navGamingMenu" role="menu">
-                    <button id="tabGameBlackbox" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📊</span><span class="nav-mi-body"><strong>Gaming Capture &amp; Compare</strong><small>90s frame-time capture, stutter causes &amp; A/B compare</small></span></button>
-                    <button id="tabGameProfiles" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎮</span><span class="nav-mi-body"><strong>Game Profiles</strong><small>Auto P-Core/CCD0 routing, EcoQoS background control &amp; Proof Mode</small></span></button>
-                    <button id="tabSteamProfile" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎲</span><span class="nav-mi-body"><strong>Steam Profile &amp; Library</strong><small>Account metrics, owned vs. installed games, 1-click install &amp; Game Roulette</small></span></button>
-                    <button id="tabGamepadLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🕹️</span><span class="nav-mi-body"><strong>Input &amp; HID Lab</strong><small>Gamepad, ANSI keyboard, mouse, generic HID, virtual devices &amp; latency benches</small></span></button>
-                    <button id="tabGamingDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📡</span><span class="nav-mi-body"><strong>Bluetooth Devices</strong><small>Paired Bluetooth devices, nearby pairing, radio adapters &amp; audio output</small></span></button>
-                    <button id="tabRgbStudio" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌈</span><span class="nav-mi-body"><strong>RGB Lighting Studio</strong><small>Standalone Native USB HID, GPU NVAPI, RAM SMBus &amp; Thermal Reactive</small></span></button>
-                </div>
-            </div>
-            <div class="nav-dropdown" id="navSystemDropdown">
-                <button id="tabSystemMenu" class="tab-btn nav-dropdown-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="System &amp; Administration Tools">
-                    <span id="lblSystemMenuText"><span class="nav-label-full">🧰 System</span><span class="nav-label-short" aria-hidden="true">🧰 Sys</span></span> <span class="nav-caret">▾</span>
-                </button>
-                <div class="nav-dropdown-menu" id="navSystemMenu" role="menu">
-                    <button id="tabProfiles" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">⚡</span><span class="nav-mi-body"><strong>System Profiles &amp; Modes</strong><small>Normal, Work, Gaming, Streaming, Night &amp; custom</small></span></button>
-                    <button id="tabStartup" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🚀</span><span class="nav-mi-body"><strong>Startup Apps</strong><small>Windows boot registry &amp; Startup folder entries</small></span></button>
-                    <button id="tabSharing" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📂</span><span class="nav-mi-body"><strong>Sharing Center</strong><small>Windows SMB folder shares &amp; network permissions</small></span></button>
-                    <button id="tabInstalledApps" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📦</span><span class="nav-mi-body"><strong>App Center</strong><small>Installed apps, updates &amp; Install Center</small></span></button>
-                    <button id="tabAppStore" class="nav-menu-item" type="button" role="menuitem" hidden><span class="nav-mi-icon">⬇️</span><span class="nav-mi-body"><strong>App Installer</strong><small>Package managers &amp; catalog</small></span></button>
-                    <button id="tabDiskMap" class="nav-menu-item" type="button" role="menuitem" aria-controls="viewDiskMapPanel"><span class="nav-mi-icon">🗺️</span><span class="nav-mi-body"><strong>Disk Map (Visual Treemap)</strong><small>Fast visual storage treemap, largest files &amp; extensions</small></span></button>
-                    <button id="tabWriteWatch" class="nav-menu-item" type="button" role="menuitem" aria-controls="viewWriteWatchPanel"><span class="nav-mi-icon">✍️</span><span class="nav-mi-body"><strong>WriteWatch (SSD Wear Monitor)</strong><small>Live per-app SSD writes, GB/day burn rates &amp; hot-file watcher</small></span></button>
-                    <button id="tabDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🧩</span><span class="nav-mi-body"><strong>Devices &amp; Drivers</strong><small>Signed hardware drivers, driver age &amp; error inspector</small></span></button>
-                    <button id="tabOrganizer" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🗂️</span><span class="nav-mi-body"><strong>File Organizer</strong><small>Automated rule-based file sorting with dry-run &amp; undo</small></span></button>
-                    <button id="tabThermalLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌡️</span><span class="nav-mi-body"><strong>Thermal &amp; Cooling Lab</strong><small>System temps, AIO/pump, motherboard fan PWM/curve control &amp; bearing health</small></span></button>
-                    <button id="tabPlugins" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🧩</span><span class="nav-mi-body"><strong>Plugins &amp; Extension SDK</strong><small>Community modules, custom telemetry scripts &amp; starter generator</small></span></button>
-                </div>
-            </div>
-        </nav>
         <div class="header-drag-space header-center-stage" data-tauri-drag-region>
             <button id="headerClockMarquee" class="header-clock-marquee" type="button" title="System Local Time — Left-click: Open Calendar · Right-click: Toggle 12h / 24h format" aria-label="System Local Time" aria-expanded="false">
                 <span class="hcm-pulse" aria-hidden="true"></span>
@@ -154,6 +94,87 @@
             <button id="popout-close" class="exit-system-btn popout-close-btn" type="button" aria-label="Close pop-out" title="Close pop-out and return to dashboard">✕</button>
         </div>
     </header>
+    <div id="cwAppShell" class="cw-app-shell">
+        <aside id="cwSidebar" class="cw-sidebar" aria-label="RustCoreWatch navigation">
+            <div id="cwSidebarPinnedWrap" class="cw-sb-group" hidden>
+                <div class="cw-sb-group-hdr"><span>📌 PINNED</span></div>
+                <div id="cwSidebarPinnedList" class="cw-sb-items"></div>
+            </div>
+            <div class="cw-sb-group" data-sb-group="overview">
+                <div class="cw-sb-items">
+                    <button id="tabDashboard" class="cw-sb-item active" type="button" aria-controls="viewDashboardGrid" aria-pressed="true" title="Dashboard"><span class="cw-sb-ico">📟</span><span class="cw-sb-lbl">Dashboard</span></button>
+                </div>
+            </div>
+            <div class="cw-sb-group" data-sb-group="network">
+                <button class="cw-sb-group-hdr" type="button" aria-expanded="true"><span class="cw-sb-group-title">📡 Network</span><span class="cw-sb-caret">▾</span></button>
+                <div class="cw-sb-items">
+                    <button id="tabNetwork" class="cw-sb-item" type="button" aria-controls="viewNetworkManagerPanel" title="Adapters &amp; IP"><span class="cw-sb-ico">🔌</span><span class="cw-sb-lbl">Adapters &amp; IP</span></button>
+                    <button id="tabWifiAnalyzer" class="cw-sb-item" type="button" aria-controls="viewWifiAnalyzerPanel" title="Standalone Wi-Fi Analyzer (Spectrum &amp; Channel Scanner)"><span class="cw-sb-ico">📶</span><span class="cw-sb-lbl">Wi-Fi Analyzer</span></button>
+                    <button id="tabNetDiag" class="cw-sb-item" type="button" data-net-sub="diagnostics" title="Active Network Diagnostics"><span class="cw-sb-ico">🧪</span><span class="cw-sb-lbl">Active Diagnostics</span></button>
+                    <button id="tabNetWifiRoutes" class="cw-sb-item" type="button" data-net-sub="wifiroutes" title="Wi-Fi, Routes &amp; ARP"><span class="cw-sb-ico">🌐</span><span class="cw-sb-lbl">Routes &amp; ARP</span></button>
+                    <button id="tabNetTraffic" class="cw-sb-item" type="button" data-net-sub="traffic" title="Per-App Network Traffic &amp; Firewall"><span class="cw-sb-ico">📊</span><span class="cw-sb-lbl">App Traffic &amp; Firewall</span></button>
+                    <button id="tabHomelab" class="cw-sb-item" type="button" title="CoreWatch LAN Mesh &amp; Homelab Fleet"><span class="cw-sb-ico">🕸️</span><span class="cw-sb-lbl">LAN Mesh &amp; Homelab</span></button>
+                    <button id="tabSharing" class="cw-sb-item" type="button" title="SMB Sharing Center"><span class="cw-sb-ico">📂</span><span class="cw-sb-lbl">SMB Sharing</span></button>
+                </div>
+            </div>
+            <div class="cw-sb-group" data-sb-group="diagnostics">
+                <button class="cw-sb-group-hdr" type="button" aria-expanded="true"><span class="cw-sb-group-title">🩺 Diagnostics</span><span class="cw-sb-caret">▾</span></button>
+                <div class="cw-sb-items">
+                    <button id="tabUltimaDiagX" class="cw-sb-item" type="button" aria-controls="viewUltimaDiagXPanel" title="UltimaDiagX System Diagnostics"><span class="cw-sb-ico">🩺</span><span class="cw-sb-lbl">UltimaDiagX</span></button>
+                    <button id="tabTasksPorts" class="cw-sb-item" type="button" aria-controls="viewTasksPortsPanel" title="Tasks, Services &amp; Open Ports"><span class="cw-sb-ico">🧭</span><span class="cw-sb-lbl">Tasks &amp; Ports</span></button>
+                    <button id="tabSmartAlerts" class="cw-sb-item" type="button" title="Smart Alerts &amp; Watchdog"><span class="cw-sb-ico">🔔</span><span class="cw-sb-lbl">Smart Alerts</span></button>
+                    <button id="tabSnapshots" class="cw-sb-item" type="button" title="System Snapshots &amp; Diff"><span class="cw-sb-ico">📸</span><span class="cw-sb-lbl">Snapshots &amp; Diff</span></button>
+                    <button id="tabSecurityRepair" class="cw-sb-item" type="button" title="Security &amp; Repair"><span class="cw-sb-ico">🛡️</span><span class="cw-sb-lbl">Security &amp; Repair</span></button>
+                </div>
+            </div>
+            <div class="cw-sb-group" data-sb-group="storage">
+                <button class="cw-sb-group-hdr" type="button" aria-expanded="true"><span class="cw-sb-group-title">💾 Storage</span><span class="cw-sb-caret">▾</span></button>
+                <div class="cw-sb-items">
+                    <button id="tabDiskMap" class="cw-sb-item" type="button" aria-controls="viewDiskMapPanel" title="Disk Map &amp; Partitioner"><span class="cw-sb-ico">🗺️</span><span class="cw-sb-lbl">Disk Map</span></button>
+                    <button id="tabWriteWatch" class="cw-sb-item" type="button" aria-controls="viewWriteWatchPanel" title="WriteWatch SSD Wear Monitor"><span class="cw-sb-ico">✍️</span><span class="cw-sb-lbl">WriteWatch</span></button>
+                    <button id="tabOrganizer" class="cw-sb-item" type="button" title="File Organizer &amp; Duplicate Finder"><span class="cw-sb-ico">🗂️</span><span class="cw-sb-lbl">File Organizer</span></button>
+                    <button id="tabBackupSync" class="cw-sb-item" type="button" title="Backup &amp; Folder Sync"><span class="cw-sb-ico">💾</span><span class="cw-sb-lbl">Backup &amp; Sync</span></button>
+                </div>
+            </div>
+            <div class="cw-sb-group" data-sb-group="gaming">
+                <button class="cw-sb-group-hdr" type="button" aria-expanded="true"><span class="cw-sb-group-title">🎮 Gaming &amp; Creator</span><span class="cw-sb-caret">▾</span></button>
+                <div class="cw-sb-items">
+                    <button id="tabCreatorStudio" class="cw-sb-item" type="button" aria-controls="viewCreatorStudioPanel" title="Creator Studio — OBS, Audio Guard, USB Map, Key Lights, Control Deck &amp; Media Pipeline"><span class="cw-sb-ico">🎙️</span><span class="cw-sb-lbl">Creator Studio</span></button>
+                    <button id="tabGameProfiles" class="cw-sb-item" type="button" title="Game Profiles"><span class="cw-sb-ico">🎮</span><span class="cw-sb-lbl">Game Profiles</span></button>
+                    <button id="tabGameBlackbox" class="cw-sb-item" type="button" title="Gaming Capture &amp; Compare"><span class="cw-sb-ico">📊</span><span class="cw-sb-lbl">Capture &amp; Compare</span></button>
+                    <button id="tabSteamProfile" class="cw-sb-item" type="button" title="Steam Profile &amp; Library"><span class="cw-sb-ico">🎲</span><span class="cw-sb-lbl">Steam Library</span></button>
+                    <button id="tabGamepadLab" class="cw-sb-item" type="button" title="Input &amp; HID Lab"><span class="cw-sb-ico">🕹️</span><span class="cw-sb-lbl">Input &amp; HID Lab</span></button>
+                    <button id="tabRgbStudio" class="cw-sb-item" type="button" title="RGB Lighting Studio"><span class="cw-sb-ico">🌈</span><span class="cw-sb-lbl">RGB Studio</span></button>
+                </div>
+            </div>
+            <div class="cw-sb-group" data-sb-group="system">
+                <button class="cw-sb-group-hdr" type="button" aria-expanded="true"><span class="cw-sb-group-title">🧰 System</span><span class="cw-sb-caret">▾</span></button>
+                <div class="cw-sb-items">
+                    <button id="tabThermalLab" class="cw-sb-item" type="button" title="Thermal &amp; Cooling Lab"><span class="cw-sb-ico">🌡️</span><span class="cw-sb-lbl">Thermal Lab</span></button>
+                    <button id="tabInstalledApps" class="cw-sb-item" type="button" title="App Center, Updates &amp; Installer"><span class="cw-sb-ico">📦</span><span class="cw-sb-lbl">App Center</span></button>
+                    <button id="tabUpdateCenter" class="cw-sb-item" type="button" hidden><span class="cw-sb-ico">🔄</span><span class="cw-sb-lbl">Updates</span></button>
+                    <button id="tabAppStore" class="cw-sb-item" type="button" hidden><span class="cw-sb-ico">⬇️</span><span class="cw-sb-lbl">Installer</span></button>
+                    <button id="tabStartup" class="cw-sb-item" type="button" title="Startup Apps"><span class="cw-sb-ico">🚀</span><span class="cw-sb-lbl">Startup Apps</span></button>
+                    <button id="tabDevices" class="cw-sb-item" type="button" title="Devices &amp; Drivers"><span class="cw-sb-ico">🧩</span><span class="cw-sb-lbl">Devices &amp; Drivers</span></button>
+                    <button id="tabGamingDevices" class="cw-sb-item" type="button" title="Bluetooth Devices"><span class="cw-sb-ico">📡</span><span class="cw-sb-lbl">Bluetooth Devices</span></button>
+                    <button id="tabBatteryPeripherals" class="cw-sb-item" type="button" title="Battery &amp; Peripherals"><span class="cw-sb-ico">🔋</span><span class="cw-sb-lbl">Battery &amp; Power</span></button>
+                    <button id="tabPhoneLink" class="cw-sb-item" type="button" title="Phone Link (Android Hub)"><span class="cw-sb-ico">📱</span><span class="cw-sb-lbl">Phone Link</span></button>
+                    <button id="tabProfiles" class="cw-sb-item" type="button" title="System Profiles &amp; Modes"><span class="cw-sb-ico">⚡</span><span class="cw-sb-lbl">System Profiles</span></button>
+                </div>
+            </div>
+            <div class="cw-sb-group" data-sb-group="dev">
+                <button class="cw-sb-group-hdr" type="button" aria-expanded="true"><span class="cw-sb-group-title">💻 Dev &amp; Infra</span><span class="cw-sb-caret">▾</span></button>
+                <div class="cw-sb-items">
+                    <button id="tabGitHubManager" class="cw-sb-item" type="button" title="GitHub Manager"><span class="cw-sb-ico">🐙</span><span class="cw-sb-lbl">GitHub</span></button>
+                    <button id="tabJiraManager" class="cw-sb-item" type="button" title="Jira Manager"><span class="cw-sb-ico">📋</span><span class="cw-sb-lbl">Jira</span></button>
+                    <button id="tabWslManager" class="cw-sb-item" type="button" title="WSL Manager"><span class="cw-sb-ico">🐧</span><span class="cw-sb-lbl">WSL</span></button>
+                    <button id="tabDockerServices" class="cw-sb-item" type="button" title="Docker &amp; Dev Services"><span class="cw-sb-ico">🐳</span><span class="cw-sb-lbl">Docker</span></button>
+                    <button id="tabSshCerts" class="cw-sb-item" type="button" title="SSH &amp; Certificates"><span class="cw-sb-ico">🔐</span><span class="cw-sb-lbl">SSH &amp; Certs</span></button>
+                    <button id="tabPlugins" class="cw-sb-item" type="button" title="Plugins &amp; Extension SDK"><span class="cw-sb-ico">🧩</span><span class="cw-sb-lbl">Plugins &amp; SDK</span></button>
+                </div>
+            </div>
+        </aside>
+        <div id="cwMainStage" class="cw-main-stage">
     <div id="dashboard-attention-bar" class="dashboard-attention-bar" role="region" aria-label="Items needing attention" hidden>
         <span id="attention-bar-title" class="attention-bar-title">⚠ Needs Attention</span>
         <div id="dashboard-attention-items" class="attention-bar-items"></div>
@@ -480,6 +501,364 @@
         </div>
     </div>
     <div id="tabViewHost"></div>
+        </div>
+    </div>
+    <template id="tpl-viewWifiAnalyzerPanel">
+    <section id="viewWifiAnalyzerPanel" class="tab-view-panel mod-panel" hidden>
+        <div class="mod-head">
+            <h2 class="wifi-head-title">📶 WI-FI ANALYZER <span class="wifi-native-badge">Native Win32 WLAN</span></h2>
+            <div class="mod-toolbar">
+                <button id="wifi-live-btn" class="console-clear-btn console-live-btn" type="button" aria-pressed="false" title="Toggle live 2-second signal walk-around survey"><span class="console-live-dot" aria-hidden="true"></span><span id="wifi-live-label">Live Survey: OFF</span></button>
+                <button id="wifi-scan-btn" class="console-clear-btn btn-accent-action" type="button">↻ Scan Wi-Fi</button>
+            </div>
+        </div>
+        <p id="wifi-status" class="mod-status" role="status">Click Scan Wi-Fi to inspect nearby 2.4 / 5 / 6 GHz access points and channel congestion.</p>
+        <div id="wifi-privacy-banner" class="mod-card wifi-card wifi-privacy-banner" hidden>
+            <div class="mod-card-head">
+                <div>
+                    <div class="mod-card-title">📍 Windows Location Permission Required for Nearby BSSIDs</div>
+                    <div class="mod-card-sub">Windows 11 24H2+ requires Location Services enabled for desktop apps to enumerate nearby Wi-Fi networks.</div>
+                </div>
+                <button id="wifi-open-location-btn" class="console-clear-btn btn-accent-action" type="button">⚙️ Open Location Settings</button>
+            </div>
+        </div>
+        <div id="wifi-kpi" class="mod-kpi-strip"></div>
+        <div class="mod-scroll wifi-scroll">
+            <div id="wifi-active-card" class="mod-card wifi-card wifi-active-card"></div>
+            <div class="wifi-charts-grid">
+                <div class="mod-card wifi-card">
+                    <div class="mod-card-head wifi-chart-head">
+                        <div class="wifi-chart-meta">
+                            <div class="mod-card-title">📊 Channel Spectrum</div>
+                            <div id="wifi-spectrum-sub" class="mod-card-sub">Overlapping signal strength (dBm) &amp; channel width per AP</div>
+                        </div>
+                        <div id="wifi-band-tabs" class="mod-filter-bar" role="tablist" aria-label="Spectrum frequency band">
+                            <button type="button" class="mod-filter-pill active" data-wifi-band="2.4">2.4 GHz</button>
+                            <button type="button" class="mod-filter-pill" data-wifi-band="5">5 GHz</button>
+                            <button type="button" class="mod-filter-pill" data-wifi-band="6">6 GHz</button>
+                        </div>
+                    </div>
+                    <canvas id="wifi-spectrum-canvas" class="wifi-canvas" width="760" height="215"></canvas>
+                    <div id="wifi-best-channels" class="mod-kpi-strip wifi-best-strip"></div>
+                </div>
+                <div class="mod-card wifi-card">
+                    <div class="mod-card-head wifi-chart-head">
+                        <div class="wifi-chart-meta">
+                            <div class="mod-card-title">📈 Live Signal Survey (Walk-Around)</div>
+                            <div id="wifi-survey-sub" class="mod-card-sub">Connected AP RSSI (dBm) over time</div>
+                        </div>
+                        <button id="wifi-survey-clear" class="console-clear-btn" type="button">Clear</button>
+                    </div>
+                    <canvas id="wifi-survey-canvas" class="wifi-canvas" width="520" height="215"></canvas>
+                </div>
+            </div>
+            <div class="mod-toolbar wifi-table-toolbar">
+                <input id="wifi-search" class="tab-search-input flex-fill" aria-label="Filter nearby Wi-Fi networks" placeholder="Filter SSID, BSSID, vendor, channel, security…">
+                <span id="wifi-ap-count" class="mod-card-sub wifi-ap-count"></span>
+                <div id="wifi-table-band-filter" class="mod-filter-bar" aria-label="Filter table by band">
+                    <button type="button" class="mod-filter-pill active" data-wifi-tbl-band="all">All Bands</button>
+                    <button type="button" class="mod-filter-pill" data-wifi-tbl-band="2.4">2.4 GHz</button>
+                    <button type="button" class="mod-filter-pill" data-wifi-tbl-band="5">5 GHz</button>
+                    <button type="button" class="mod-filter-pill" data-wifi-tbl-band="6">6 GHz</button>
+                </div>
+            </div>
+            <div class="mod-table-wrap wifi-table-wrap">
+                <table class="mod-table" id="wifi-ap-table">
+                    <thead>
+                        <tr>
+                            <th data-sort="ssid">SSID / Network</th>
+                            <th data-sort="bssid">BSSID / Vendor</th>
+                            <th data-sort="band">Band</th>
+                            <th data-sort="channel">Channel</th>
+                            <th data-sort="rssi" class="sort-desc">Signal</th>
+                            <th data-sort="phy">PHY</th>
+                            <th data-sort="security">Security</th>
+                        </tr>
+                    </thead>
+                    <tbody id="wifi-rows"></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+    </template>
+    <template id="tpl-viewCreatorStudioPanel">
+    <section id="viewCreatorStudioPanel" class="tab-view-panel mod-panel" hidden>
+        <div class="mod-head">
+            <h2 class="cs-head-title">🎙️ CREATOR STUDIO <span class="cs-badge">Broadcast &amp; YouTube</span></h2>
+            <div class="mod-toolbar">
+                <button id="cs-onair-btn" class="console-clear-btn cs-onair-btn" type="button" title="Toggle On-Air Orchestration (Quiet Fans, Studio Lights, Streamer Mode)">⚪ Start On-Air Mode</button>
+                <button id="cs-run-readiness" class="console-clear-btn btn-accent-action" type="button">✅ Run Go-Live Check</button>
+            </div>
+        </div>
+        <p id="cs-status" class="mod-status" role="status">Run Go-Live Check, monitor live mic &amp; WASAPI app audio, control OBS WebSocket v5 &amp; Studio Lights, or clean NLE media caches.</p>
+        <div id="cs-kpi" class="mod-kpi-strip"></div>
+        <div id="cs-subtabs" class="mod-filter-bar" role="tablist" style="margin-bottom:6px;">
+            <button type="button" class="mod-filter-pill active" data-cs-tab="readiness">✅ Go-Live &amp; USB Guard</button>
+            <button type="button" class="mod-filter-pill" data-cs-tab="audio">🎙️ Audio Mixer &amp; Mic Guard</button>
+            <button type="button" class="mod-filter-pill" data-cs-tab="broadcast">📡 OBS, Lights &amp; Deck</button>
+            <button type="button" class="mod-filter-pill" data-cs-tab="media">🎬 Media Pipeline &amp; Cache</button>
+        </div>
+
+        <div class="mod-scroll">
+            <!-- Sub-tab 1: Go-Live Readiness & USB Controller Map -->
+            <div id="cs-pane-readiness">
+                <div id="cs-readiness-grid" class="cs-check-grid" style="margin-bottom:10px;"></div>
+                <form id="cs-settings-form" class="mod-form" style="margin-bottom:10px;">
+                    <label>Recording Folder
+                        <div class="ghb-input-row">
+                            <input id="cs-rec-dir-input" name="recordingDir" class="tab-search-input flex-fill" placeholder="D:\Recordings">
+                            <button id="cs-pick-recdir" class="console-clear-btn" type="button">📂</button>
+                        </div>
+                    </label>
+                    <label>Target Recording Bitrate (Mbps)<input name="targetBitrateMbps" type="number" min="1" max="1000" step="1" class="tab-search-input" value="40"></label>
+                    <label>Custom Resolve / FilmCraft / NLE Scratch Path (optional)<input name="resolveCacheDir" class="tab-search-input" placeholder="E:\FilmCraft Media Cache or ResolveCacheClip"></label>
+                    <button type="submit" class="console-clear-btn btn-accent-action">💾 Save &amp; Recheck</button>
+                </form>
+                <div class="mod-card cs-card">
+                    <div class="mod-card-head">
+                        <div class="pve-name-cell">
+                            <strong>🔌 USB xHCI Host Controller Bandwidth Map</strong>
+                            <span id="cs-usb-suspend-badge" class="diag-pill diag-neutral">Checking…</span>
+                        </div>
+                        <button id="cs-usb-refresh" class="console-clear-btn" type="button">↻ Rescan USB Controllers</button>
+                    </div>
+                    <div class="mod-card-sub">Keep high-bandwidth capture cards, 4K webcams, and USB audio interfaces spread across separate USB Host Controllers to prevent dropouts &amp; freezes.</div>
+                    <div id="cs-usb-grid" class="mod-grid"></div>
+                </div>
+            </div>
+
+            <!-- Sub-tab 2: WASAPI Audio Guard & Per-App Mixer -->
+            <div id="cs-pane-audio" hidden>
+                <div id="cs-audio-parity-banner" class="mod-card cs-card wifi-privacy-banner" style="margin-bottom:8px;" hidden></div>
+                <div class="cs-mic-meter-box" style="margin-bottom:10px;">
+                    <div class="mod-card-head">
+                        <strong id="cs-mic-meter-lbl">🎙️ Monitoring active microphone…</strong>
+                        <div class="panel-actions">
+                            <button id="cs-mic-mute-btn" class="console-clear-btn btn-accent-action" type="button">🔇 Mute Mic</button>
+                            <button id="cs-audio-refresh" class="console-clear-btn" type="button">↻ Refresh Audio</button>
+                        </div>
+                    </div>
+                    <div class="cs-meter-track"><div id="cs-mic-meter-fill" class="cs-meter-fill"></div></div>
+                </div>
+                <div class="cs-dual-grid" style="margin-bottom:10px;">
+                    <div class="mod-card cs-card">
+                        <strong>🎙️ Microphones &amp; Inputs (WASAPI)</strong>
+                        <div id="cs-audio-inputs" class="cs-usb-dev-list"></div>
+                    </div>
+                    <div class="mod-card cs-card">
+                        <strong>🎧 Playback Outputs &amp; Headsets</strong>
+                        <div id="cs-audio-outputs" class="cs-usb-dev-list"></div>
+                    </div>
+                </div>
+                <div class="mod-card cs-card">
+                    <strong>🎚️ Per-App Windows Audio Mixer (Zero Virtual Driver)</strong>
+                    <div id="cs-audio-sessions" class="cs-usb-dev-list"></div>
+                </div>
+            </div>
+
+            <!-- Sub-tab 3: OBS WebSocket v5, Studio Lights, Chapter Markers & Virtual Control Deck -->
+            <div id="cs-pane-broadcast" hidden>
+                <div class="mod-card cs-card" style="margin-bottom:10px;">
+                    <div class="mod-card-head">
+                        <div class="pve-name-cell">
+                            <strong>🎛️ Virtual Macro Control Deck</strong>
+                            <span class="mod-card-sub">Click any tile to trigger · Right-click to remove</span>
+                        </div>
+                    </div>
+                    <div id="cs-deck-grid" class="cs-deck-grid"></div>
+                    <details class="dashboard-option-group mod-collapsible" style="margin-top:6px;">
+                        <summary>+ Add Custom Deck Tile</summary>
+                        <form id="cs-deck-add-form" class="mod-form">
+                            <label>Label<input name="label" class="tab-search-input" placeholder="BRB Scene" required></label>
+                            <label>Icon<input name="icon" class="tab-search-input" value="🎬"></label>
+                            <label>Accent Color<input name="color" type="color" value="#38bdf8"></label>
+                            <label>Action
+                                <select name="actionKind" class="tab-sort-select">
+                                    <option value="obs_scene">OBS Switch Scene</option>
+                                    <option value="obs_record">OBS Toggle Record</option>
+                                    <option value="obs_stream">OBS Toggle Stream</option>
+                                    <option value="obs_replay">OBS Save Replay Buffer</option>
+                                    <option value="chapter_marker">Drop Chapter Marker</option>
+                                    <option value="mic_mute">Toggle Default Mic Mute</option>
+                                    <option value="lights_on">All Studio Lights ON</option>
+                                    <option value="lights_off">All Studio Lights OFF</option>
+                                    <option value="streamer_mode">Toggle Streamer Privacy Mode</option>
+                                    <option value="profile">Activate CoreWatch Profile</option>
+                                </select>
+                            </label>
+                            <label>Target (Scene / Profile / Label)<input name="target" class="tab-search-input" placeholder="e.g. Gaming or Highlight"></label>
+                            <button type="submit" class="console-clear-btn btn-accent-action">+ Add Tile</button>
+                        </form>
+                    </details>
+                </div>
+
+                <div class="mod-card cs-card" style="margin-bottom:10px;">
+                    <div class="mod-card-head">
+                        <div class="pve-name-cell">
+                            <strong>📡 OBS Studio Live Control (WebSocket v5)</strong>
+                            <span id="cs-obs-badge" class="diag-pill diag-neutral">OBS Disconnected</span>
+                        </div>
+                        <div class="panel-actions">
+                            <button id="cs-obs-stream-toggle" class="console-clear-btn btn-accent-action" type="button">📡 Stream</button>
+                            <button id="cs-obs-record-toggle" class="console-clear-btn btn-danger" type="button">⏺️ Record</button>
+                            <button id="cs-obs-replay-btn" class="console-clear-btn" type="button">🎞️ Replay</button>
+                            <button id="cs-obs-refresh" class="console-clear-btn" type="button">↻ Poll OBS</button>
+                        </div>
+                    </div>
+                    <details class="dashboard-option-group mod-collapsible">
+                        <summary>⚙️ OBS WebSocket v5 Connection &amp; On-Air Auto-Orchestration</summary>
+                        <form id="cs-obs-cfg-form" class="mod-form">
+                            <label>Host<input name="host" class="tab-search-input" value="127.0.0.1"></label>
+                            <label>Port<input name="port" type="number" class="tab-search-input" value="4455"></label>
+                            <label>Password (DPAPI-encrypted)<input name="password" type="password" class="tab-search-input" placeholder="OBS WebSocket password (optional)"></label>
+                            <label>On-Air Quiet Cooling Preset
+                                <select name="quietThermalPreset" class="tab-sort-select">
+                                    <option value="silent">Silent / Quiet</option>
+                                    <option value="balanced">Balanced</option>
+                                </select>
+                            </label>
+                            <label class="settings-check"><input name="autoOnAirEnabled" type="checkbox"> Auto-Run On-Air when OBS goes live</label>
+                            <label class="settings-check"><input name="autoQuietFans" type="checkbox" checked> Switch Fans to Quiet Curve</label>
+                            <label class="settings-check"><input name="autoKeyLights" type="checkbox" checked> Turn ON Studio Key Lights</label>
+                            <label class="settings-check"><input name="autoStreamerMode" type="checkbox" checked> Enable Streamer Privacy Mode</label>
+                            <div class="mod-form-actions">
+                                <button type="submit" class="console-clear-btn btn-accent-action">Save &amp; Connect OBS</button>
+                            </div>
+                        </form>
+                    </details>
+                    <div id="cs-obs-live-body" hidden>
+                        <div id="cs-obs-health" class="mod-kpi-strip" style="margin:6px 0;"></div>
+                        <div id="cs-obs-triage-msg" class="mod-card-sub" style="margin-bottom:8px;"></div>
+                        <div class="mod-subhead" style="margin-bottom:4px;">SCENES</div>
+                        <div id="cs-obs-scenes" class="cs-obs-scenes" style="margin-bottom:8px;"></div>
+                        <div class="cs-dual-grid">
+                            <div class="pve-subbox">
+                                <strong>👁️ Active Scene Sources</strong>
+                                <div id="cs-obs-sources" class="cs-usb-dev-list"></div>
+                            </div>
+                            <div class="pve-subbox">
+                                <strong>🔊 OBS Audio Inputs</strong>
+                                <div id="cs-obs-audio" class="cs-usb-dev-list"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="cs-dual-grid">
+                    <div class="mod-card cs-card">
+                        <div class="mod-card-head">
+                            <strong>💡 Studio Lighting (Elgato Key Light &amp; WLED)</strong>
+                            <div class="panel-actions">
+                                <button id="cs-lights-on-all" class="console-clear-btn btn-accent-action" type="button">All ON</button>
+                                <button id="cs-lights-off-all" class="console-clear-btn" type="button">All OFF</button>
+                                <button id="cs-light-add-toggle" class="console-clear-btn" type="button">+ Add Light</button>
+                            </div>
+                        </div>
+                        <div id="cs-light-add-box" class="pve-subbox" hidden>
+                            <form id="cs-light-add-form" class="mod-form">
+                                <label>Name<input name="name" class="tab-search-input" placeholder="Key Light Left" required></label>
+                                <label>Type
+                                    <select name="kind" class="tab-sort-select">
+                                        <option value="elgato">Elgato Key Light (:9123)</option>
+                                        <option value="wled">WLED Strip / Accent (:80)</option>
+                                    </select>
+                                </label>
+                                <label>LAN IP<input name="host" class="tab-search-input" placeholder="192.168.1.45" required></label>
+                                <label>Port<input name="port" type="number" class="tab-search-input" placeholder="9123 or 80"></label>
+                                <button type="submit" class="console-clear-btn btn-accent-action">Save Light</button>
+                            </form>
+                        </div>
+                        <div id="cs-lights-grid" class="cs-usb-dev-list"></div>
+                    </div>
+
+                    <div class="mod-card cs-card">
+                        <div class="mod-card-head">
+                            <strong>🔖 Live Chapter &amp; Highlight Markers</strong>
+                            <div class="panel-actions">
+                                <button id="cs-chapter-export" class="console-clear-btn btn-accent-action" type="button">💾 Export YouTube + Resolve CSV</button>
+                                <button id="cs-chapter-clear" class="console-clear-btn" type="button">Clear</button>
+                            </div>
+                        </div>
+                        <form id="cs-chapter-form" class="mod-form">
+                            <label>Session Filename<input id="cs-chapter-title" class="tab-search-input" value="recording"></label>
+                            <label>Marker Label<input name="label" class="tab-search-input" placeholder="e.g. Benchmark Results" required></label>
+                            <button type="submit" class="console-clear-btn btn-accent-action">🔖 Mark Now</button>
+                        </form>
+                        <div id="cs-chapter-list" class="cs-chapter-list"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Sub-tab 4: YouTube Media Pipeline & NLE Cache Cleaner -->
+            <div id="cs-pane-media" hidden>
+                <div class="mod-card cs-card" style="margin-bottom:10px;">
+                    <div class="mod-card-head">
+                        <div class="pve-name-cell">
+                            <strong>🧹 NLE &amp; Creator Media Cache Cleaner</strong>
+                            <span id="cs-nle-total" class="mod-card-sub">Scanning…</span>
+                        </div>
+                        <button id="cs-nle-scan-btn" class="console-clear-btn btn-accent-action" type="button">↻ Rescan Caches</button>
+                    </div>
+                    <div class="mod-table-wrap pve-subtable-wrap">
+                        <table class="mod-table">
+                            <thead><tr><th>Editor / App</th><th>Cache Type</th><th>Location</th><th>Files</th><th>Size</th><th>Action</th></tr></thead>
+                            <tbody id="cs-nle-rows"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="cs-dual-grid">
+                    <div class="mod-card cs-card">
+                        <div class="mod-card-head">
+                            <strong>🎞️ FFmpeg Media Prep Pipeline</strong>
+                            <div class="panel-actions">
+                                <span id="cs-ffmpeg-badge" class="diag-pill diag-neutral">Checking…</span>
+                                <button id="cs-ffmpeg-install-btn" class="console-clear-btn btn-accent-action" type="button" hidden>📦 Install FFmpeg</button>
+                            </div>
+                        </div>
+                        <form id="cs-ffmpeg-form" class="mod-form">
+                            <label style="grid-column:1 / -1;">Source Video / OBS Recording
+                                <div class="ghb-input-row">
+                                    <input id="cs-ffmpeg-input" name="inputPath" class="tab-search-input flex-fill" placeholder="D:\Recordings\clip.mkv" required>
+                                    <button id="cs-ffmpeg-pick-file" class="console-clear-btn" type="button">📄</button>
+                                </div>
+                            </label>
+                            <label>Pipeline Preset
+                                <select name="preset" class="tab-sort-select">
+                                    <option value="remux_mp4">Lossless MKV → MP4 Remux (Instant)</option>
+                                    <option value="proxy_720p">Generate 720p GPU Editing Proxy</option>
+                                    <option value="fix_vfr">Fix VFR → Constant Frame Rate (CFR)</option>
+                                    <option value="normalize_youtube">Normalize Audio to YouTube (-14 LUFS)</option>
+                                </select>
+                            </label>
+                            <label>CFR Target FPS<input name="fps" type="number" min="24" max="120" value="60" class="tab-search-input"></label>
+                            <div class="mod-form-actions">
+                                <button type="submit" class="console-clear-btn btn-accent-action">▶ Run Media Job</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="mod-card cs-card">
+                        <strong>📁 YouTube Video Project Scaffolder</strong>
+                        <div class="mod-card-sub">Creates <code>01_Raw</code>, <code>02_Audio</code>, <code>03_B-Roll</code>, <code>04_Proxies</code>, <code>05_Thumbnails</code>, <code>06_Exports</code> &amp; <code>chapters.txt</code>.</div>
+                        <form id="cs-proj-form" class="mod-form">
+                            <label style="grid-column:1 / -1;">Projects Parent Folder
+                                <div class="ghb-input-row">
+                                    <input id="cs-proj-base-dir" name="baseDir" class="tab-search-input flex-fill" placeholder="D:\YouTubeProjects" required>
+                                    <button id="cs-proj-pick-dir" class="console-clear-btn" type="button">📂</button>
+                                </div>
+                            </label>
+                            <label style="grid-column:1 / -1;">Video / Episode Folder Name<input name="projectName" class="tab-search-input" placeholder="2026-12-21_Homelab-Upgrade" required></label>
+                            <div class="mod-form-actions">
+                                <button type="submit" class="console-clear-btn btn-accent-action">📁 Create &amp; Open Project</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+    </template>
     <template id="tpl-viewNetworkManagerPanel">
     <section id="viewNetworkManagerPanel" class="tab-view-panel sharing-panel" hidden aria-labelledby="netManagerTitle">
         <div class="console-header-row">
@@ -1530,8 +1909,11 @@
         <p id="homelab-status" class="mod-status" role="status">Switch between CoreWatch LAN Mesh (peer discovery, encrypted Quick-Drop, remote tools) and Homelab &amp; Proxmox Fleet monitoring.</p>
         <div id="homelab-kpi" class="mod-kpi-strip"></div>
         <div id="homelab-subtabs" class="mod-filter-bar" role="tablist" aria-label="Homelab Sections" style="margin-bottom:8px;">
-            <button id="homelab-tab-mesh" type="button" class="mod-filter-pill is-active" data-hl-tab="mesh" role="tab" aria-selected="true">🕸️ CoreWatch LAN Mesh</button>
-            <button id="homelab-tab-fleet" type="button" class="mod-filter-pill" data-hl-tab="fleet" role="tab" aria-selected="false">🌐 Homelab &amp; Proxmox Fleet</button>
+            <button id="homelab-tab-mesh" type="button" class="mod-filter-pill active is-active" data-hl-tab="mesh" role="tab" aria-selected="true">🕸️ CoreWatch LAN Mesh</button>
+            <button id="homelab-tab-proxmox" type="button" class="mod-filter-pill" data-hl-tab="proxmox" role="tab" aria-selected="false">🟠 Proxmox VE</button>
+            <button id="homelab-tab-truenas" type="button" class="mod-filter-pill" data-hl-tab="truenas" role="tab" aria-selected="false">💾 TrueNAS</button>
+            <button id="homelab-tab-ha" type="button" class="mod-filter-pill" data-hl-tab="ha" role="tab" aria-selected="false">🏠 Home Assistant</button>
+            <button id="homelab-tab-fleet" type="button" class="mod-filter-pill" data-hl-tab="fleet" role="tab" aria-selected="false">🌐 Fleet &amp; Nodes</button>
         </div>
         <div class="mod-scroll">
             <div id="homelab-pane-mesh">
@@ -1607,13 +1989,545 @@
                     </details>
                 </section>
             </div>
+            <div id="homelab-pane-proxmox" hidden>
+                <div class="pve-ws-toolbar">
+                    <div class="pve-ws-left">
+                        <label class="pve-inline-lbl">Server
+                            <select id="pve-server-select" class="tab-sort-select" aria-label="Select Proxmox VE Server"></select>
+                        </label>
+                        <button id="pve-refresh-btn" class="console-clear-btn btn-accent-action" type="button">↻ Refresh</button>
+                        <label class="pve-inline-lbl">Auto
+                            <select id="pve-auto-refresh" class="tab-sort-select" aria-label="Proxmox auto-refresh interval">
+                                <option value="0">Off</option>
+                                <option value="5000">5s</option>
+                                <option value="15000">15s</option>
+                            </select>
+                        </label>
+                        <button id="pve-open-web-btn" class="console-clear-btn" type="button">🌐 Web UI</button>
+                        <button id="pve-add-server-toggle" class="console-clear-btn" type="button">+ Add Proxmox Server</button>
+                    </div>
+                    <span id="pve-version-badge" class="diag-pill diag-neutral" hidden></span>
+                </div>
+
+                <div id="pve-quick-add-box" class="mod-card pve-card" hidden>
+                    <div class="mod-card-head">
+                        <strong>🟠 Connect a Proxmox VE Server (API Token)</strong>
+                        <button id="pve-quick-add-close" class="console-clear-btn" type="button">✕ Close</button>
+                    </div>
+                    <div class="mod-card-sub">Create a token in Proxmox under <em>Datacenter → Permissions → API Tokens</em> (uncheck Privilege Separation or grant VM/Datastore roles). Stored encrypted via Windows DPAPI.</div>
+                    <form id="pve-quick-add-form" class="mod-form">
+                        <label>Server Name<input name="name" class="tab-search-input" placeholder="Proxmox-Main" required></label>
+                        <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.10" required></label>
+                        <label>Port<input name="port" type="number" class="tab-search-input" value="8006"></label>
+                        <label>API Token<input name="token" type="password" class="tab-search-input" placeholder="root@pam!corewatch=xxxxxxxx-xxxx-..." required></label>
+                        <div class="mod-form-actions">
+                            <button class="console-clear-btn btn-accent-action" type="submit">Connect &amp; Load Cluster</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div id="pve-empty-state" class="mod-card pve-card" hidden>
+                    <strong>🟠 No Proxmox VE Servers Connected Yet</strong>
+                    <div class="mod-card-sub">Click <strong>+ Add Proxmox Server</strong> above (or add a Proxmox VE node under <strong>Fleet &amp; Nodes</strong>) with your Host/IP and API Token to manage VMs, LXC containers, snapshots, backups, ISOs, templates, and cluster tasks directly from CoreWatch.</div>
+                </div>
+
+                <div id="pve-workspace-body" hidden>
+                    <div id="pve-kpi" class="mod-kpi-strip" style="margin-bottom:8px;"></div>
+
+                    <!-- Top-Docked Guest Inspector Drawer -->
+                    <div id="pve-inspector" class="pve-inspector" hidden>
+                        <div class="mod-card-head">
+                            <div class="pve-insp-title-row">
+                                <strong id="pve-insp-title">Guest Inspector</strong>
+                                <span id="pve-insp-type" class="diag-pill diag-neutral"></span>
+                                <span id="pve-insp-status" class="diag-pill diag-neutral"></span>
+                                <span id="pve-insp-lock" class="diag-pill diag-warn" hidden></span>
+                            </div>
+                            <div class="panel-actions">
+                                <button id="pve-insp-novnc" class="console-clear-btn btn-accent-action" type="button">🖥️ Console (noVNC)</button>
+                                <button id="pve-insp-xterm" class="console-clear-btn" type="button">⌨️ xterm.js</button>
+                                <button id="pve-insp-refresh" class="console-clear-btn" type="button">↻ Refresh</button>
+                                <button id="pve-insp-close" class="console-clear-btn" type="button">✕ Close</button>
+                            </div>
+                        </div>
+                        <div id="pve-insp-power" class="panel-actions pve-power-bar"></div>
+                        <div id="pve-insp-net" class="pve-insp-net"></div>
+                        <div id="pve-insp-tabs" class="mod-filter-bar" role="tablist">
+                            <button type="button" class="mod-filter-pill active" data-pve-insp-tab="config">⚙️ Config &amp; Hardware</button>
+                            <button type="button" class="mod-filter-pill" data-pve-insp-tab="snapshots">📸 Snapshots</button>
+                            <button type="button" class="mod-filter-pill" data-pve-insp-tab="backupclone">💾 Backup, Clone &amp; Migrate</button>
+                        </div>
+
+                        <div id="pve-insp-pane-config" class="pve-insp-pane">
+                            <form id="pve-cfg-form" class="mod-form">
+                                <label>vCPU Cores<input name="cores" type="number" min="1" max="256" class="tab-search-input"></label>
+                                <label>Memory (MiB)<input name="memoryMiB" type="number" min="64" max="1048576" step="128" class="tab-search-input"></label>
+                                <label>Tags (semicolon-separated)<input name="tags" class="tab-search-input" placeholder="lab;docker;critical"></label>
+                                <label class="settings-check"><input name="onboot" type="checkbox"> Start at Boot</label>
+                                <label class="settings-check"><input name="protection" type="checkbox"> Protection Lock</label>
+                                <label style="grid-column:1 / -1;">Notes / Description<textarea name="description" class="tab-search-input" rows="2" placeholder="VM notes…"></textarea></label>
+                                <div class="mod-form-actions">
+                                    <button type="submit" class="console-clear-btn btn-accent-action">💾 Save Guest Config</button>
+                                </div>
+                            </form>
+                            <div id="pve-cdrom-box" class="pve-subbox" hidden>
+                                <div class="mod-card-head">
+                                    <strong>💿 CD/DVD ISO Drive</strong>
+                                    <button id="pve-iso-load-btn" class="console-clear-btn" type="button">↻ Load Storage ISOs</button>
+                                </div>
+                                <div class="panel-actions pve-cdrom-row">
+                                    <select id="pve-cdrom-dev" class="tab-sort-select" aria-label="CD/DVD device"></select>
+                                    <select id="pve-cdrom-iso" class="tab-sort-select flex-fill" aria-label="ISO image"><option value="">(Click Load Storage ISOs or select an ISO)</option></select>
+                                    <button id="pve-cdrom-mount" class="console-clear-btn btn-accent-action" type="button">Mount ISO</button>
+                                    <button id="pve-cdrom-eject" class="console-clear-btn" type="button">⏏ Eject</button>
+                                </div>
+                            </div>
+                            <div id="pve-hw-summary" class="pve-hw-grid"></div>
+                        </div>
+
+                        <div id="pve-insp-pane-snapshots" class="pve-insp-pane" hidden>
+                            <form id="pve-snap-form" class="mod-form">
+                                <label>Snapshot Name<input name="snapname" class="tab-search-input" placeholder="before_upgrade" required></label>
+                                <label>Description<input name="description" class="tab-search-input" placeholder="Optional note"></label>
+                                <label id="pve-snap-vmstate-wrap" class="settings-check"><input name="vmstate" type="checkbox"> Include RAM (VM state)</label>
+                                <button type="submit" class="console-clear-btn btn-accent-action">📸 Take Snapshot</button>
+                            </form>
+                            <div class="mod-table-wrap pve-subtable-wrap">
+                                <table class="mod-table">
+                                    <thead><tr><th>Snapshot</th><th>Description</th><th>Taken</th><th>RAM</th><th>Actions</th></tr></thead>
+                                    <tbody id="pve-snap-rows"></tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div id="pve-insp-pane-backupclone" class="pve-insp-pane" hidden>
+                            <div class="pve-dual-grid">
+                                <form id="pve-backup-form" class="mod-form">
+                                    <div style="grid-column:1 / -1;"><strong>💾 Run On-Demand Backup (vzdump)</strong></div>
+                                    <label>Backup Storage<select name="storage" id="pve-backup-storage" class="tab-sort-select"></select></label>
+                                    <label>Mode<select name="mode" class="tab-sort-select"><option value="snapshot">Snapshot (Live)</option><option value="suspend">Suspend</option><option value="stop">Stop (Cold)</option></select></label>
+                                    <label>Compression<select name="compress" class="tab-sort-select"><option value="zstd">ZSTD (Fast)</option><option value="gzip">GZIP</option><option value="lzo">LZO</option><option value="0">None</option></select></label>
+                                    <label>Backup Notes<input name="notes" class="tab-search-input" placeholder="manual-corewatch"></label>
+                                    <div class="mod-form-actions">
+                                        <button type="submit" class="console-clear-btn btn-accent-action">💾 Start Backup</button>
+                                    </div>
+                                </form>
+                                <form id="pve-clone-form" class="mod-form">
+                                    <div style="grid-column:1 / -1;"><strong>🧬 Clone / Deploy Guest</strong></div>
+                                    <label>New VMID<input name="newid" id="pve-clone-newid" type="number" min="100" class="tab-search-input" required></label>
+                                    <label>New Name / Hostname<input name="name" id="pve-clone-name" class="tab-search-input" placeholder="my-new-vm" required></label>
+                                    <label>Target Node<select name="target" id="pve-clone-target" class="tab-sort-select"></select></label>
+                                    <label>Target Storage (optional)<select name="storage" id="pve-clone-storage" class="tab-sort-select"></select></label>
+                                    <label class="settings-check"><input name="full" type="checkbox" checked> Full Clone (uncheck for Linked Clone)</label>
+                                    <div class="mod-form-actions">
+                                        <button type="submit" class="console-clear-btn btn-accent-action">🧬 Clone Guest</button>
+                                    </div>
+                                </form>
+                            </div>
+                            <form id="pve-migrate-form" class="mod-form" hidden>
+                                <div style="grid-column:1 / -1;"><strong>⇄ Migrate Guest to Another Cluster Node</strong></div>
+                                <label>Target Node<select name="target" id="pve-migrate-target" class="tab-sort-select"></select></label>
+                                <label class="settings-check"><input name="online" type="checkbox" checked> Live / Online Migration</label>
+                                <button type="submit" class="console-clear-btn btn-accent-action">⇄ Migrate</button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- Workspace Inner Tabs -->
+                    <div id="pve-subtabs" class="mod-filter-bar" role="tablist" style="margin-bottom:8px;">
+                        <button type="button" class="mod-filter-pill active" data-pve-view="guests">🖥️ VMs &amp; Containers</button>
+                        <button type="button" class="mod-filter-pill" data-pve-view="nodes">🖧 Host Nodes</button>
+                        <button type="button" class="mod-filter-pill" data-pve-view="storage">💽 Storage Pools</button>
+                        <button type="button" class="mod-filter-pill" data-pve-view="tasks">📜 Cluster Tasks</button>
+                    </div>
+
+                    <!-- Sub-View 1: VMs & LXC Containers -->
+                    <div id="pve-view-guests">
+                        <div class="mod-toolbar pve-filter-toolbar">
+                            <input id="pve-guest-search" class="tab-search-input flex-fill" aria-label="Filter Proxmox VMs and containers" placeholder="Filter by VMID, name, tag, node…">
+                            <div id="pve-status-filter" class="mod-filter-bar">
+                                <button type="button" class="mod-filter-pill active" data-pve-st="all">All</button>
+                                <button type="button" class="mod-filter-pill" data-pve-st="running">Running</button>
+                                <button type="button" class="mod-filter-pill" data-pve-st="stopped">Stopped</button>
+                                <button type="button" class="mod-filter-pill" data-pve-st="templates">Templates</button>
+                            </div>
+                            <select id="pve-type-filter" class="tab-sort-select" aria-label="Guest type filter">
+                                <option value="all">All Types</option>
+                                <option value="qemu">QEMU VMs</option>
+                                <option value="lxc">LXC Containers</option>
+                            </select>
+                            <select id="pve-node-filter" class="tab-sort-select" aria-label="Cluster node filter">
+                                <option value="all">All Nodes</option>
+                            </select>
+                        </div>
+                        <div id="pve-bulk-bar" class="pve-bulk-bar" hidden>
+                            <span id="pve-bulk-count" class="mod-card-sub">0 selected</span>
+                            <button id="pve-bulk-start" class="console-clear-btn btn-accent-action" type="button">▶ Start Selected</button>
+                            <button id="pve-bulk-shutdown" class="console-clear-btn" type="button">⏻ Shutdown Selected</button>
+                            <button id="pve-bulk-clear" class="console-clear-btn" type="button">Clear</button>
+                        </div>
+                        <div class="mod-table-wrap pve-main-table-wrap">
+                            <table class="mod-table pve-table" id="pve-guests-table">
+                                <thead>
+                                    <tr>
+                                        <th style="width:28px;"><input id="pve-select-all" type="checkbox" aria-label="Select all visible guests"></th>
+                                        <th data-sort="vmid">VMID</th>
+                                        <th data-sort="guestType">Type</th>
+                                        <th data-sort="name">Name &amp; Tags</th>
+                                        <th data-sort="node">Node</th>
+                                        <th data-sort="status">Status</th>
+                                        <th data-sort="cpuPct">CPU</th>
+                                        <th data-sort="memMiB">RAM</th>
+                                        <th data-sort="uptimeSec">Uptime</th>
+                                        <th>Controls</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="pve-guests-rows"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Sub-View 2: Host Nodes -->
+                    <div id="pve-view-nodes" hidden>
+                        <div id="pve-nodes-grid" class="mod-grid"></div>
+                        <div id="pve-node-detail-card" class="mod-card pve-card" style="margin-top:8px;" hidden></div>
+                    </div>
+
+                    <!-- Sub-View 3: Storage Pools -->
+                    <div id="pve-view-storage" hidden>
+                        <div id="pve-storage-grid" class="mod-grid"></div>
+                        <div id="pve-storage-browser" class="mod-card pve-card" style="margin-top:8px;" hidden>
+                            <div class="mod-card-head">
+                                <strong id="pve-storage-browser-title">Storage Content</strong>
+                                <div class="panel-actions">
+                                    <select id="pve-storage-content-filter" class="tab-sort-select" aria-label="Filter storage content">
+                                        <option value="">All Content</option>
+                                        <option value="iso">ISO Images</option>
+                                        <option value="backup">Backups (vzdump)</option>
+                                        <option value="vztmpl">Container Templates</option>
+                                        <option value="images">VM Disks</option>
+                                    </select>
+                                    <button id="pve-storage-browser-close" class="console-clear-btn" type="button">✕ Close</button>
+                                </div>
+                            </div>
+                            <div class="mod-table-wrap pve-subtable-wrap">
+                                <table class="mod-table">
+                                    <thead><tr><th>Volume ID</th><th>Content</th><th>Format</th><th>Size</th><th>VMID</th><th>Created</th></tr></thead>
+                                    <tbody id="pve-storage-rows"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Sub-View 4: Cluster Tasks -->
+                    <div id="pve-view-tasks" hidden>
+                        <div id="pve-task-log-box" class="mod-card pve-card" style="margin-bottom:8px;" hidden>
+                            <div class="mod-card-head">
+                                <div class="panel-actions">
+                                    <strong id="pve-task-log-title">Task Log</strong>
+                                    <span id="pve-task-log-status" class="diag-pill diag-neutral"></span>
+                                </div>
+                                <div class="panel-actions">
+                                    <button id="pve-task-log-refresh" class="console-clear-btn" type="button">↻ Refresh Log</button>
+                                    <button id="pve-task-log-close" class="console-clear-btn" type="button">✕ Close</button>
+                                </div>
+                            </div>
+                            <pre id="pve-task-log-pre" class="mod-pre"></pre>
+                        </div>
+                        <div class="mod-table-wrap pve-main-table-wrap">
+                            <table class="mod-table">
+                                <thead><tr><th>Status</th><th>Task Type</th><th>Target</th><th>Node</th><th>User</th><th>Started</th><th>Duration</th><th>Log</th></tr></thead>
+                                <tbody id="pve-tasks-rows"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div id="homelab-pane-truenas" hidden>
+                <div class="pve-ws-toolbar">
+                    <div class="pve-ws-left">
+                        <label class="pve-inline-lbl">NAS
+                            <select id="tn-server-select" class="tab-sort-select" aria-label="Select TrueNAS Server"></select>
+                        </label>
+                        <button id="tn-refresh-btn" class="console-clear-btn btn-accent-action" type="button">↻ Refresh</button>
+                        <button id="tn-open-web-btn" class="console-clear-btn" type="button">🌐 Web UI</button>
+                        <button id="tn-add-server-toggle" class="console-clear-btn" type="button">+ Add TrueNAS Server</button>
+                    </div>
+                    <div class="panel-actions">
+                        <span id="tn-version-badge" class="diag-pill diag-neutral" hidden></span>
+                        <button id="tn-reboot-btn" class="console-clear-btn btn-danger" type="button" hidden>↻ Reboot NAS</button>
+                        <button id="tn-shutdown-btn" class="console-clear-btn btn-danger" type="button" hidden>⏻ Shutdown NAS</button>
+                    </div>
+                </div>
+
+                <div id="tn-quick-add-box" class="mod-card pve-card" hidden>
+                    <div class="mod-card-head">
+                        <strong>💾 Connect a TrueNAS SCALE / CORE Server (API Key)</strong>
+                        <button id="tn-quick-add-close" class="console-clear-btn" type="button">✕ Close</button>
+                    </div>
+                    <div class="mod-card-sub">Generate an API Key in TrueNAS under <em>Top-Right User Menu → API Keys → Add</em>. Stored encrypted via Windows DPAPI. Use port 443 (HTTPS) or 80 (HTTP).</div>
+                    <form id="tn-quick-add-form" class="mod-form">
+                        <label>Server Name<input name="name" class="tab-search-input" placeholder="TrueNAS-Main" required></label>
+                        <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.20" required></label>
+                        <label>Port<input name="port" type="number" class="tab-search-input" value="443"></label>
+                        <label>API Key<input name="token" type="password" class="tab-search-input" placeholder="1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" required></label>
+                        <div class="mod-form-actions">
+                            <button class="console-clear-btn btn-accent-action" type="submit">Connect &amp; Load NAS</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div id="tn-empty-state" class="mod-card pve-card" hidden>
+                    <strong>💾 No TrueNAS Servers Connected Yet</strong>
+                    <div class="mod-card-sub">Click <strong>+ Add TrueNAS Server</strong> above to monitor ZFS pools, trigger scrubs, manage datasets &amp; snapshots, control TrueNAS SCALE Apps &amp; services, inspect disks/alerts, and run replication or cloud-sync tasks.</div>
+                </div>
+
+                <div id="tn-workspace-body" hidden>
+                    <div id="tn-kpi" class="mod-kpi-strip" style="margin-bottom:8px;"></div>
+                    <div id="tn-alerts-box" class="mod-card pve-card wifi-privacy-banner" style="margin-bottom:8px;" hidden></div>
+
+                    <div id="tn-subtabs" class="mod-filter-bar" role="tablist" style="margin-bottom:8px;">
+                        <button type="button" class="mod-filter-pill active" data-tn-view="pools">💽 ZFS Pools &amp; Disks</button>
+                        <button type="button" class="mod-filter-pill" data-tn-view="snapshots">📸 Datasets &amp; Snapshots</button>
+                        <button type="button" class="mod-filter-pill" data-tn-view="apps">📦 Apps &amp; Services</button>
+                        <button type="button" class="mod-filter-pill" data-tn-view="shares">📂 Shares &amp; Sync Jobs</button>
+                    </div>
+
+                    <div id="tn-view-pools">
+                        <div id="tn-pools-grid" class="mod-grid" style="margin-bottom:10px;"></div>
+                        <div class="mod-table-wrap pve-main-table-wrap">
+                            <table class="mod-table">
+                                <thead><tr><th>Disk</th><th>Model</th><th>Serial</th><th>Type</th><th>Capacity</th><th>Pool</th><th>SMART</th></tr></thead>
+                                <tbody id="tn-disks-rows"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div id="tn-view-snapshots" hidden>
+                        <form id="tn-snap-form" class="mod-form" style="margin-bottom:8px;">
+                            <label>Dataset<select name="dataset" id="tn-snap-dataset" class="tab-sort-select"></select></label>
+                            <label>Snapshot Name<input name="name" class="tab-search-input" placeholder="manual-2026" required></label>
+                            <label class="settings-check"><input name="recursive" type="checkbox"> Recursive</label>
+                            <button type="submit" class="console-clear-btn btn-accent-action">📸 Create ZFS Snapshot</button>
+                        </form>
+                        <div class="pve-dual-grid">
+                            <div class="mod-card pve-card">
+                                <strong>🗂️ ZFS Datasets</strong>
+                                <div class="mod-table-wrap pve-subtable-wrap">
+                                    <table class="mod-table">
+                                        <thead><tr><th>Dataset</th><th>Used</th><th>Available</th><th>Compression</th></tr></thead>
+                                        <tbody id="tn-datasets-rows"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                            <div class="mod-card pve-card">
+                                <div class="mod-card-head">
+                                    <strong>📸 ZFS Snapshots</strong>
+                                    <input id="tn-snap-filter" class="tab-search-input" style="max-width:180px;" placeholder="Filter dataset/name…">
+                                </div>
+                                <div class="mod-table-wrap pve-subtable-wrap">
+                                    <table class="mod-table">
+                                        <thead><tr><th>Snapshot</th><th>Used</th><th>Created</th><th>Actions</th></tr></thead>
+                                        <tbody id="tn-snaps-rows"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="tn-view-apps" hidden>
+                        <div class="pve-dual-grid">
+                            <div class="mod-card pve-card">
+                                <strong>📦 TrueNAS SCALE Apps</strong>
+                                <div class="mod-table-wrap pve-main-table-wrap">
+                                    <table class="mod-table">
+                                        <thead><tr><th>App</th><th>State</th><th>Version</th><th>Controls</th></tr></thead>
+                                        <tbody id="tn-apps-rows"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                            <div class="mod-card pve-card">
+                                <strong>⚙️ System Services (SMB, NFS, SSH, SMART)</strong>
+                                <div class="mod-table-wrap pve-main-table-wrap">
+                                    <table class="mod-table">
+                                        <thead><tr><th>Service</th><th>State</th><th>Auto-Start</th><th>Controls</th></tr></thead>
+                                        <tbody id="tn-services-rows"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="tn-view-shares" hidden>
+                        <div class="pve-dual-grid">
+                            <div class="mod-card pve-card">
+                                <strong>📂 SMB &amp; NFS Shares</strong>
+                                <div class="mod-table-wrap pve-subtable-wrap">
+                                    <table class="mod-table">
+                                        <thead><tr><th>Type</th><th>Name</th><th>Path</th><th>Status</th></tr></thead>
+                                        <tbody id="tn-shares-rows"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                            <div class="mod-card pve-card">
+                                <div class="mod-card-head">
+                                    <strong>🔄 Replication &amp; Cloud Sync Tasks</strong>
+                                    <button id="tn-jobs-refresh" class="console-clear-btn" type="button">↻ Load Tasks</button>
+                                </div>
+                                <div class="mod-table-wrap pve-subtable-wrap">
+                                    <table class="mod-table">
+                                        <thead><tr><th>Kind</th><th>Task</th><th>State</th><th>Action</th></tr></thead>
+                                        <tbody id="tn-jobs-rows"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="homelab-pane-ha" hidden>
+                <div class="pve-ws-toolbar">
+                    <div class="pve-ws-left">
+                        <label class="pve-inline-lbl">Instance
+                            <select id="ha-server-select" class="tab-sort-select" aria-label="Select Home Assistant Instance"></select>
+                        </label>
+                        <button id="ha-refresh-btn" class="console-clear-btn btn-accent-action" type="button">↻ Refresh</button>
+                        <label class="pve-inline-lbl">Auto
+                            <select id="ha-auto-refresh" class="tab-sort-select" aria-label="Home Assistant auto-refresh">
+                                <option value="0">Off</option>
+                                <option value="5000">5s</option>
+                                <option value="15000">15s</option>
+                            </select>
+                        </label>
+                        <button id="ha-open-web-btn" class="console-clear-btn" type="button">🌐 Web UI</button>
+                        <button id="ha-add-server-toggle" class="console-clear-btn" type="button">+ Add Home Assistant</button>
+                    </div>
+                    <span id="ha-version-badge" class="diag-pill diag-neutral" hidden></span>
+                </div>
+
+                <div id="ha-quick-add-box" class="mod-card pve-card" hidden>
+                    <div class="mod-card-head">
+                        <strong>🏠 Connect a Home Assistant Instance (Long-Lived Access Token)</strong>
+                        <button id="ha-quick-add-close" class="console-clear-btn" type="button">✕ Close</button>
+                    </div>
+                    <div class="mod-card-sub">Create a token in Home Assistant under <em>Profile → Security → Long-Lived Access Tokens</em>. Stored encrypted via Windows DPAPI. Default port is 8123 (HTTP) or 443 (HTTPS).</div>
+                    <form id="ha-quick-add-form" class="mod-form">
+                        <label>Instance Name<input name="name" class="tab-search-input" placeholder="Home Assistant" required></label>
+                        <label>Host / IP<input name="host" class="tab-search-input" placeholder="homeassistant.local or 192.168.1.30" required></label>
+                        <label>Port<input name="port" type="number" class="tab-search-input" value="8123"></label>
+                        <label>Long-Lived Access Token<input name="token" type="password" class="tab-search-input" placeholder="eyJhbGciOiJIUzI1NiIs..." required></label>
+                        <div class="mod-form-actions">
+                            <button class="console-clear-btn btn-accent-action" type="submit">Connect &amp; Load Entities</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div id="ha-empty-state" class="mod-card pve-card" hidden>
+                    <strong>🏠 No Home Assistant Instances Connected Yet</strong>
+                    <div class="mod-card-sub">Click <strong>+ Add Home Assistant</strong> above to control office lights, smart plugs (with live PC wattage!), AC/fans, scenes &amp; scripts, and link CoreWatch System Profiles directly to Home Assistant automations.</div>
+                </div>
+
+                <div id="ha-workspace-body" hidden>
+                    <div id="ha-kpi" class="mod-kpi-strip" style="margin-bottom:8px;"></div>
+
+                    <div id="ha-subtabs" class="mod-filter-bar" role="tablist" style="margin-bottom:8px;">
+                        <button type="button" class="mod-filter-pill active" data-ha-view="controls">🎛️ Controls &amp; Pinned</button>
+                        <button type="button" class="mod-filter-pill" data-ha-view="scenes">✨ Scenes &amp; Scripts</button>
+                        <button type="button" class="mod-filter-pill" data-ha-view="sensors">📊 Power &amp; Sensors</button>
+                        <button type="button" class="mod-filter-pill" data-ha-view="rules">⚡ Profile Automations</button>
+                    </div>
+
+                    <div id="ha-view-controls">
+                        <div id="ha-pinned-section" style="margin-bottom:10px;" hidden>
+                            <div class="mod-subhead" style="margin-bottom:6px;">⭐ PINNED QUICK CONTROLS</div>
+                            <div id="ha-pinned-grid" class="mod-grid"></div>
+                        </div>
+                        <div class="mod-toolbar pve-filter-toolbar">
+                            <input id="ha-entity-search" class="tab-search-input flex-fill" placeholder="Search lights, switches, fans, thermostats, media players…">
+                            <div id="ha-domain-filter" class="mod-filter-bar">
+                                <button type="button" class="mod-filter-pill active" data-ha-dom="all">All</button>
+                                <button type="button" class="mod-filter-pill" data-ha-dom="light">💡 Lights</button>
+                                <button type="button" class="mod-filter-pill" data-ha-dom="switch">🔌 Switches</button>
+                                <button type="button" class="mod-filter-pill" data-ha-dom="climate">🌡️ Climate</button>
+                                <button type="button" class="mod-filter-pill" data-ha-dom="fan">🌀 Fans</button>
+                                <button type="button" class="mod-filter-pill" data-ha-dom="media_player">🎵 Media</button>
+                            </div>
+                        </div>
+                        <div id="ha-controls-grid" class="mod-grid"></div>
+                    </div>
+
+                    <div id="ha-view-scenes" hidden>
+                        <div id="ha-scenes-grid" class="mod-grid"></div>
+                    </div>
+
+                    <div id="ha-view-sensors" hidden>
+                        <div class="mod-toolbar pve-filter-toolbar">
+                            <input id="ha-sensor-search" class="tab-search-input flex-fill" placeholder="Filter power plugs, temperatures, humidity, battery, binary sensors…">
+                            <div id="ha-sensor-class" class="mod-filter-bar">
+                                <button type="button" class="mod-filter-pill active" data-ha-scls="all">All Sensors</button>
+                                <button type="button" class="mod-filter-pill" data-ha-scls="power">⚡ Power / Energy</button>
+                                <button type="button" class="mod-filter-pill" data-ha-scls="temperature">🌡️ Temp / Humidity</button>
+                                <button type="button" class="mod-filter-pill" data-ha-scls="battery">🔋 Battery</button>
+                            </div>
+                        </div>
+                        <div class="mod-table-wrap pve-main-table-wrap">
+                            <table class="mod-table">
+                                <thead><tr><th>Sensor</th><th>Entity ID</th><th>Value</th><th>Class</th><th>Pin</th></tr></thead>
+                                <tbody id="ha-sensors-rows"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div id="ha-view-rules" hidden>
+                        <div class="mod-card pve-card" style="margin-bottom:8px;">
+                            <strong>⚡ Link CoreWatch System Profiles → Home Assistant Actions</strong>
+                            <div class="mod-card-sub">Automatically trigger a Home Assistant scene, light, switch, or script whenever you activate a CoreWatch System Profile (e.g. Gaming → dim office lights, Night → turn off desk peripherals).</div>
+                            <form id="ha-rule-form" class="mod-form">
+                                <label>When CoreWatch Profile Activates
+                                    <select name="profileId" class="tab-sort-select">
+                                        <option value="gaming">🎮 Gaming</option>
+                                        <option value="work">💼 Work</option>
+                                        <option value="night">🌙 Night</option>
+                                        <option value="normal">🖥️ Normal</option>
+                                        <option value="silent">🤫 Silent</option>
+                                        <option value="performance">⚡ Performance</option>
+                                    </select>
+                                </label>
+                                <label>Home Assistant Entity
+                                    <select name="entityId" id="ha-rule-entity" class="tab-sort-select"></select>
+                                </label>
+                                <label>Action
+                                    <select name="action" class="tab-sort-select">
+                                        <option value="trigger">Trigger Scene / Script</option>
+                                        <option value="turn_on">Turn ON</option>
+                                        <option value="turn_off">Turn OFF</option>
+                                        <option value="toggle">Toggle</option>
+                                    </select>
+                                </label>
+                                <label>Label (optional)<input name="label" class="tab-search-input" placeholder="Dim office desk lights"></label>
+                                <div class="mod-form-actions">
+                                    <button type="submit" class="console-clear-btn btn-accent-action">+ Add Profile Rule</button>
+                                </div>
+                            </form>
+                        </div>
+                        <div class="mod-table-wrap pve-subtable-wrap">
+                            <table class="mod-table">
+                                <thead><tr><th>Profile</th><th>Entity</th><th>Action</th><th>Label</th><th>Controls</th></tr></thead>
+                                <tbody id="ha-rules-rows"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <div id="homelab-pane-fleet" hidden>
                 <details class="dashboard-option-group mod-collapsible">
                     <summary>+ Add Homelab / Fleet Agent Node</summary>
                     <form id="homelab-add-form" class="mod-form">
                         <label>Name<input name="name" class="tab-search-input" placeholder="TrueNAS / RenderNode" required></label>
                         <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.20" required></label>
-                        <label>Protocol<select name="protocol" id="homelab-proto-select" class="tab-sort-select"><option value="agent">🛰️ CoreWatch Agent (9177)</option><option value="proxmox">🟠 Proxmox VE (8006)</option><option value="ssh">SSH (22)</option><option value="http">HTTP (80)</option><option value="https">HTTPS (443)</option><option value="rdp">RDP (3389)</option><option value="icmp">ICMP Ping</option><option value="winrm">WinRM (5985)</option><option value="tcp">TCP</option></select></label>
+                        <label>Protocol<select name="protocol" id="homelab-proto-select" class="tab-sort-select"><option value="agent">🛰️ CoreWatch Agent (9177)</option><option value="proxmox">🟠 Proxmox VE (8006)</option><option value="truenas">💾 TrueNAS (443)</option><option value="homeassistant">🏠 Home Assistant (8123)</option><option value="ssh">SSH (22)</option><option value="http">HTTP (80)</option><option value="https">HTTPS (443)</option><option value="rdp">RDP (3389)</option><option value="icmp">ICMP Ping</option><option value="winrm">WinRM (5985)</option><option value="tcp">TCP</option></select></label>
                         <label>Port<input name="port" id="homelab-port-input" type="number" class="tab-search-input" value="9177"></label>
                         <label>Role<input name="role" class="tab-search-input" placeholder="Proxmox / NAS / Server / Fleet"></label>
                         <label>API / Agent Token (optional)<input name="token" id="homelab-token-input" type="password" class="tab-search-input" placeholder="Agent Bearer or Proxmox user@pam!id=secret"></label>
