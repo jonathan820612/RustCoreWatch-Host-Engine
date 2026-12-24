@@ -156,10 +156,18 @@ function createRgbStudio(invoke) {
         }, true, true);
     }
 
-    function scheduleControlsApply() {
+    const AUTO_COLOR_MODES = new Set([
+        "theme_sync",
+        "blackout",
+        "rainbow",
+        "thermal_cpu",
+        "thermal_gpu"
+    ]);
+
+    function scheduleControlsApply(overrideEffect) {
         dirtyControls = true;
         clearTimeout(effectTimer);
-        effectTimer = setTimeout(() => applyCurrentControls(), 120);
+        effectTimer = setTimeout(() => applyCurrentControls(overrideEffect), 120);
     }
 
     function renderEffects(cfg) {
@@ -292,8 +300,14 @@ function createRgbStudio(invoke) {
                     const actions = element("div", "panel-actions");
                     const rescanBtn = actionButton("↻ Rescan Hardware", () => void run({ kind: "rescan" }));
                     rescanBtn.className = "console-clear-btn btn-accent-action";
-                    const winBtn = actionButton("⚙️ Win11 Dynamic Lighting Settings", () => void run({ kind: "open_dynamic_lighting_settings" }));
-                    winBtn.className = "console-clear-btn";
+                    const winBtn = actionButton(
+                        state?.win11DynamicLightingEnabled ? "Win11 Dynamic Lighting: ON" : "Win11 Dynamic Lighting: OFF",
+                        () => void run({
+                            kind: "set_win11_dynamic_lighting",
+                            enabled: !state?.win11DynamicLightingEnabled
+                        })
+                    );
+                    winBtn.className = "diag-pill appmgr-pill-btn " + (state?.win11DynamicLightingEnabled ? "diag-warn" : "diag-ok");
                     actions.append(rescanBtn, winBtn);
                     return actions;
                 })()
@@ -475,6 +489,15 @@ function createRgbStudio(invoke) {
             summary.textContent = `Standalone Native Engine · ${state.devices.length} RGB controller(s) active (zero OpenRGB required)`;
         }
 
+        const win11ToggleBtn = byId("rgb-win11-settings-btn");
+        if (win11ToggleBtn) {
+            const dynOn = Boolean(state.win11DynamicLightingEnabled);
+            win11ToggleBtn.textContent = dynOn ? "Win11 Dynamic Lighting: ON" : "Win11 Dynamic Lighting: OFF";
+            win11ToggleBtn.className = "diag-pill appmgr-pill-btn " + (dynOn ? "diag-warn" : "diag-ok");
+            win11ToggleBtn.title = dynOn
+                ? "Windows 11 Dynamic Lighting is ON (may override native Razer/HID colors) — click to turn OFF"
+                : "Windows 11 Dynamic Lighting is OFF — click to turn ON";
+        }
         const hostInput = byId("rgb-host-input");
         const portInput = byId("rgb-port-input");
         if (hostInput && document.activeElement !== hostInput) hostInput.value = cfg.host;
@@ -562,7 +585,8 @@ function createRgbStudio(invoke) {
                 if (byId("rgb-primary-color")) byId("rgb-primary-color").value = hex;
                 show("rgb-primary-hex", hex.toUpperCase());
                 dirtyControls = true;
-                applyCurrentControls(state?.config?.effect === "blackout" ? "static" : undefined);
+                const nextEffect = AUTO_COLOR_MODES.has(state?.config?.effect) ? "static" : undefined;
+                applyCurrentControls(nextEffect);
             });
             swatchContainer.append(sw);
         }
@@ -579,7 +603,12 @@ function createRgbStudio(invoke) {
     });
     byId("rgb-rescan-btn")?.addEventListener("click", () => void run({ kind: "rescan" }));
     byId("rgb-launch-openrgb-btn")?.addEventListener("click", () => void run({ kind: "launch_openrgb" }));
-    byId("rgb-win11-settings-btn")?.addEventListener("click", () => void run({ kind: "open_dynamic_lighting_settings" }));
+    byId("rgb-win11-settings-btn")?.addEventListener("click", () => {
+        void run({
+            kind: "set_win11_dynamic_lighting",
+            enabled: !state?.win11DynamicLightingEnabled
+        });
+    });
     byId("rgb-blackout-btn")?.addEventListener("click", () => void run({ kind: "blackout" }));
     byId("rgb-sync-theme-btn")?.addEventListener("click", () => void run({ kind: "sync_theme_accent", accent_hex: currentThemeAccent() }));
     byId("rgb-diag-btn")?.addEventListener("click", () => void run({ kind: "diagnostic_readback" }));
@@ -605,11 +634,13 @@ function createRgbStudio(invoke) {
 
     byId("rgb-primary-color")?.addEventListener("input", (ev) => {
         show("rgb-primary-hex", ev.currentTarget.value.toUpperCase());
-        scheduleControlsApply();
+        const nextEffect = AUTO_COLOR_MODES.has(state?.config?.effect) ? "static" : undefined;
+        scheduleControlsApply(nextEffect);
     });
     byId("rgb-secondary-color")?.addEventListener("input", (ev) => {
         show("rgb-secondary-hex", ev.currentTarget.value.toUpperCase());
-        scheduleControlsApply();
+        const nextEffect = AUTO_COLOR_MODES.has(state?.config?.effect) ? "dual_pulse" : undefined;
+        scheduleControlsApply(nextEffect);
     });
     byId("rgb-brightness")?.addEventListener("input", (ev) => {
         show("rgb-brightness-val", ev.currentTarget.value + "%");

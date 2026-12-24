@@ -460,3 +460,134 @@ pub fn identify(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
     }
     first_error.map_or(Ok(()), Err)
 }
+
+fn validate_netbios_name(raw: &str, allow_all_digits: bool) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 15 {
+        return Err("Name must be 1–15 characters long.".into());
+    }
+    if trimmed.starts_with('-') || trimmed.ends_with('-') {
+        return Err("Name cannot start or end with a hyphen ('-').".into());
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err("Name may only contain letters, digits, and hyphens ('-').".into());
+    }
+    if !allow_all_digits && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Computer hostname cannot consist solely of digits.".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn rename_computer(new_name: &str) -> Result<String, String> {
+    if !crate::native::elevated() {
+        return Err(
+            "Renaming the computer requires Administrator privileges. Click 'Standard User' to relaunch as Admin."
+                .into(),
+        );
+    }
+    let clean = validate_netbios_name(new_name, false)?;
+    let wide: Vec<u16> = clean.encode_utf16().chain(std::iter::once(0)).collect();
+    let ok = unsafe {
+        windows_sys::Win32::System::SystemInformation::SetComputerNameExW(
+            windows_sys::Win32::System::SystemInformation::ComputerNamePhysicalDnsHostname,
+            wide.as_ptr(),
+        )
+    };
+    if ok == 0 {
+        return Err(format!(
+            "Failed renaming computer to '{clean}': {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(format!(
+        "Computer renamed to '{clean}'. Restart Windows for the new hostname to take effect."
+    ))
+}
+
+pub fn change_workgroup(new_workgroup: &str) -> Result<String, String> {
+    if !crate::native::elevated() {
+        return Err(
+            "Changing the workgroup requires Administrator privileges. Click 'Standard User' to relaunch as Admin."
+                .into(),
+        );
+    }
+    let clean = validate_netbios_name(new_workgroup, true)?;
+
+    #[link(name = "netapi32")]
+    unsafe extern "system" {
+        fn NetGetJoinInformation(
+            lp_server: *const u16,
+            lp_name_buffer: *mut *mut u16,
+            buffer_type: *mut u32,
+        ) -> u32;
+        fn NetJoinDomain(
+            lp_server: *const u16,
+            lp_domain: *const u16,
+            lp_account_ou: *const u16,
+            lp_account: *const u16,
+            lp_password: *const u16,
+            f_join_options: u32,
+        ) -> u32;
+        fn NetApiBufferFree(buffer: *mut std::ffi::c_void) -> u32;
+    }
+
+    let mut name_buf: *mut u16 = std::ptr::null_mut();
+    let mut join_status: u32 = 0;
+    let info_rc =
+        unsafe { NetGetJoinInformation(std::ptr::null(), &mut name_buf, &mut join_status) };
+    if !name_buf.is_null() {
+        unsafe { NetApiBufferFree(name_buf.cast()) };
+    }
+    if info_rc == 0 && join_status == 3 {
+        return Err(
+            "This PC is joined to an Active Directory domain. Use Windows System Properties (sysdm.cpl) to change domain membership safely."
+                .into(),
+        );
+    }
+
+    let wide: Vec<u16> = clean.encode_utf16().chain(std::iter::once(0)).collect();
+    let rc = unsafe {
+        NetJoinDomain(
+            std::ptr::null(),
+            wide.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+        )
+    };
+    if rc != 0 {
+        return Err(format!(
+            "Failed changing workgroup to '{clean}' (Win32 error {rc}): {}",
+            std::io::Error::from_raw_os_error(rc as i32)
+        ));
+    }
+    Ok(format!(
+        "Workgroup changed to '{clean}'. Restart Windows for the change to take effect."
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_netbios_name;
+
+    #[test]
+    fn validates_hostname_and_workgroup_names() {
+        assert_eq!(
+            validate_netbios_name("  WORKSTATION-01 ", false).unwrap(),
+            "WORKSTATION-01"
+        );
+        assert!(validate_netbios_name("", false).is_err());
+        assert!(validate_netbios_name("TOO-LONG-HOSTNAME-16", false).is_err());
+        assert!(validate_netbios_name("-BADSTART", false).is_err());
+        assert!(validate_netbios_name("BAD_CHAR", false).is_err());
+        assert!(validate_netbios_name("12345", false).is_err());
+        assert_eq!(
+            validate_netbios_name("WORKGROUP", true).unwrap(),
+            "WORKGROUP"
+        );
+    }
+}

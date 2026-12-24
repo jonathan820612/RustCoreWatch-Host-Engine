@@ -49,6 +49,13 @@ pub struct BatterySnapshot {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BatteryAction {
     BatteryReport,
+    NativeBatteryReport,
+    SetTimeouts {
+        ac_display_min: u32,
+        dc_display_min: u32,
+        ac_sleep_min: u32,
+        dc_sleep_min: u32,
+    },
     SleepStudy,
     OpenPowerSettings,
     OpenBluetoothSettings,
@@ -301,5 +308,106 @@ pub fn execute(action: BatteryAction, exports_root: &str) -> Result<String, Stri
             dashboard_actions::shell_open("ms-settings:bluetooth", None, false)?;
             Ok("Opened Windows Bluetooth & Devices Settings.".into())
         }
+        BatteryAction::NativeBatteryReport => {
+            use std::os::windows::process::CommandExt;
+            let xml_path = std::env::temp_dir().join("corewatch-battery-report.xml");
+            let out = std::process::Command::new("powercfg")
+                .args(["/batteryreport", "/xml", "/output"])
+                .arg(&xml_path)
+                .creation_flags(0x0800_0000)
+                .output()
+                .map_err(|e| format!("Failed to run powercfg: {e}"))?;
+            if !out.status.success() {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Err(format!(
+                    "powercfg /batteryreport failed: {}",
+                    if !err.is_empty() { err } else { msg }
+                ));
+            }
+            let xml = std::fs::read_to_string(&xml_path)
+                .map_err(|e| format!("Failed to read {}: {e}", xml_path.display()))?;
+            let _ = std::fs::remove_file(&xml_path);
+            Ok(summarize_battery_report_xml(&xml))
+        }
+        BatteryAction::SetTimeouts {
+            ac_display_min,
+            dc_display_min,
+            ac_sleep_min,
+            dc_sleep_min,
+        } => {
+            use std::os::windows::process::CommandExt;
+            let pairs = [
+                ("monitor-timeout-ac", ac_display_min),
+                ("monitor-timeout-dc", dc_display_min),
+                ("standby-timeout-ac", ac_sleep_min),
+                ("standby-timeout-dc", dc_sleep_min),
+            ];
+            for (setting, mins) in pairs {
+                let mins_str = mins.to_string();
+                let out = std::process::Command::new("powercfg")
+                    .args(["/change", setting, &mins_str])
+                    .creation_flags(0x0800_0000)
+                    .output()
+                    .map_err(|e| format!("Failed to run powercfg /change {setting}: {e}"))?;
+                if !out.status.success() {
+                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    return Err(format!(
+                        "powercfg /change {setting} {mins_str} failed: {err}"
+                    ));
+                }
+            }
+            Ok(format!(
+                "Applied Windows power timeouts — AC Display: {ac_display_min}m, AC Sleep: {ac_sleep_min}m, Battery Display: {dc_display_min}m, Battery Sleep: {dc_sleep_min}m."
+            ))
+        }
     }
+}
+
+fn extract_xml_tag<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let end = start + xml[start..].find(&close)?;
+    Some(xml[start..end].trim())
+}
+
+fn summarize_battery_report_xml(xml: &str) -> String {
+    let mut lines = vec!["CoreWatch Native Battery Health Report".to_string()];
+    if let Some(sys) = extract_xml_tag(xml, "SystemProductName") {
+        lines.push(format!("System: {sys}"));
+    }
+    if let Some(os) = extract_xml_tag(xml, "OSBuild") {
+        lines.push(format!("OS Build: {os}"));
+    }
+    let mut idx = 0usize;
+    let mut search_from = 0usize;
+    while let Some(rel) = xml[search_from..].find("<Battery>") {
+        let abs_start = search_from + rel;
+        let Some(rel_end) = xml[abs_start..].find("</Battery>") else {
+            break;
+        };
+        let block = &xml[abs_start..abs_start + rel_end];
+        idx += 1;
+        let name = extract_xml_tag(block, "Name").unwrap_or("Unknown Battery");
+        let mfg = extract_xml_tag(block, "Manufacturer").unwrap_or("Unknown");
+        let chem = extract_xml_tag(block, "Chemistry").unwrap_or("—");
+        let design = extract_xml_tag(block, "DesignCapacity").and_then(|s| s.parse::<f64>().ok());
+        let full = extract_xml_tag(block, "FullChargeCapacity").and_then(|s| s.parse::<f64>().ok());
+        let cycles = extract_xml_tag(block, "CycleCount").unwrap_or("—");
+        let health = match (design, full) {
+            (Some(d), Some(f)) if d > 0.0 => {
+                format!("{:.1}% ({:.0} / {:.0} mWh)", (f / d) * 100.0, f, d)
+            }
+            _ => "N/A".to_string(),
+        };
+        lines.push(format!(
+            "Battery #{idx}: {name} ({mfg}, {chem}) | Health: {health} | Cycles: {cycles}"
+        ));
+        search_from = abs_start + rel_end + "</Battery>".len();
+    }
+    if idx == 0 {
+        lines.push("No battery cells reported in XML (desktop or AC-only system).".to_string());
+    }
+    lines.join("\n")
 }

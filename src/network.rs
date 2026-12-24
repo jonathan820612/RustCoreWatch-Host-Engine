@@ -517,9 +517,64 @@ pub fn tables() -> NetworkTables {
         .into_iter()
         .map(|a| (a.index, a.name))
         .collect();
-    let (wifi, routes_opt, arp_opt) = thread::scope(|s| {
+    let ((wifi_parsed, wifi), routes_opt, arp_opt) = thread::scope(|s| {
         let w = s.spawn(|| {
-            system_tool(Tool::Netsh, ["wlan", "show", "interfaces"]).unwrap_or_else(|error| error)
+            let report = crate::wifi_analyzer::scan(false);
+            if report.available {
+                if let Some(a) = report.active {
+                    let parsed = WifiTelemetry {
+                        connected: true,
+                        interface_name: a.interface_name.clone(),
+                        ssid: a.ssid.clone(),
+                        bssid: a.bssid.clone(),
+                        signal_pct: Some(a.signal_pct.min(100) as u8),
+                        rssi_dbm: Some(a.rssi_dbm),
+                        channel: if a.channel > 0 {
+                            a.channel.to_string()
+                        } else {
+                            String::new()
+                        },
+                        band: if a.band == "—" {
+                            String::new()
+                        } else {
+                            format!("{} GHz", a.band)
+                        },
+                        radio_type: a.phy.clone(),
+                        authentication: a.security.clone(),
+                        cipher: String::new(),
+                        rx_rate: format!("{} Mbps", a.rx_mbps),
+                        tx_rate: format!("{} Mbps", a.tx_mbps),
+                        note: if report.location_restricted {
+                            "Windows Location Privacy restricted nearby BSSIDs.".into()
+                        } else {
+                            String::new()
+                        },
+                    };
+                    let raw = format!(
+                        "Name : {}\nState : connected\nSSID : {}\nBSSID : {}\nRadio type : {}\nAuthentication : {}\nChannel : {}\nReceive rate (Mbps) : {}\nTransmit rate (Mbps) : {}\nSignal : {}% ({} dBm)\n",
+                        a.interface_name,
+                        a.ssid,
+                        a.bssid,
+                        a.phy,
+                        a.security,
+                        a.channel,
+                        a.rx_mbps,
+                        a.tx_mbps,
+                        a.signal_pct,
+                        a.rssi_dbm
+                    );
+                    return (parsed, raw);
+                }
+                let parsed = WifiTelemetry {
+                    interface_name: report.interface_name.clone(),
+                    note: report.message.clone(),
+                    ..WifiTelemetry::default()
+                };
+                return (parsed, report.message);
+            }
+            let raw = system_tool(Tool::Netsh, ["wlan", "show", "interfaces"])
+                .unwrap_or_else(|error| error);
+            (parse_wifi_output(&raw), raw)
         });
         let r = s.spawn(|| native_ipv4_routes(&if_names));
         let a = s.spawn(|| native_ipv4_arp(&if_names));
@@ -538,7 +593,7 @@ pub fn tables() -> NetworkTables {
         (parse_arp_table(&raw), raw)
     });
     NetworkTables {
-        wifi_parsed: parse_wifi_output(&wifi),
+        wifi_parsed,
         routes_parsed,
         arp_parsed,
         wifi,

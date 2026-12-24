@@ -741,11 +741,36 @@ function createModulesHub(invoke, helpers) {
     }
 
     byId("battery-refresh-btn")?.addEventListener("click", () => void loadBattery());
+    byId("battery-report-btn")?.addEventListener("click", (ev) => void withBusy("battery-action", ev.currentTarget, async () => {
+        try {
+            const summary = await invoke("battery_action", { action: { kind: "native_battery_report" } });
+            const pre = byId("battery-report-pre");
+            if (pre) {
+                pre.hidden = false;
+                pre.textContent = summary;
+            }
+            show("battery-status", "Loaded native battery report in-app.");
+        } catch (err) { show("battery-status", String(err)); }
+    }));
+    byId("battery-apply-timeouts")?.addEventListener("click", (ev) => void withBusy("battery-action", ev.currentTarget, async () => {
+        try {
+            const msg = await invoke("battery_action", {
+                action: {
+                    kind: "set_timeouts",
+                    ac_display_min: Number(byId("bat-ac-disp")?.value || 0),
+                    dc_display_min: Number(byId("bat-dc-disp")?.value || 0),
+                    ac_sleep_min: Number(byId("bat-ac-sleep")?.value || 0),
+                    dc_sleep_min: Number(byId("bat-dc-sleep")?.value || 0)
+                }
+            });
+            show("battery-status", msg);
+            toast(msg, "ok");
+        } catch (err) { show("battery-status", String(err)); }
+    }));
+    byId("battery-bt-btn")?.addEventListener("click", () => void window.cwApp?.selectView?.("gamingdevices"));
     for (const [id, kind] of [
-        ["battery-report-btn", "battery_report"],
         ["battery-sleep-btn", "sleep_study"],
-        ["battery-power-btn", "open_power_settings"],
-        ["battery-bt-btn", "open_bluetooth_settings"]
+        ["battery-power-btn", "open_power_settings"]
     ]) {
         byId(id)?.addEventListener("click", (ev) => void withBusy("battery-action", ev.currentTarget, async () => {
             try {
@@ -1296,8 +1321,16 @@ function createModulesHub(invoke, helpers) {
                     const flags = [!p.exists ? "[MISSING]" : null, p.duplicate ? "[DUPLICATE]" : null].filter(Boolean).join(" ");
                     return `  ${flags ? flags + " " : ""}${p.path}`;
                 });
+                const defExcl = Array.isArray(data.defenderExclusions) ? data.defenderExclusions : [];
+                const defThreats = Array.isArray(data.defenderThreats) ? data.defenderThreats : [];
                 byId("security-audit-pre").textContent = [
                     `Proxy: ${data.proxyEnabled ? data.proxyServer : "Disabled"}`,
+                    `\nDefender Exclusions (${defExcl.length}):`,
+                    ...(defExcl.length ? defExcl.slice(0, 25).map((e) => "  " + e) : ["  (none configured)"]),
+                    `\nRecent Defender Threat Detections (${defThreats.length}):`,
+                    ...(defThreats.length
+                        ? defThreats.map((t) => `  [${t.actionSuccess ? "Resolved" : "Active"}] ${t.time || "—"} · ${t.name}${t.process ? " (" + t.process + ")" : ""}`)
+                        : ["  (no recent threat detections)"]),
                     `\nActive hosts entries (${data.hostsEntries.length}):`,
                     ...(data.hostsEntries.length ? data.hostsEntries.map((l) => "  " + l) : ["  (default clean hosts)"]),
                     `\nPATH directories (${data.pathEntries.length} total · ${missingPath} missing · ${dupPath} duplicate):`,
@@ -1649,6 +1682,7 @@ function createModulesHub(invoke, helpers) {
                 acts.append(upBtn);
 
                 const termBtn = actionButton(">_", (ev) => void runInteractiveUpgrade(up, "apps-status", ev.currentTarget));
+                termBtn.className = "console-clear-btn btn-tool-ok";
                 termBtn.title = `Run interactive WinGet upgrade in terminal for ${up.id}`;
                 acts.append(termBtn);
             }
@@ -1686,18 +1720,82 @@ function createModulesHub(invoke, helpers) {
             }
             if (a.uninstallString) {
                 const un = actionButton("Uninstall", async () => {
-                    if (!(await confirmDashboardAction(`Uninstall ${a.name}?`, "Launch this application's native Windows uninstaller?", "Launch Uninstaller"))) return;
+                    if (!(await confirmDashboardAction(`Uninstall ${a.name}?`, `Uninstall ${a.name} (${a.source})?`, "Uninstall"))) return;
                     await withBusy("apps-uninst", un, async () => {
+                        appCenterLog.start(`Uninstalling ${a.name} (${a.source})…`);
                         try {
-                            show("apps-status", await invoke("installed_apps_action", { action: { kind: "uninstall", id: a.id } }));
-                        } catch (e) { show("apps-status", String(e)); }
+                            const out = await invoke("installed_apps_action", { action: { kind: "uninstall", id: a.id } });
+                            appCenterLog.finish(`Uninstalled ${a.name}`, String(out), true);
+                            show("apps-status", String(out));
+                            await loadInstalledApps();
+                        } catch (e) {
+                            const msg = String(e);
+                            appCenterLog.finish(`Uninstall failed: ${a.name}`, msg, false);
+                            show("apps-status", msg);
+                            const looksMissing = /cannot find|os error 2|os error 3|not found/i.test(msg);
+                            if (looksMissing && /^(Machine|Current User)\|/.test(a.id)) {
+                                if (await confirmDashboardAction(
+                                    `Remove Stale Entry for ${a.name}?`,
+                                    `The uninstaller for ${a.name} could not be found on disk.\n\nRemove the orphaned Windows Uninstall registry entry (${a.id})?`,
+                                    "Remove Entry"
+                                )) {
+                                    try {
+                                        const rmOut = await invoke("installed_apps_action", { action: { kind: "remove_stale_entry", id: a.id } });
+                                        appCenterLog.finish(`Removed stale entry: ${a.name}`, String(rmOut), true);
+                                        show("apps-status", String(rmOut));
+                                        await loadInstalledApps();
+                                    } catch (rmErr) {
+                                        appCenterLog.finish(`Remove stale entry failed: ${a.name}`, String(rmErr), false);
+                                        show("apps-status", String(rmErr));
+                                    }
+                                }
+                            }
+                        }
                     });
                 });
                 un.className = "console-clear-btn btn-danger";
                 acts.append(un);
+                const termUn = actionButton(">_", async () => {
+                    appCenterLog.start(`Opening interactive ${a.source} uninstall terminal for ${a.name}…`);
+                    try {
+                        const out = await invoke("installed_apps_action", { action: { kind: "uninstall_terminal", id: a.id } });
+                        appCenterLog.finish(`Opened fallback uninstaller for ${a.name}`, String(out), true);
+                        show("apps-status", String(out));
+                    } catch (e) {
+                        const msg = String(e);
+                        appCenterLog.finish(`Fallback terminal failed: ${a.name}`, msg, false);
+                        show("apps-status", msg);
+                    }
+                });
+                termUn.className = "console-clear-btn btn-danger";
+                termUn.title = `Open interactive ${a.source} fallback uninstall terminal`;
+                acts.append(termUn);
+                if (a.uninstallerMissing && /^(Machine|Current User)\|/.test(a.id)) {
+                    const cleanBtn = actionButton("🧹 Remove Orphaned Entry", async () => {
+                        if (!(await confirmDashboardAction(
+                            `Remove Orphaned Entry for ${a.name}?`,
+                            `The uninstaller and install folder for ${a.name} are missing on disk.\n\nDelete orphaned registry key '${a.id}'?`,
+                            "Remove Orphaned Entry"
+                        ))) return;
+                        appCenterLog.start(`Removing orphaned registry entry for ${a.name}…`);
+                        try {
+                            const out = await invoke("installed_apps_action", { action: { kind: "remove_stale_entry", id: a.id } });
+                            appCenterLog.finish(`Removed orphaned entry: ${a.name}`, String(out), true);
+                            show("apps-status", String(out));
+                            await loadInstalledApps();
+                        } catch (e) {
+                            appCenterLog.finish(`Remove orphaned entry failed: ${a.name}`, String(e), false);
+                            show("apps-status", String(e));
+                        }
+                    });
+                    cleanBtn.className = "console-clear-btn btn-danger";
+                    cleanBtn.title = "Uninstaller and install folder are missing on disk — remove orphaned Windows Uninstall registry entry";
+                    acts.append(cleanBtn);
+                }
             }
             const nameTd = document.createElement("td");
             nameTd.append(document.createTextNode(a.name + " "));
+            if (a.uninstallerMissing) nameTd.append(pill("👻 Orphaned", "crit"));
             if (hasUpdate) nameTd.append(pill(`⬆ v${up.available}`, "warn"));
             else if (isMismatch) {
                 const misPill = pill("⚠ Track Mismatch", "neutral");
@@ -1773,6 +1871,11 @@ function createModulesHub(invoke, helpers) {
             if (drawer) drawer.hidden = !open;
             const toggle = byId("appcenter-log-toggle");
             if (toggle) toggle.classList.toggle("active", open);
+            if (open) {
+                window.cwMountMainConsole?.(byId("appcenter-console-host"));
+            } else {
+                window.cwRestoreMainConsole?.();
+            }
         };
         const setBadge = (text, tone) => {
             const badge = byId("appcenter-log-badge");
@@ -1785,44 +1888,19 @@ function createModulesHub(invoke, helpers) {
             const meta = byId("appcenter-log-meta");
             if (meta) meta.textContent = text || "";
         };
-        const stamp = () => new Date().toLocaleTimeString([], { hour12: false });
-        const append = (text) => {
-            const pre = byId("appcenter-log-pre");
-            if (!pre || !text) return;
+        const logLines = (text, tone = "info") => {
+            if (!text) return;
             const clean = String(text).replace(/\r\n/g, "\n").trimEnd();
             if (!clean) return;
-            const combined = pre.textContent ? `${pre.textContent}\n${clean}` : clean;
-            const lines = combined.split("\n");
-            pre.textContent = lines.length > 800 ? lines.slice(-800).join("\n") : combined;
-            pre.scrollTop = pre.scrollHeight;
+            for (const line of clean.split("\n")) {
+                if (line.trim()) window.cwLog?.(line, tone);
+            }
         };
         byId("appcenter-log-toggle")?.addEventListener("click", () => {
             const drawer = byId("appcenter-log-drawer");
             setDrawer(Boolean(drawer?.hidden));
         });
-        byId("appcenter-log-copy")?.addEventListener("click", async () => {
-            const pre = byId("appcenter-log-pre");
-            const txt = pre?.textContent?.trim() || "";
-            if (!txt) {
-                toast("Activity log is empty.", "info");
-                return;
-            }
-            try {
-                await navigator.clipboard?.writeText(txt);
-                toast("Copied App Center activity log.", "ok");
-            } catch (e) {
-                toast(String(e), "crit");
-            }
-        });
         byId("appcenter-log-hide")?.addEventListener("click", () => setDrawer(false));
-        byId("appcenter-log-clear")?.addEventListener("click", () => {
-            const pre = byId("appcenter-log-pre");
-            if (pre) pre.textContent = "";
-            if (runningCount === 0) {
-                setBadge("Idle", "neutral");
-                setMeta("");
-            }
-        });
         return {
             open: () => setDrawer(true),
             isOpen: () => Boolean(byId("appcenter-log-drawer") && !byId("appcenter-log-drawer").hidden),
@@ -1832,24 +1910,23 @@ function createModulesHub(invoke, helpers) {
                 runningCount++;
                 setDrawer(true);
                 setBadge("⏳ Running…", "warn");
-                append(`[${stamp()}] ▶ ${title}`);
+                window.cwLog?.(String(title), "info");
             },
             info(text) {
-                append(`[${stamp()}] • ${text}`);
+                logLines(text, "info");
             },
             step(text) {
-                append(`[${stamp()}] ▸ ${text}`);
+                logLines(text, "info");
             },
             stream(text) {
-                if (!text || !String(text).trim()) return;
-                append(`    │ ${String(text).trim()}`);
+                logLines(text, "info");
             },
-            append,
+            append: (text) => logLines(text, "info"),
             finish(title, detail = "", ok = true, badgeText = null) {
                 runningCount = Math.max(0, runningCount - 1);
-                append(`[${stamp()}] ${ok ? "✅" : "❌"} ${title}`);
+                window.cwLog?.(String(title), ok ? "ok" : "crit");
                 if (detail && String(detail).trim() && String(detail).trim() !== String(title).trim()) {
-                    append(detail);
+                    logLines(detail, ok ? "ok" : "crit");
                 }
                 if (runningCount > 0) setBadge("⏳ Running…", "warn");
                 else {
@@ -2079,22 +2156,26 @@ function createModulesHub(invoke, helpers) {
         const data = lastUpdateScan;
         const q = (byId("updates-search")?.value || "").trim().toLowerCase();
         const hidePinned = Boolean(byId("updates-hide-pinned")?.checked);
+        const showSkipped = Boolean(byId("updates-show-skipped")?.checked);
         const actionableCount = data.upgrades.filter(isActionableUpgrade).length;
         const mismatchCount = data.upgrades.filter((u) => !u.ignored && !u.skipped && u.likelyFalsePositive).length;
-        const hiddenCount = data.upgrades.filter((u) => u.ignored || u.skipped).length;
+        const skippedCount = data.upgrades.filter((u) => u.skipped && !u.ignored).length;
+        const pinnedCount = data.upgrades.filter((u) => u.ignored).length;
         const kpi = byId("updates-kpi");
         if (kpi) {
             const chips = [kpiChip("Upgrades", actionableCount, actionableCount ? "warn" : "ok")];
             if (mismatchCount) chips.push(kpiChip("Track Mismatch", mismatchCount, "neutral"));
             chips.push(
-                kpiChip("Skipped / Pinned", hiddenCount),
+                kpiChip("Skipped", skippedCount),
+                kpiChip("Pinned", pinnedCount),
                 kpiChip("Selected", selectedUpgradeIds.size, selectedUpgradeIds.size ? "ok" : "")
             );
             kpi.replaceChildren(...chips);
         }
         const filtered = data.upgrades
             .filter((u) =>
-                (!hidePinned || (!u.ignored && !u.skipped))
+                (!hidePinned || !u.ignored)
+                && (showSkipped || !u.skipped)
                 && (!q || u.name.toLowerCase().includes(q) || u.id.toLowerCase().includes(q))
             )
             .sort((a, b) => {
@@ -2152,6 +2233,7 @@ function createModulesHub(invoke, helpers) {
                 acts.append(up);
 
                 const termBtn = actionButton(">_", (ev) => void runInteractiveUpgrade(u, "updates-status", ev.currentTarget));
+                termBtn.className = "console-clear-btn btn-tool-ok";
                 termBtn.title = `Run interactive WinGet upgrade in terminal for ${u.id}`;
                 acts.append(termBtn);
 
@@ -2311,15 +2393,18 @@ function createModulesHub(invoke, helpers) {
 
     byId("updates-scan-btn")?.addEventListener("click", () => void loadUpdates(true));
     byId("updates-search")?.addEventListener("input", renderUpdatesTable);
+    byId("updates-show-skipped")?.addEventListener("change", renderUpdatesTable);
     byId("updates-hide-pinned")?.addEventListener("change", renderUpdatesTable);
     byId("updates-select-all")?.addEventListener("change", (ev) => {
         if (!lastUpdateScan) return;
         const checked = ev.currentTarget.checked;
         const q = (byId("updates-search")?.value || "").trim().toLowerCase();
         const hidePinned = byId("updates-hide-pinned")?.checked ?? false;
+        const showSkipped = byId("updates-show-skipped")?.checked ?? false;
         for (const u of lastUpdateScan.upgrades) {
             if (!isActionableUpgrade(u)) continue;
-            if (hidePinned && (u.ignored || u.skipped)) continue;
+            if (hidePinned && u.ignored) continue;
+            if (!showSkipped && u.skipped) continue;
             if (q && !u.name.toLowerCase().includes(q) && !u.id.toLowerCase().includes(q)) continue;
             if (checked) selectedUpgradeIds.add(u.id);
             else selectedUpgradeIds.delete(u.id);
@@ -2492,7 +2577,29 @@ function createModulesHub(invoke, helpers) {
     // =========================================================================
     // 12. MULTI-PC / HOMELAB MONITOR (Parallel Multi-Protocol + Launchers)
     // =========================================================================
+    const proxmoxMgr = typeof createProxmoxManager === "function"
+        ? createProxmoxManager(invoke, {
+            showStatus: (msg) => show("homelab-status", msg),
+            onServerAdded: (list) => renderHomelab(list)
+        })
+        : null;
+    const trueNasMgr = typeof createTrueNasManager === "function"
+        ? createTrueNasManager(invoke, {
+            showStatus: (msg) => show("homelab-status", msg),
+            onServerAdded: (list) => renderHomelab(list)
+        })
+        : null;
+    const haMgr = typeof createHomeAssistantManager === "function"
+        ? createHomeAssistantManager(invoke, {
+            showStatus: (msg) => show("homelab-status", msg),
+            onServerAdded: (list) => renderHomelab(list)
+        })
+        : null;
+
     function renderHomelab(nodes) {
+        proxmoxMgr?.setServers(nodes);
+        trueNasMgr?.setServers(nodes);
+        haMgr?.setServers(nodes);
         const kpi = byId("homelab-kpi");
         if (kpi) {
             const online = nodes.filter((n) => n.online === true).length;
@@ -2512,11 +2619,13 @@ function createModulesHub(invoke, helpers) {
         for (const n of nodes) {
             const proto = (n.protocol || "").toLowerCase();
             const isProxmox = proto === "proxmox";
+            const isTrueNas = proto === "truenas";
+            const isHa = proto === "homeassistant";
             const card = element("div", isProxmox ? "mod-card proxmox-card" : "mod-card");
             const head = element("div", "mod-card-head");
             const statusText = n.online == null ? "UNCHECKED" : n.online ? `ONLINE · ${n.latencyMs}ms` : "OFFLINE";
             const tone = n.online == null ? "neutral" : n.online ? "ok" : "crit";
-            const icon = proto === "agent" ? "🛰️" : isProxmox ? "🟠" : "🌐";
+            const icon = proto === "agent" ? "🛰️" : isProxmox ? "🟠" : isTrueNas ? "💾" : isHa ? "🏠" : "🌐";
             head.append(element("strong", "", `${icon} ${n.name}`), pill(statusText, tone));
             const acts = element("div", "panel-actions");
             const probeBtn = actionButton("Probe", () => void runHomelabAction({ kind: "probe_one", id: n.id }, probeBtn));
@@ -2531,9 +2640,30 @@ function createModulesHub(invoke, helpers) {
                 rdpBtn.className = "console-clear-btn btn-accent-action";
                 acts.append(rdpBtn);
             }
-            if (proto === "http" || proto === "https" || isProxmox) {
+            if (isProxmox) {
+                const mgrBtn = actionButton("🟠 Manage VMs", () => {
+                    setHomelabSubtab("proxmox", n.id);
+                });
+                mgrBtn.className = "console-clear-btn btn-accent-action";
+                acts.append(mgrBtn);
+            }
+            if (isTrueNas) {
+                const tnBtn = actionButton("💾 Manage NAS", () => {
+                    setHomelabSubtab("truenas", n.id);
+                });
+                tnBtn.className = "console-clear-btn btn-accent-action";
+                acts.append(tnBtn);
+            }
+            if (isHa) {
+                const haBtn = actionButton("🏠 Smart Home", () => {
+                    setHomelabSubtab("ha", n.id);
+                });
+                haBtn.className = "console-clear-btn btn-accent-action";
+                acts.append(haBtn);
+            }
+            if (proto === "http" || proto === "https" || isProxmox || isTrueNas || isHa) {
                 const webBtn = actionButton("Open Web", () => void runHomelabAction({ kind: "open_web", id: n.id }, webBtn));
-                webBtn.className = "console-clear-btn btn-accent-action";
+                webBtn.className = (isProxmox || isTrueNas || isHa) ? "console-clear-btn" : "console-clear-btn btn-accent-action";
                 acts.append(webBtn);
             }
             const delBtn = actionButton("Delete", async () => {
@@ -2668,6 +2798,12 @@ function createModulesHub(invoke, helpers) {
         const auditRows = byId("mesh-audit-rows");
         if (!idEl || !togBtn || !discGrid || !peersGrid) return;
 
+        const formatRustdeskId = (raw) => {
+            const d = String(raw || "").replace(/\D/g, "");
+            if (d.length === 10) return `${d.slice(0, 1)} ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7)}`;
+            if (d.length === 9) return `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`;
+            return d || String(raw || "");
+        };
         if (state.enabled) {
             idEl.textContent = `ONLINE · ${state.deviceName} · Port ${state.tcpPort} · MAC ${state.macAddress || "—"}`;
             togBtn.textContent = "Disable LAN Mesh";
@@ -2676,6 +2812,51 @@ function createModulesHub(invoke, helpers) {
             idEl.textContent = "LAN Mesh is OFF (zero listening ports, strict opt-in).";
             togBtn.textContent = "Enable LAN Mesh";
             togBtn.className = "console-clear-btn btn-accent-action";
+        }
+        const directWrap = byId("mesh-rustdesk-direct-wrap");
+        const directCb = byId("mesh-rustdesk-direct-ip");
+        if (directWrap && directCb) {
+            directWrap.hidden = !state.installedTools?.rustdesk;
+            directCb.checked = Boolean(state.installedTools?.rustdeskDirectIp);
+        }
+        const refreshRdBtn = byId("mesh-refresh-rustdesk-btn");
+        if (refreshRdBtn) {
+            refreshRdBtn.hidden = !state.installedTools?.rustdesk;
+        }
+        const localRdBar = byId("mesh-local-rustdesk-bar");
+        if (localRdBar) {
+            localRdBar.replaceChildren();
+            if (state.installedTools?.rustdesk) {
+                localRdBar.hidden = false;
+                const rdId = state.installedTools?.rustdeskId || "";
+                const rdPw = state.installedTools?.rustdeskPassword || "";
+                localRdBar.append(element("span", "", `Local RustDesk ID: ${rdId ? formatRustdeskId(rdId) : "Unavailable"}`));
+                if (rdId) {
+                    const copyIdBtn = actionButton("📋 Copy ID", () => {
+                        void navigator.clipboard?.writeText(rdId);
+                        toast(`Copied local RustDesk ID (${formatRustdeskId(rdId)})`, "ok");
+                    });
+                    copyIdBtn.className = "console-clear-btn";
+                    copyIdBtn.style.marginLeft = "6px";
+                    localRdBar.append(copyIdBtn);
+                }
+                localRdBar.append(element("span", "", " · Local Password: "));
+                if (rdPw) {
+                    const pwSpan = element("span", "cw-sensitive", rdPw);
+                    pwSpan.dataset.sensitive = "true";
+                    const copyPwBtn = actionButton("📋 Copy PW", () => {
+                        void navigator.clipboard?.writeText(rdPw);
+                        toast("Copied local RustDesk password", "ok");
+                    });
+                    copyPwBtn.className = "console-clear-btn";
+                    copyPwBtn.style.marginLeft = "6px";
+                    localRdBar.append(pwSpan, copyPwBtn);
+                } else {
+                    localRdBar.append(element("span", "", "Hidden by RustDesk (click 🔄 Refresh RustDesk to set a session password)"));
+                }
+            } else {
+                localRdBar.hidden = true;
+            }
         }
 
         if (pendingBox) {
@@ -2742,6 +2923,18 @@ function createModulesHub(invoke, helpers) {
                     if (tel.minDriveFreePct) chips.append(pill(`${tel.minDriveFreePct[0]} ${Math.round(tel.minDriveFreePct[1])}% free`, tel.minDriveFreePct[1] <= 10 ? "warn" : "neutral"));
                     if (tel.uptimeHours != null) chips.append(pill(`Up ${tel.uptimeHours.toFixed(1)}h`, "neutral"));
                     if (tel.activeProfile) chips.append(pill(tel.activeProfile, "neutral"));
+                    if (tel.rustdeskId) {
+                        const rdBadge = actionButton(`🖥️ ID ${formatRustdeskId(tel.rustdeskId)}`, () => {
+                            void navigator.clipboard?.writeText(tel.rustdeskId);
+                            toast(`Copied ${p.name}'s RustDesk ID (${formatRustdeskId(tel.rustdeskId)})`, "ok");
+                        });
+                        rdBadge.className = "diag-pill task-proto-tcp appmgr-pill-btn";
+                        rdBadge.title = `Click to copy ${p.name}'s RustDesk ID (${tel.rustdeskId})`;
+                        chips.append(rdBadge);
+                    }
+                    if (tel.rustdeskDirectIp) {
+                        chips.append(pill("Direct IP Ready", "ok"));
+                    }
                     card.append(chips);
                 } else {
                     const peerErr = state.peerErrors?.[p.nodeId];
@@ -2787,15 +2980,52 @@ function createModulesHub(invoke, helpers) {
                 const addToolAct = (label, key, fn) => {
                     const installed = Boolean(tools[key]);
                     const b = addAct(label, fn, `console-clear-btn ${installed ? "btn-tool-ok" : "btn-tool-missing"}`);
-                    b.title = installed ? `${label} is installed — click to launch` : `${label} is not installed — click to open download or install in App Center`;
+                    b.title = installed
+                        ? `${label} is installed — click to launch`
+                        : `${label} is not installed — click to install automatically via App Center (WinGet / Choco / Scoop)`;
                     return b;
+                };
+                const runCompanionTool = (label, key, btn) => {
+                    const installed = Boolean(tools[key]);
+                    return runMeshAction(
+                        { kind: "launch_tool", node_id: p.nodeId, tool: key },
+                        btn,
+                        installed ? {} : { startMsg: `Installing ${label} via App Center (WinGet / Choco / Scoop)…` }
+                    );
                 };
                 if (p.macAddress) addAct("⚡ Wake", (b) => runMeshAction({ kind: "wake_peer", node_id: p.nodeId }, b));
                 addToolAct("🖥️ RDP", "rdp", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "rdp" }, b));
                 addToolAct("⌨️ SSH", "ssh", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "ssh" }, b));
-                addToolAct("🖱️ Deskflow", "deskflow", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "deskflow" }, b));
-                addToolAct("🖥️ RustDesk", "rustdesk", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "rustdesk" }, b));
-                addToolAct("🎮 Moonlight", "moonlight", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "moonlight" }, b));
+                addToolAct("🖱️ Deskflow", "deskflow", (b) => runCompanionTool("Deskflow", "deskflow", b));
+                addToolAct("🖥️ RustDesk", "rustdesk", async (b) => {
+                    if (!tools.rustdesk) {
+                        await runCompanionTool("RustDesk", "rustdesk", b);
+                        return;
+                    }
+                    const autoId = tel?.rustdeskId || "";
+                    const defaultTarget = autoId || "";
+                    const hint = autoId
+                        ? `Auto-detected ${p.name}'s RustDesk ID (${formatRustdeskId(autoId)}). Fallback LAN IP (${p.host}) can be entered manually if Direct IP is enabled:`
+                        : `Enter ${p.name}'s RustDesk ID (or LAN IP ${p.host} as fallback if Direct IP is enabled on the remote PC):`;
+                    const target = await askDashboard(
+                        `Connect to ${p.name} via RustDesk`,
+                        hint,
+                        { label: "RustDesk ID (primary) or LAN IP (fallback)", value: defaultTarget }
+                    );
+                    if (!target) return;
+                    const password = await askDashboard(
+                        `RustDesk Password for ${p.name}`,
+                        "Enter remote RustDesk password (leave blank to use RustDesk's built-in password prompt):",
+                        { label: "Password (optional)" }
+                    );
+                    if (password === null) return;
+                    await runMeshAction(
+                        { kind: "launch_tool", node_id: p.nodeId, tool: "rustdesk", target: target.trim(), password: password || null },
+                        b,
+                        { startMsg: `Connecting RustDesk to ${target.trim()} (${p.name})…` }
+                    );
+                });
+                addToolAct("🎮 Moonlight", "moonlight", (b) => runCompanionTool("Moonlight", "moonlight", b));
                 addAct("📋 Clipboard", async (b) => {
                     const text = await askDashboard(`Send Clipboard to ${p.name}`, "Text to copy to peer clipboard:", { label: "Clipboard Text" });
                     if (text) await runMeshAction({ kind: "send_clipboard", node_id: p.nodeId, text }, b, { startMsg: `Sending ${text.length} char(s) to ${p.name}'s clipboard…` });
@@ -2804,6 +3034,23 @@ function createModulesHub(invoke, helpers) {
                     const fp = await invoke("pick_file", { initial: null }).catch(() => null);
                     if (fp) await runMeshAction({ kind: "send_file", node_id: p.nodeId, file_path: fp }, b, { startMsg: `Encrypting & sending '${fp.split(/[\\/]/).pop()}' to ${p.name}…` });
                 });
+                addAct("💬 Message", () => {
+                    const sel = byId("mesh-chat-peer");
+                    const inp = byId("mesh-chat-input");
+                    if (sel) sel.value = p.nodeId;
+                    if (inp) {
+                        inp.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                        inp.focus();
+                    }
+                });
+                addAct("🔒 Lock", async (b) => {
+                    if (!(await confirmDashboardAction(
+                        `Lock ${p.name}?`,
+                        `This will immediately lock ${p.name} and return it to the Windows sign-in screen (requires Workspace permission enabled on ${p.name}).`,
+                        "Lock PC"
+                    ))) return;
+                    await runMeshAction({ kind: "lock_peer", node_id: p.nodeId }, b, { startMsg: `Sending lock request to ${p.name}…` });
+                }, "console-clear-btn btn-danger");
                 addAct("🩺 DiagX", async (b) => {
                     const pre = byId("mesh-diagx-pre");
                     const res = await runMeshAction({ kind: "pull_diagx", node_id: p.nodeId }, b, { startMsg: `Pulling UltimaDiagX crash & health brief from ${p.name}…` });
@@ -2818,6 +3065,54 @@ function createModulesHub(invoke, helpers) {
                 }, "console-clear-btn btn-danger");
                 card.append(acts);
                 peersGrid.append(card);
+            }
+        }
+
+        const chatPeerSel = byId("mesh-chat-peer");
+        if (chatPeerSel) {
+            const prevPeer = chatPeerSel.value;
+            chatPeerSel.replaceChildren();
+            if (!state.peers?.length) {
+                const opt = document.createElement("option");
+                opt.value = "";
+                opt.textContent = "No paired peers";
+                chatPeerSel.append(opt);
+                chatPeerSel.disabled = true;
+            } else {
+                chatPeerSel.disabled = false;
+                for (const p of state.peers) {
+                    const opt = document.createElement("option");
+                    opt.value = p.nodeId;
+                    opt.textContent = `${p.name} (${p.host})`;
+                    chatPeerSel.append(opt);
+                }
+                if (prevPeer && state.peers.some((p) => p.nodeId === prevPeer)) {
+                    chatPeerSel.value = prevPeer;
+                }
+            }
+        }
+        const chatLog = byId("mesh-chat-log");
+        if (chatLog) {
+            const prevCount = Number(chatLog.dataset.msgCount || "0");
+            const msgs = state.chatMessages || [];
+            chatLog.replaceChildren();
+            if (!msgs.length) {
+                chatLog.append(element("div", "mod-card-sub", "No messages yet. Select a paired PC and send a message below."));
+            } else {
+                for (const m of msgs) {
+                    const row = element("div", `mesh-chat-msg${m.outgoing ? " is-out" : ""}`);
+                    const ts = new Date(m.timestampMs || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                    const dir = m.outgoing ? `You → ${m.toName}` : `${m.fromName} → You`;
+                    row.append(
+                        element("span", "mesh-chat-meta", `[${ts}] ${dir}: `),
+                        element("span", "mesh-chat-text", m.text)
+                    );
+                    chatLog.append(row);
+                }
+            }
+            chatLog.dataset.msgCount = String(msgs.length);
+            if (msgs.length > prevCount) {
+                chatLog.scrollTop = chatLog.scrollHeight;
             }
         }
 
@@ -2887,16 +3182,30 @@ function createModulesHub(invoke, helpers) {
         });
     }
 
-    function setHomelabSubtab(tab) {
-        const isMesh = tab !== "fleet";
-        const meshPane = byId("homelab-pane-mesh");
-        const fleetPane = byId("homelab-pane-fleet");
-        if (meshPane) meshPane.hidden = !isMesh;
-        if (fleetPane) fleetPane.hidden = isMesh;
-        byId("homelab-tab-mesh")?.classList.toggle("is-active", isMesh);
-        byId("homelab-tab-fleet")?.classList.toggle("is-active", !isMesh);
-        byId("homelab-tab-mesh")?.setAttribute("aria-selected", String(isMesh));
-        byId("homelab-tab-fleet")?.setAttribute("aria-selected", String(!isMesh));
+    function setHomelabSubtab(tab, focusId = "") {
+        const valid = new Set(["mesh", "proxmox", "truenas", "ha", "fleet"]);
+        const active = valid.has(tab) ? tab : "mesh";
+        const panes = [
+            ["mesh", "homelab-pane-mesh", "homelab-tab-mesh"],
+            ["proxmox", "homelab-pane-proxmox", "homelab-tab-proxmox"],
+            ["truenas", "homelab-pane-truenas", "homelab-tab-truenas"],
+            ["ha", "homelab-pane-ha", "homelab-tab-ha"],
+            ["fleet", "homelab-pane-fleet", "homelab-tab-fleet"]
+        ];
+        for (const [t, paneId, tabId] of panes) {
+            const pane = byId(paneId);
+            if (pane) pane.hidden = active !== t;
+            const btn = byId(tabId);
+            if (!btn) continue;
+            btn.classList.toggle("is-active", active === t);
+            btn.classList.toggle("active", active === t);
+            btn.setAttribute("aria-selected", String(active === t));
+        }
+        if (active === "proxmox") void proxmoxMgr?.activate(focusId);
+        else proxmoxMgr?.deactivate();
+        if (active === "truenas") void trueNasMgr?.activate(focusId);
+        if (active === "ha") void haMgr?.activate(focusId);
+        else haMgr?.deactivate();
     }
     byId("homelab-subtabs")?.addEventListener("click", (ev) => {
         const btn = ev.target.closest("button[data-hl-tab]");
@@ -2915,8 +3224,12 @@ function createModulesHub(invoke, helpers) {
         if (badge) { badge.textContent = "READY"; badge.className = "diag-pill diag-neutral"; }
     });
     byId("mesh-open-appcenter")?.addEventListener("click", () => {
-        document.querySelector('[data-view="apps"]')?.click();
-        byId("appmgr-tab-install")?.click();
+        if (window.cwApp?.selectView) {
+            void window.cwApp.selectView("appstore");
+        } else {
+            document.querySelector('[data-view="apps"]')?.click();
+            setTimeout(() => byId("appmgr-tab-install")?.click(), 50);
+        }
     });
 
     async function startPairFlow(host, port, label, btn = null) {
@@ -2932,6 +3245,16 @@ function createModulesHub(invoke, helpers) {
         await runMeshAction({ kind: "set_enabled", enabled: !meshData?.enabled }, ev.currentTarget);
         syncMeshPollTimer();
     });
+    byId("mesh-rustdesk-direct-ip")?.addEventListener("change", (ev) => {
+        void runMeshAction({ kind: "set_rustdesk_direct_ip", enabled: Boolean(ev.currentTarget.checked) });
+    });
+    byId("mesh-refresh-rustdesk-btn")?.addEventListener("click", (ev) => {
+        void runMeshAction(
+            { kind: "refresh_rustdesk_password" },
+            ev.currentTarget,
+            { startMsg: "Rotating local RustDesk password via CLI…" }
+        );
+    });
     byId("mesh-refresh-btn")?.addEventListener("click", (ev) => void runMeshAction({ kind: "refresh_peers" }, ev.currentTarget));
     byId("mesh-pair-ip-btn")?.addEventListener("click", async (ev) => {
         const host = await askDashboard("Pair LAN PC by IP", "Enter private LAN IP address (e.g. 192.168.1.50):", { label: "Peer IP" });
@@ -2944,6 +3267,35 @@ function createModulesHub(invoke, helpers) {
         await runMeshAction({ kind: "sync_room", node_id: null, rgb_preset: null, profile_id: profile.trim() || null }, ev.currentTarget);
     });
     byId("mesh-clear-audit-btn")?.addEventListener("click", (ev) => void runMeshAction({ kind: "clear_audit_log" }, ev.currentTarget));
+
+    const sendChatMessage = async () => {
+        const sel = byId("mesh-chat-peer");
+        const inp = byId("mesh-chat-input");
+        const sendBtn = byId("mesh-chat-send");
+        const nodeId = sel?.value || "";
+        const text = inp?.value?.trim() || "";
+        if (!nodeId) {
+            appendMeshConsole("WARN", "Pair with a PC first before sending a message.");
+            return;
+        }
+        if (!text) return;
+        const ok = await runMeshAction({ kind: "send_chat", node_id: nodeId, text }, sendBtn, { startMsg: `Sending message…` });
+        if (ok && inp) inp.value = "";
+    };
+    byId("mesh-chat-send")?.addEventListener("click", () => void sendChatMessage());
+    byId("mesh-chat-input")?.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" && !ev.shiftKey) {
+            ev.preventDefault();
+            void sendChatMessage();
+        }
+    });
+    byId("mesh-chat-clear")?.addEventListener("click", (ev) => void runMeshAction({ kind: "clear_chat" }, ev.currentTarget));
+    void window.__TAURI__?.event?.listen?.("lan-mesh-chat", (ev) => {
+        const p = ev?.payload;
+        if (p?.from && p?.text && meshData?.enabled) {
+            void invoke("lan_mesh_state").then((st) => st && renderLanMesh(st)).catch(() => {});
+        }
+    });
 
     let meshPollTimer = null;
     let meshPollTick = 0;
@@ -2996,13 +3348,17 @@ function createModulesHub(invoke, helpers) {
         const tokenInput = byId("homelab-token-input");
         const val = ev.currentTarget.value;
         if (portInput) {
-            const defaults = { agent: 9177, proxmox: 8006, ssh: 22, http: 80, https: 443, rdp: 3389, winrm: 5985, icmp: 0, tcp: 22 };
+            const defaults = { agent: 9177, proxmox: 8006, truenas: 443, homeassistant: 8123, ssh: 22, http: 80, https: 443, rdp: 3389, winrm: 5985, icmp: 0, tcp: 22 };
             portInput.value = String(defaults[val] ?? 9177);
         }
         if (tokenInput) {
             tokenInput.placeholder = val === "proxmox"
                 ? "user@pam!tokenid=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                : "Agent Bearer or Proxmox user@pam!id=secret";
+                : val === "truenas"
+                    ? "TrueNAS API Key (1-xxxxxxxx...)"
+                    : val === "homeassistant"
+                        ? "Home Assistant Long-Lived Access Token (eyJ...)"
+                        : "Agent Bearer or API Token";
         }
     });
     byId("homelab-copy-agent")?.addEventListener("click", () => {
@@ -3177,7 +3533,8 @@ function createModulesHub(invoke, helpers) {
         },
         leave(viewName) {
             // Release large cached datasets and hidden DOM rows when switching tabs.
-            if (viewName === "apps" || viewName === "updates") {
+            if (viewName === "apps" || viewName === "updates" || viewName === "appstore") {
+                window.cwRestoreMainConsole?.();
                 if (upgradingIds.size === 0 && !batchUpgrading) {
                     installedApps = [];
                     byId("apps-rows")?.replaceChildren();
@@ -3194,6 +3551,9 @@ function createModulesHub(invoke, helpers) {
             } else if (viewName === "docker") {
                 byId("docker-containers-rows")?.replaceChildren();
                 byId("docker-images-rows")?.replaceChildren();
+            } else if (viewName === "homelab") {
+                proxmoxMgr?.deactivate();
+                haMgr?.deactivate();
             }
         }
     };

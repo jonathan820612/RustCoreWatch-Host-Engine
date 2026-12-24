@@ -80,8 +80,107 @@ function createDashboardLayout(save, panels) {
     const metricChecks = new Map();
     const presetButtons = new Map();
     let layout = fullDashboardLayout;
-    let activeDrag = null;
+    let pointerDrag = null;
     let isEditing = false;
+
+    const clearPointerDragIndicators = () => {
+        for (const other of cards.values()) {
+            other.classList.remove("is-dragging", "drag-before", "drag-after");
+        }
+        document.body.classList.remove("cw-card-dragging");
+        if (pointerDrag?.ghost) pointerDrag.ghost.remove();
+    };
+
+    const hitTestGridCard = (clientX, clientY, draggedId) => {
+        const visibleGridCards = [...cards.entries()].filter(
+            ([cid, c]) => cid !== draggedId && c.parentElement === grid && !c.hidden
+        );
+        for (const [cid, c] of visibleGridCards) {
+            const r = c.getBoundingClientRect();
+            if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+                return [cid, c, r];
+            }
+        }
+        let best = null;
+        let bestDist = Infinity;
+        for (const [cid, c] of visibleGridCards) {
+            const r = c.getBoundingClientRect();
+            const dx = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;
+            const dy = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
+            const dist = dx * dx + dy * dy;
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = [cid, c, r];
+            }
+        }
+        return best;
+    };
+
+    const beginPointerDrag = (id, card, header, ev) => {
+        if (ev.button !== 0 || panels.card || layout.docked.includes(id)) return;
+        if (ev.target.closest("button, select, input, a, [contenteditable]")) return;
+        pointerDrag = {
+            id,
+            card,
+            title: card.dataset.cardTitle || id,
+            startX: ev.clientX,
+            startY: ev.clientY,
+            draggedRect: card.getBoundingClientRect(),
+            started: false,
+            targetId: null,
+            after: false,
+            ghost: null
+        };
+    };
+
+    window.addEventListener("pointermove", (ev) => {
+        if (!pointerDrag) return;
+        if (!pointerDrag.started) {
+            if (Math.hypot(ev.clientX - pointerDrag.startX, ev.clientY - pointerDrag.startY) < 6) return;
+            pointerDrag.started = true;
+            pointerDrag.card.classList.add("is-dragging");
+            document.body.classList.add("cw-card-dragging");
+            const ghost = element("div", "card-drag-ghost", `⠿ ${pointerDrag.title}`);
+            document.body.append(ghost);
+            pointerDrag.ghost = ghost;
+        }
+        if (pointerDrag.ghost) {
+            pointerDrag.ghost.style.left = `${Math.round(ev.clientX + 12)}px`;
+            pointerDrag.ghost.style.top = `${Math.round(ev.clientY + 12)}px`;
+        }
+        for (const other of cards.values()) other.classList.remove("drag-before", "drag-after");
+        const hit = hitTestGridCard(ev.clientX, ev.clientY, pointerDrag.id);
+        if (!hit) {
+            pointerDrag.targetId = null;
+            return;
+        }
+        const [targetId, targetCard, rect] = hit;
+        const dr = pointerDrag.draggedRect;
+        const sameRow = Math.min(dr.bottom, rect.bottom) - Math.max(dr.top, rect.top) > Math.min(dr.height, rect.height) * 0.35;
+        const after = sameRow
+            ? ev.clientX > rect.left + rect.width / 2
+            : ev.clientY > rect.top + rect.height / 2;
+        pointerDrag.targetId = targetId;
+        pointerDrag.after = after;
+        targetCard.classList.toggle("drag-before", !after);
+        targetCard.classList.toggle("drag-after", after);
+    });
+
+    const endPointerDrag = (commit) => {
+        if (!pointerDrag) return;
+        const drag = pointerDrag;
+        clearPointerDragIndicators();
+        pointerDrag = null;
+        if (!commit || !drag.started || !drag.targetId || drag.targetId === drag.id) return;
+        const order = layout.order.filter((value) => value !== drag.id);
+        const idx = order.indexOf(drag.targetId);
+        if (idx >= 0) {
+            order.splice(idx + (drag.after ? 1 : 0), 0, drag.id);
+            void change({ ...layout, order });
+        }
+    };
+    window.addEventListener("pointerup", () => endPointerDrag(true));
+    window.addEventListener("pointercancel", () => endPointerDrag(false));
 
     const CARD_STYLES_KEY = "cw-card-styles-v1";
     const LEGACY_SCALE_MAP = { "1.28": "1.3", "1.14": "1.15", "0.9": "0.85", "0.82": "0.7" };
@@ -516,6 +615,8 @@ function createDashboardLayout(save, panels) {
             card.classList.toggle("card-half", half);
             card.classList.toggle("card-quarter", quarter);
             card.classList.toggle("card-collapsed", collapsed);
+            const hdr = card.querySelector(":scope > .card-header-bar, :scope > .console-header-row");
+            if (hdr) hdr.draggable = false;
             if (!collapsed && !inDock && !panels.card) applyCardHeight(card, id, layout.heights);
             else {
                 card.classList.remove("has-custom-height");
@@ -545,9 +646,15 @@ function createDashboardLayout(save, panels) {
             control.dockCollapse.setAttribute("aria-expanded", String(!collapsed));
             control.dockCollapse.setAttribute("aria-label", collapseLabel);
             control.dockCollapse.title = collapseLabel;
-            control.width.textContent = wide ? "↔" : quarter ? "¼" : "½";
-            control.width.title = "Cycle width (Wide → Half → Quarter) for " + card.dataset.cardTitle;
-            control.width.setAttribute("aria-label", "Cycle width for " + card.dataset.cardTitle);
+            const curSym = wide ? "↔" : quarter ? "¼" : "½";
+            const nextSym = wide ? "½" : quarter ? "↔" : "¼";
+            const curName = wide ? "Wide" : quarter ? "Quarter" : "Half";
+            const nextName = wide ? "Half (½)" : quarter ? "Wide (↔)" : "Quarter (¼)";
+            control.width.textContent = "";
+            control.width.dataset.current = curSym;
+            control.width.dataset.next = nextSym;
+            control.width.title = `${card.dataset.cardTitle}: ${curName} — Click to switch to ${nextName}`;
+            control.width.setAttribute("aria-label", `Switch ${card.dataset.cardTitle} width from ${curName} to ${nextName}`);
         }
         if (orderChanged) {
             const focused = document.activeElement;
@@ -628,11 +735,11 @@ function createDashboardLayout(save, panels) {
         }
         const edits = element("div", "card-edit-controls");
         const grip = element("span", "card-drag-grip", "⠿");
-        grip.draggable = true;
+        grip.draggable = false;
         grip.title = "Drag " + title;
         grip.setAttribute("aria-hidden", "true");
         const collapse = controlButton("-", "Collapse " + title, () => toggle("collapsed", id), "ctrl-collapse is-collapse");
-        const width = controlButton("↔", "Cycle width (Wide → Half → Quarter) for " + title, () => cycleCardSize(id));
+        const width = controlButton("↔", "Cycle width (Wide → Half → Quarter) for " + title, () => cycleCardSize(id), "ctrl-width");
         const hide = controlButton("×", "Hide " + title, () => place(id, "hide"), "ctrl-hide");
         const sendToDock = controlButton("◫", "Dock " + title, () => place(id, "dock"));
         const popOut = () => panels.open("card-" + id, title);
@@ -658,34 +765,14 @@ function createDashboardLayout(save, panels) {
                 items.push({ id: "return", name: "↩ Return to Dashboard", run: () => byId("popout-return").click() });
             } else {
                 const docked = layout.docked.includes(id);
-                const size = cardSize(id);
                 const collapsed = layout.collapsed.includes(id);
-                const gridOrder = layout.order.filter((cid) => !layout.hidden.includes(cid) && !layout.docked.includes(cid) && !panels.targets.has("card-" + cid));
-                const gridIdx = gridOrder.indexOf(id);
-                items.push({ id: "popout", name: "↗ Pop Out Card", run: popOut });
-                if (!docked) {
-                    if (size !== "wide") {
-                        items.push({ id: "size-wide", name: "↔ Switch to Wide (Full Row)", run: () => setCardSize(id, "wide") });
-                    }
-                    if (size !== "half") {
-                        items.push({ id: "size-half", name: "◧ Switch to Half Width (2/Row)", run: () => setCardSize(id, "half") });
-                    }
-                    if (size !== "quarter") {
-                        items.push({ id: "size-quarter", name: "⊞ Switch to Quarter Width (4/Row)", run: () => setCardSize(id, "quarter") });
-                    }
-                }
                 items.push(
+                    { id: "popout", name: "↗ Pop Out Card", run: popOut },
                     docked
                         ? { id: "grid", name: "↩ Return to Grid", run: () => place(id, "grid") }
                         : { id: "dock", name: "◫ Dock Card", run: () => place(id, "dock") },
                     { id: "collapse", name: collapsed ? "▾ Expand Card" : "▴ Collapse Card", run: () => toggle("collapsed", id) }
                 );
-                if (!docked && gridIdx > 0) {
-                    items.push({ id: "move-earlier", name: "↑ Move Card Earlier", run: () => move(id, -1) });
-                }
-                if (!docked && gridIdx >= 0 && gridIdx < gridOrder.length - 1) {
-                    items.push({ id: "move-later", name: "↓ Move Card Later", run: () => move(id, 1) });
-                }
                 if (!docked && id in layout.heights) {
                     items.push({ id: "reset-height", name: "↕ Reset Card Height", run: resetHeight });
                 }
@@ -777,56 +864,8 @@ function createDashboardLayout(save, panels) {
             resetHeight();
         });
         card.append(resizeHandle);
-        const startDrag = (event) => {
-            if (!isEditing && event.currentTarget === header) {
-                event.preventDefault();
-                return;
-            }
-            if (event.target.closest("button, select, input")) {
-                event.preventDefault();
-                return;
-            }
-            activeDrag = id;
-            event.dataTransfer.setData("text/plain", id);
-            event.dataTransfer.effectAllowed = "move";
-            event.dataTransfer.setDragImage(header, 8, 8);
-            card.classList.add("is-dragging");
-        };
-        const stopDrag = () => {
-            activeDrag = null;
-            card.classList.remove("is-dragging");
-            for (const other of cards.values()) other.classList.remove("drag-before", "drag-after");
-        };
-        grip.addEventListener("dragstart", startDrag);
-        grip.addEventListener("dragend", stopDrag);
-        header.addEventListener("dragstart", startDrag);
-        header.addEventListener("dragend", stopDrag);
-        const afterMiddle = (event) => {
-            const rect = header.getBoundingClientRect();
-            return event.clientY > rect.bottom;
-        };
-        card.addEventListener("dragover", (event) => {
-            if (!activeDrag || activeDrag === id) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "move";
-            const after = afterMiddle(event);
-            card.classList.toggle("drag-before", !after);
-            card.classList.toggle("drag-after", after);
-        });
-        card.addEventListener("dragleave", (event) => {
-            if (!card.contains(event.relatedTarget)) card.classList.remove("drag-before", "drag-after");
-        });
-        card.addEventListener("drop", (event) => {
-            if (!activeDrag || activeDrag === id) return;
-            event.preventDefault();
-            const dragged = activeDrag;
-            const after = Number(afterMiddle(event));
-            activeDrag = null;
-            for (const other of cards.values()) other.classList.remove("is-dragging", "drag-before", "drag-after");
-            const order = layout.order.filter((value) => value !== dragged);
-            order.splice(order.indexOf(id) + after, 0, dragged);
-            void change({ ...layout, order });
-        });
+        grip.addEventListener("pointerdown", (event) => beginPointerDrag(id, card, header, event));
+        header.addEventListener("pointerdown", (event) => beginPointerDrag(id, card, header, event));
 
         const row = element("li", "layout-card-row");
         row.dataset.layoutCard = id;
@@ -905,10 +944,6 @@ function createDashboardLayout(save, panels) {
         editing: (editing) => {
             isEditing = editing;
             grid.classList.toggle("layout-edit-mode", editing);
-            for (const card of cards.values()) {
-                const hdr = card.querySelector(":scope > .card-header-bar, :scope > .console-header-row");
-                if (hdr) hdr.draggable = editing;
-            }
         }
     };
 }

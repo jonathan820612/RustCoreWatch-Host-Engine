@@ -166,10 +166,47 @@ function createExtraModules(invoke) {
     }
 
     byId("wsl-refresh-btn")?.addEventListener("click", () => void loadWsl());
-    byId("wsl-open-config-btn")?.addEventListener("click", () => {
-        invoke("wsl_action", { action: { kind: "open_config" } })
-            .then((m) => show("wsl-status", m))
-            .catch((e) => show("wsl-status", String(e)));
+    let wslEditorModal = null;
+    byId("wsl-open-config-btn")?.addEventListener("click", async () => {
+        try {
+            const raw = await invoke("wsl_action", { action: { kind: "read_raw_config" } });
+            if (!wslEditorModal) {
+                wslEditorModal = document.createElement("dialog");
+                wslEditorModal.className = "mhub-detail-dialog";
+                wslEditorModal.addEventListener("click", (ev) => {
+                    if (ev.target === wslEditorModal) wslEditorModal.close();
+                });
+                document.body.append(wslEditorModal);
+            }
+            const shell = element("div", "mhub-detail-shell");
+            const head = element("div", "mhub-detail-head");
+            const closeBtn = actionButton("✕", () => wslEditorModal.close());
+            head.append(element("strong", "", "📝 In-App .wslconfig Editor"), closeBtn);
+            const ta = document.createElement("textarea");
+            ta.className = "mod-pre";
+            ta.rows = 14;
+            ta.style.cssText = "width:100%; resize:vertical; font-family:Consolas,monospace;";
+            ta.value = String(raw || "[wsl2]\n");
+            const foot = element("div", "panel-actions");
+            const saveBtn = actionButton("💾 Save .wslconfig", async () => {
+                try {
+                    const msg = await invoke("wsl_action", { action: { kind: "write_raw_config", content: ta.value } });
+                    show("wsl-status", msg);
+                    toast(msg, "ok");
+                    wslEditorModal.close();
+                    await loadWsl();
+                } catch (e) {
+                    toast(String(e), "crit");
+                }
+            });
+            saveBtn.className = "console-clear-btn btn-accent-action";
+            foot.append(saveBtn, actionButton("Cancel", () => wslEditorModal.close()));
+            shell.append(head, ta, foot);
+            wslEditorModal.replaceChildren(shell);
+            if (!wslEditorModal.open) wslEditorModal.showModal();
+        } catch (e) {
+            show("wsl-status", String(e));
+        }
     });
     byId("wsl-shutdown-btn")?.addEventListener("click", async (ev) => {
         const btn = ev.currentTarget;
@@ -504,6 +541,31 @@ function createExtraModules(invoke) {
                     .then(() => { show("devices-status", `Copied ${d.name}`); toast(`Copied ${d.name}`, "ok"); })
                     .catch(() => show("devices-status", "Clipboard access is unavailable."));
             }));
+            if (d.instanceId) {
+                acts.append(actionButton("🔄 Restart", async () => {
+                    try {
+                        const m = await invoke("devices_action", { action: { kind: "restart_device", instance_id: d.instanceId } });
+                        show("devices-status", m);
+                        toast(m, "ok");
+                        await loadDevices();
+                    } catch (e) {
+                        show("devices-status", String(e));
+                        toast(String(e), "crit");
+                    }
+                }));
+                acts.append(actionButton(d.disabled ? "▶ Enable" : "⏸ Disable", async () => {
+                    try {
+                        const kind = d.disabled ? "enable_device" : "disable_device";
+                        const m = await invoke("devices_action", { action: { kind, instance_id: d.instanceId } });
+                        show("devices-status", m);
+                        toast(m, "ok");
+                        await loadDevices();
+                    } catch (e) {
+                        show("devices-status", String(e));
+                        toast(String(e), "crit");
+                    }
+                }));
+            }
             if (d.errorCode !== 0 && !d.disabled) {
                 acts.append(actionButton("🩺 DiagX", () => {
                     void window.cwApp?.selectView?.("diagx");
@@ -605,7 +667,9 @@ function createExtraModules(invoke) {
                 btn.addEventListener("click", () => {
                     const src = byId("org-source-input");
                     if (src) src.value = kf.path;
-                    show("org-status", `Selected source folder: ${kf.path}`);
+                    const dupeDir = byId("org-dupe-dir");
+                    if (dupeDir) dupeDir.value = kf.path;
+                    show("org-status", `Selected folder: ${kf.path}`);
                 });
                 chipsEl.append(btn);
             }
@@ -691,11 +755,25 @@ function createExtraModules(invoke) {
         if (!(await confirmDashboardAction("Reset Organizer Rules?", "Restore default file categorization rules?", "Reset"))) return;
         await runOrganizer({ kind: "reset_defaults" }, btn);
     });
-    for (const [btnId, inputId] of [["org-browse-src", "org-source-input"], ["org-browse-dst", "org-dest-input"]]) {
+    for (const [btnId, inputId] of [["org-browse-src", "org-source-input"], ["org-browse-dst", "org-dest-input"], ["org-dupe-browse", "org-dupe-dir"]]) {
         byId(btnId)?.addEventListener("click", (ev) => void withBusy("org-browse", ev.currentTarget, async () => {
             const cur = byId(inputId)?.value || "";
             const picked = await invoke("pick_folder", { initial: cur }).catch(() => null);
             if (picked) byId(inputId).value = picked;
+        }));
+    }
+    for (const [btnId, inputId] of [["org-open-src", "org-source-input"], ["org-open-dst", "org-dest-input"], ["org-open-dupe", "org-dupe-dir"]]) {
+        byId(btnId)?.addEventListener("click", (ev) => void withBusy("org-open", ev.currentTarget, async () => {
+            let folder = byId(inputId)?.value?.trim() || "";
+            if (!folder && inputId === "org-dest-input") {
+                folder = byId("org-source-input")?.value?.trim() || "";
+            }
+            if (!folder) {
+                show("org-status", "Enter or pick a folder first.");
+                return;
+            }
+            const res = await invoke("organizer_action", { action: { kind: "open_folder", path: folder } });
+            if (res?.message) show("org-status", res.message);
         }));
     }
     byId("org-add-rule-form")?.addEventListener("submit", async (ev) => {
@@ -707,6 +785,290 @@ function createExtraModules(invoke) {
             rule: { id: "", name: f.name.value, folder: f.folder.value, extensions: f.extensions.value.split(",").map((s) => s.trim()).filter(Boolean), enabled: true }
         }, submitBtn);
         if (ok) f.reset();
+    });
+
+    // Duplicate Finder & Side-by-Side Comparison
+    let orgDupeReport = null;
+    let activeDupeHash = null;
+    const dupePreviewCache = new Map();
+
+    function setOrgTab(tab) {
+        const isDupes = tab === "dupes";
+        const sortPane = byId("org-pane-sort");
+        const dupesPane = byId("org-pane-dupes");
+        if (sortPane) sortPane.hidden = isDupes;
+        if (dupesPane) dupesPane.hidden = !isDupes;
+        byId("org-tab-sort")?.classList.toggle("active", !isDupes);
+        byId("org-tab-dupes")?.classList.toggle("active", isDupes);
+        byId("org-tab-sort")?.setAttribute("aria-selected", String(!isDupes));
+        byId("org-tab-dupes")?.setAttribute("aria-selected", String(isDupes));
+        if (isDupes) {
+            const dupeDir = byId("org-dupe-dir");
+            const src = byId("org-source-input");
+            if (dupeDir && !dupeDir.value && src?.value) dupeDir.value = src.value;
+        }
+    }
+    byId("org-subtabs")?.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("button[data-org-tab]");
+        if (btn) setOrgTab(btn.dataset.orgTab);
+    });
+
+    const fmtDateMs = (ms) => ms ? new Date(ms).toLocaleString() : "—";
+
+    async function loadFilePreviewInto(hostEl, file) {
+        if (!hostEl || !file) return;
+        const cached = dupePreviewCache.get(file.path);
+        const renderPreview = (prev) => {
+            hostEl.replaceChildren();
+            if (prev?.kind === "image" && prev.imageDataUrl) {
+                const img = document.createElement("img");
+                img.src = prev.imageDataUrl;
+                img.alt = file.fileName;
+                hostEl.append(img);
+            } else if (prev?.kind === "text" && prev.textSnippet != null) {
+                const pre = document.createElement("pre");
+                pre.textContent = prev.textSnippet + (prev.truncated ? "\n… (truncated at 4 KB)" : "");
+                hostEl.append(pre);
+            } else {
+                const wrap = element("div", "panel-actions");
+                const ico = document.createElement("img");
+                ico.className = "cw-app-icon";
+                ico.alt = "";
+                ico.src = `http://corewatch-icon.localhost/?path=${encodeURIComponent(file.path)}`;
+                ico.addEventListener("error", () => { ico.hidden = true; });
+                wrap.append(ico, element("span", "mod-card-sub", `${file.extension ? `.${file.extension.toUpperCase()} ` : ""}Binary file · ${fmtBytes(file.size)}`));
+                hostEl.append(wrap);
+            }
+        };
+        if (cached) {
+            renderPreview(cached);
+            return;
+        }
+        if (!file.isImage && !file.isText) {
+            renderPreview({ kind: "binary" });
+            return;
+        }
+        hostEl.textContent = "Loading preview…";
+        try {
+            const res = await invoke("organizer_action", { action: { kind: "preview_file", path: file.path } });
+            if (res.filePreview) {
+                dupePreviewCache.set(file.path, res.filePreview);
+                if (hostEl.isConnected) renderPreview(res.filePreview);
+            }
+        } catch {
+            if (hostEl.isConnected) renderPreview({ kind: "binary" });
+        }
+    }
+
+    async function recycleDupePaths(paths, triggerBtn) {
+        if (!paths.length) return;
+        const ok = await confirmDashboardAction(
+            `Recycle ${paths.length} Duplicate File(s)?`,
+            `Move ${paths.length} duplicate copy/copies to the Windows Recycle Bin? You can still restore them from the Recycle Bin if needed.`,
+            "Move to Recycle Bin"
+        );
+        if (!ok) return;
+        await withBusy("organizer", triggerBtn, async () => {
+            try {
+                const res = await invoke("organizer_action", { action: { kind: "recycle_duplicates", paths } });
+                show("org-status", res.message);
+                toast(res.message, "ok");
+                const removed = new Set(paths);
+                if (orgDupeReport) {
+                    for (const g of orgDupeReport.groups) {
+                        g.files = g.files.filter((f) => !removed.has(f.path));
+                        g.reclaimableBytes = g.files.length > 1 ? g.size * (g.files.length - 1) : 0;
+                    }
+                    orgDupeReport.groups = orgDupeReport.groups.filter((g) => g.files.length >= 2);
+                    orgDupeReport.groupCount = orgDupeReport.groups.length;
+                    orgDupeReport.duplicateFileCount = orgDupeReport.groups.reduce((s, g) => s + (g.files.length - 1), 0);
+                    orgDupeReport.reclaimableBytes = orgDupeReport.groups.reduce((s, g) => s + g.reclaimableBytes, 0);
+                    renderDupeReport(orgDupeReport);
+                    const nextGroup = orgDupeReport.groups.find((g) => g.hash === activeDupeHash) || null;
+                    renderDupeCompare(nextGroup, 0, 1);
+                }
+            } catch (err) {
+                show("org-status", String(err));
+                toast(String(err), "crit");
+            }
+        });
+    }
+
+    function renderDupeCompare(group, leftIdx = 0, rightIdx = 1) {
+        const panel = byId("org-dupe-compare");
+        if (!panel) return;
+        if (!group || group.files.length < 2) {
+            activeDupeHash = null;
+            panel.hidden = true;
+            panel.replaceChildren();
+            return;
+        }
+        activeDupeHash = group.hash;
+        const lIdx = Math.min(Math.max(0, leftIdx), group.files.length - 1);
+        let rIdx = Math.min(Math.max(0, rightIdx), group.files.length - 1);
+        if (rIdx === lIdx) rIdx = lIdx === 0 ? 1 : 0;
+
+        panel.hidden = false;
+        panel.replaceChildren();
+
+        const head = element("div", "mod-card-head");
+        const titleWrap = element("div", "panel-actions");
+        titleWrap.append(
+            element("strong", "", `⚖️ Side-by-Side Comparison · ${group.files[0].fileName}`),
+            pill(`${group.files.length} identical copies`, "warn"),
+            pill(`${fmtBytes(group.size)} each`, "neutral"),
+            pill(`SHA-256 ${group.hash.slice(0, 12)}`, "neutral")
+        );
+        head.append(titleWrap, actionButton("✕ Close", () => renderDupeCompare(null)));
+        panel.append(head);
+
+        if (group.files.length > 2) {
+            const pickBar = element("div", "mod-toolbar");
+            const mkSel = (curIdx, otherIdx, onPick) => {
+                const sel = document.createElement("select");
+                sel.className = "tab-sort-select";
+                group.files.forEach((f, idx) => {
+                    sel.append(new Option(`#${idx + 1} ${f.fileName} (${f.parentDir})`, String(idx), idx === curIdx, idx === curIdx));
+                });
+                sel.addEventListener("change", () => onPick(Number(sel.value)));
+                return sel;
+            };
+            pickBar.append(
+                element("span", "mod-card-sub", "Left:"),
+                mkSel(lIdx, rIdx, (n) => renderDupeCompare(group, n, rIdx)),
+                element("span", "mod-card-sub", "Right:"),
+                mkSel(rIdx, lIdx, (n) => renderDupeCompare(group, lIdx, n))
+            );
+            panel.append(pickBar);
+        }
+
+        const grid = element("div", "org-compare-grid");
+        const buildSide = (file, idx, sideLabel) => {
+            const card = element("div", "org-compare-side");
+            const sHead = element("div", "mod-card-head");
+            const badges = element("div", "panel-actions");
+            badges.append(element("strong", "", `${sideLabel}: ${file.fileName}`));
+            if (idx === 0) badges.append(pill("OLDEST", "ok"));
+            else if (idx === group.files.length - 1) badges.append(pill("NEWEST", "neutral"));
+            sHead.append(badges);
+
+            const prevBox = element("div", "org-compare-preview");
+            void loadFilePreviewInto(prevBox, file);
+
+            const meta = element("div", "org-compare-meta");
+            meta.append(
+                element("span", "", "Full Path"), element("span", "mod-mono", file.path),
+                element("span", "", "Folder"), element("span", "", file.parentDir),
+                element("span", "", "Size"), element("span", "", fmtBytes(file.size)),
+                element("span", "", "Modified"), element("span", "", fmtDateMs(file.modifiedMs)),
+                element("span", "", "Created"), element("span", "", fmtDateMs(file.createdMs))
+            );
+
+            const acts = element("div", "panel-actions");
+            const keepBtn = actionButton(
+                group.files.length === 2 ? "✅ Keep This (Recycle Other)" : `✅ Keep This (Recycle ${group.files.length - 1} Others)`,
+                () => {
+                    const others = group.files.filter((f) => f.path !== file.path).map((f) => f.path);
+                    void recycleDupePaths(others, keepBtn);
+                }
+            );
+            keepBtn.className = "console-clear-btn btn-accent-action";
+
+            const delThisBtn = actionButton("🗑️ Recycle This", () => void recycleDupePaths([file.path], delThisBtn));
+            delThisBtn.className = "console-clear-btn btn-danger";
+
+            acts.append(
+                keepBtn,
+                delThisBtn,
+                actionButton("📂 Reveal", () => {
+                    invoke("organizer_action", { action: { kind: "reveal_file", path: file.path } }).catch((e) => show("org-status", String(e)));
+                }),
+                actionButton("↗ Open", () => {
+                    invoke("organizer_action", { action: { kind: "open_file", path: file.path } }).catch((e) => show("org-status", String(e)));
+                })
+            );
+
+            card.append(sHead, prevBox, meta, acts);
+            return card;
+        };
+
+        grid.append(
+            buildSide(group.files[lIdx], lIdx, `Copy #${lIdx + 1}`),
+            buildSide(group.files[rIdx], rIdx, `Copy #${rIdx + 1}`)
+        );
+        panel.append(grid);
+        byId("org-scroll")?.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function renderDupeReport(report) {
+        const kpi = byId("org-dupe-kpi");
+        if (kpi && report) {
+            kpi.replaceChildren(
+                kpiChip("Files Scanned", report.scannedFiles),
+                kpiChip("Duplicate Groups", report.groupCount, report.groupCount ? "warn" : "ok"),
+                kpiChip("Extra Copies", report.duplicateFileCount, report.duplicateFileCount ? "warn" : "ok"),
+                kpiChip("Reclaimable", fmtBytes(report.reclaimableBytes), report.reclaimableBytes ? "ok" : "")
+            );
+        }
+        const tbody = byId("org-dupe-rows");
+        if (!tbody) return;
+        tbody.replaceChildren();
+        if (!report || !report.groups.length) {
+            const tr = document.createElement("tr");
+            const td = element("td", "mod-card-sub", report ? "No duplicate files found in this directory." : "Pick a folder above and click Scan for Duplicates.");
+            td.colSpan = 6;
+            tr.append(td);
+            tbody.append(tr);
+            return;
+        }
+        for (const g of report.groups) {
+            const tr = document.createElement("tr");
+            const sample = g.files[0];
+            const nameTd = document.createElement("td");
+            nameTd.append(element("div", "", sample.fileName), element("div", "mod-card-sub mod-mono", `SHA-256 ${g.hash.slice(0, 12)}`));
+            const folders = [...new Set(g.files.map((f) => f.parentDir))];
+            const folderText = folders.length <= 2 ? folders.join(" · ") : `${folders[0]} (+${folders.length - 1} folders)`;
+            const acts = element("div", "panel-actions");
+            const cmpBtn = actionButton("⚖️ Compare", () => renderDupeCompare(g, 0, g.files.length - 1));
+            cmpBtn.className = "console-clear-btn btn-accent-action";
+            acts.append(cmpBtn);
+            tr.append(
+                nameTd,
+                (() => { const td = document.createElement("td"); td.append(pill(`${g.files.length} copies`, "warn")); return td; })(),
+                element("td", "mod-mono", fmtBytes(g.size)),
+                element("td", "mod-mono", fmtBytes(g.reclaimableBytes)),
+                element("td", "mod-card-sub", folderText),
+                (() => { const td = document.createElement("td"); td.append(acts); return td; })()
+            );
+            tbody.append(tr);
+        }
+    }
+
+    byId("org-dupe-scan-btn")?.addEventListener("click", (ev) => {
+        const dir = (byId("org-dupe-dir")?.value || "").trim();
+        if (!dir) { show("org-status", "Select or enter a directory to scan for duplicates."); return; }
+        void withBusy("organizer", ev.currentTarget, async () => {
+            show("org-status", `Scanning ${dir} for duplicate files (SHA-256)…`);
+            try {
+                const res = await invoke("organizer_action", {
+                    action: {
+                        kind: "scan_duplicates",
+                        source: dir,
+                        recursive: Boolean(byId("org-dupe-recursive")?.checked),
+                        min_bytes: Number(byId("org-dupe-min-size")?.value || 1)
+                    }
+                });
+                dupePreviewCache.clear();
+                orgDupeReport = res.duplicates || null;
+                renderDupeReport(orgDupeReport);
+                renderDupeCompare(null);
+                show("org-status", res.message);
+                toast(res.message, orgDupeReport?.groupCount ? "warn" : "ok");
+            } catch (err) {
+                show("org-status", String(err));
+                toast(String(err), "crit");
+            }
+        });
     });
 
     // =========================================================================
@@ -736,93 +1098,172 @@ function createExtraModules(invoke) {
         const installedCount = appCatalog.filter((a) => a.installed).length;
         grid.replaceChildren();
         for (const app of matches) {
-            const card = element("label", "mod-card appstore-card" + (selectedPkgIds.has(app.id) ? " is-active" : ""));
-            card.style.cursor = "pointer";
+            const versions = Array.isArray(app.versions) && app.versions.length > 1 ? app.versions : null;
+            let activeVer = versions
+                ? (versions.find((v) => v.installed) || versions[0])
+                : {
+                    id: app.id,
+                    label: "",
+                    installed: app.installed,
+                    installedVersion: app.installedVersion,
+                    installedAppId: app.installedAppId,
+                    launchTarget: app.launchTarget,
+                };
+
+            const card = element("div", "mod-card appstore-card" + (selectedPkgIds.has(activeVer.id) ? " is-active" : ""));
             const head = element("div", "mod-card-head appstore-card-head");
             const cb = document.createElement("input");
             cb.type = "checkbox";
-            cb.checked = selectedPkgIds.has(app.id);
+            cb.checked = selectedPkgIds.has(activeVer.id);
             cb.addEventListener("change", () => {
-                if (cb.checked) selectedPkgIds.add(app.id);
-                else selectedPkgIds.delete(app.id);
+                if (cb.checked) selectedPkgIds.add(activeVer.id);
+                else selectedPkgIds.delete(activeVer.id);
                 card.classList.toggle("is-active", cb.checked);
                 updateBatchBtn();
             });
             const right = element("span", "panel-actions appstore-card-badges");
-            if (app.installed) {
-                const instPill = pill("✓ Installed", "ok");
-                if (app.installedVersion) instPill.title = `Installed version: ${app.installedVersion}`;
-                right.append(instPill);
-            } else if (app.essential) {
-                right.append(pill("★", "ok"));
-            }
-            right.append(pill(app.category, "neutral"), cb);
             head.append(element("strong", "appstore-card-title", app.name), right);
             card.append(head, element("div", "mod-card-sub", app.description));
+
+            let verSel = null;
+            if (versions) {
+                const verRow = element("div", "appstore-ver-row");
+                const verLbl = element("span", "mod-card-sub", "Version:");
+                verSel = document.createElement("select");
+                verSel.className = "tab-sort-select appstore-ver-select";
+                verSel.setAttribute("aria-label", `${app.name} version`);
+                for (const v of versions) {
+                    const opt = document.createElement("option");
+                    opt.value = v.id;
+                    opt.textContent = v.installed ? `✓ ${v.label}` : v.label;
+                    verSel.append(opt);
+                }
+                verSel.value = activeVer.id;
+                verRow.append(verLbl, verSel);
+                card.append(verRow);
+            }
+
             const foot = element("div", "mod-card-head appstore-card-foot");
-            const pkgText = app.installedVersion ? `${app.id} · v${app.installedVersion}` : app.id;
-            const pkgLabel = element("div", "mod-card-sub mod-mono appstore-pkg-id", pkgText);
-            pkgLabel.title = pkgText;
-            foot.append(pkgLabel);
-            if (app.launchTarget) {
-                const launchBtn = actionButton("▶ Launch", (ev) => {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    invoke("app_installer_action", { action: { kind: "launch", target: app.launchTarget } })
-                        .then((msg) => {
-                            show("appstore-status", String(msg));
-                            toast(String(msg), "ok");
-                        })
-                        .catch((err) => {
-                            show("appstore-status", String(err));
-                            toast(String(err), "crit");
-                        });
-                });
-                launchBtn.className = "console-clear-btn btn-accent-action appstore-launch-btn";
-                launchBtn.title = `Launch ${app.name} (${app.launchTarget})`;
-                foot.append(launchBtn);
-            }
-            if (app.installed) {
-                const unBtn = actionButton("🗑 Uninstall", async (ev) => {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    if (busyKeys.has("appstore-install")) {
-                        toast("Another package operation is currently running — please wait.", "info");
-                        return;
-                    }
-                    if (!(await confirmDashboardAction(`Uninstall ${app.name}?`, `Uninstall ${app.name} (${app.id}) via WinGet / Windows uninstaller?`, "Uninstall"))) return;
-                    await withBusy("appstore-install", unBtn, async () => {
-                        show("appstore-status", `Uninstalling ${app.name} (${app.id})…`);
-                        window.cwAppCenterLog?.start(`Uninstalling ${app.name} (${app.id})…`);
-                        try {
-                            const out = await invoke("app_installer_action", {
-                                action: {
-                                    kind: "uninstall",
-                                    id: app.id,
-                                    installed_app_id: app.installedAppId || null,
-                                },
+            const renderCardState = () => {
+                right.replaceChildren();
+                if (activeVer.installed) {
+                    const instPill = pill("✓ Installed", "ok");
+                    if (activeVer.installedVersion) instPill.title = `Installed version: ${activeVer.installedVersion}`;
+                    right.append(instPill);
+                } else if (app.essential) {
+                    right.append(pill("★", "ok"));
+                }
+                right.append(pill(app.category, "neutral"), cb);
+                cb.checked = selectedPkgIds.has(activeVer.id);
+                card.classList.toggle("is-active", cb.checked);
+
+                foot.replaceChildren();
+                const pkgText = activeVer.installedVersion ? `${activeVer.id} · v${activeVer.installedVersion}` : activeVer.id;
+                const pkgLabel = element("div", "mod-card-sub mod-mono appstore-pkg-id", pkgText);
+                pkgLabel.title = pkgText;
+                foot.append(pkgLabel);
+                if (activeVer.launchTarget) {
+                    const launchBtn = actionButton("▶ Launch", (ev) => {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        invoke("app_installer_action", { action: { kind: "launch", target: activeVer.launchTarget } })
+                            .then((msg) => {
+                                show("appstore-status", String(msg));
+                                toast(String(msg), "ok");
+                            })
+                            .catch((err) => {
+                                show("appstore-status", String(err));
+                                toast(String(err), "crit");
                             });
-                            window.cwAppCenterLog?.finish(`Uninstalled ${app.name}`, String(out), true);
-                            await loadAppStore(true);
-                            window.dispatchEvent(new CustomEvent("cw-apps-changed"));
-                            show("appstore-status", String(out));
-                            toast(`Uninstalled ${app.name}`, "ok");
-                        } catch (err) {
-                            const msg = String(err);
-                            window.cwAppCenterLog?.finish(`Uninstall failed: ${app.name}`, msg, false);
-                            show("appstore-status", msg);
-                            toast(msg, "crit", 4500);
-                        }
                     });
+                    launchBtn.className = "console-clear-btn btn-accent-action appstore-launch-btn";
+                    launchBtn.title = `Launch ${app.name} (${activeVer.launchTarget})`;
+                    foot.append(launchBtn);
+                }
+                if (activeVer.installed) {
+                    const unBtn = actionButton("🗑 Uninstall", async (ev) => {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        if (busyKeys.has("appstore-install")) {
+                            toast("Another package operation is currently running — please wait.", "info");
+                            return;
+                        }
+                        if (!(await confirmDashboardAction(`Uninstall ${app.name}?`, `Uninstall ${app.name} (${activeVer.id}) via WinGet / Windows uninstaller?`, "Uninstall"))) return;
+                        await withBusy("appstore-install", unBtn, async () => {
+                            show("appstore-status", `Uninstalling ${app.name} (${activeVer.id})…`);
+                            window.cwAppCenterLog?.start(`Uninstalling ${app.name} (${activeVer.id})…`);
+                            try {
+                                const out = await invoke("app_installer_action", {
+                                    action: {
+                                        kind: "uninstall",
+                                        id: activeVer.id,
+                                        installed_app_id: activeVer.installedAppId || null,
+                                    },
+                                });
+                                window.cwAppCenterLog?.finish(`Uninstalled ${app.name}`, String(out), true);
+                                await loadAppStore(true);
+                                window.dispatchEvent(new CustomEvent("cw-apps-changed"));
+                                show("appstore-status", String(out));
+                                toast(`Uninstalled ${app.name}`, "ok");
+                            } catch (err) {
+                                const msg = String(err);
+                                window.cwAppCenterLog?.finish(`Uninstall failed: ${app.name}`, msg, false);
+                                show("appstore-status", msg);
+                                toast(msg, "crit", 4500);
+                            }
+                        });
+                    });
+                    unBtn.className = "console-clear-btn btn-danger appstore-launch-btn";
+                    unBtn.title = `Uninstall ${app.name}`;
+                    foot.append(unBtn);
+                } else {
+                    const instBtn = actionButton("⬇ Install", async (ev) => {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        if (busyKeys.has("appstore-install")) {
+                            toast("Another package operation is currently running — please wait.", "info");
+                            return;
+                        }
+                        await withBusy("appstore-install", instBtn, async () => {
+                            show("appstore-status", `Installing ${app.name} (${activeVer.id}) via WinGet / Choco / Scoop…`);
+                            window.cwAppCenterLog?.start(`Installing ${app.name} (${activeVer.id}) via App Center smart installer…`);
+                            try {
+                                const logOut = await invoke("app_installer_action", {
+                                    action: { kind: "install_batch", ids: [activeVer.id], manager: "auto" },
+                                });
+                                window.cwAppCenterLog?.finish(`Installed ${app.name}`, String(logOut), true);
+                                selectedPkgIds.delete(activeVer.id);
+                                await loadAppStore(true);
+                                window.dispatchEvent(new CustomEvent("cw-apps-changed"));
+                                show("appstore-status", String(logOut));
+                                toast(`Installed ${app.name}`, "ok");
+                            } catch (err) {
+                                const msg = String(err);
+                                window.cwAppCenterLog?.finish(`Install failed: ${app.name}`, msg, false);
+                                show("appstore-status", msg);
+                                toast(msg, "crit", 4500);
+                            }
+                        });
+                    });
+                    instBtn.className = "console-clear-btn btn-accent-action appstore-launch-btn";
+                    instBtn.title = `Install ${app.name} (${activeVer.id}) using the newest available package (WinGet / Choco / Scoop)`;
+                    foot.append(instBtn);
+                }
+            };
+            if (verSel) {
+                verSel.addEventListener("change", () => {
+                    const next = versions.find((v) => v.id === verSel.value);
+                    if (next) {
+                        activeVer = next;
+                        renderCardState();
+                    }
                 });
-                unBtn.className = "console-clear-btn btn-danger appstore-launch-btn";
-                unBtn.title = `Uninstall ${app.name}`;
-                foot.append(unBtn);
             }
+            renderCardState();
             card.append(foot);
             grid.append(card);
         }
-        show("appstore-status", `Showing ${matches.length} of ${appCatalog.length} curated WinGet packages · ${installedCount} installed · ${selectedPkgIds.size} selected.`);
+        show("appstore-status", `Showing ${matches.length} of ${appCatalog.length} curated packages (WinGet · Choco · Scoop) · ${installedCount} installed · ${selectedPkgIds.size} selected.`);
         updateBatchBtn();
     }
 
@@ -922,10 +1363,10 @@ function createExtraModules(invoke) {
         void withBusy("appstore-install", ev.currentTarget, async () => {
             const ids = [...selectedPkgIds];
             if (!ids.length) return;
-            show("appstore-status", `Installing ${ids.length} package(s) via WinGet…`);
-            window.cwAppCenterLog?.start(`Installing ${ids.length} curated package(s) via WinGet: ${ids.join(", ")}`);
+            show("appstore-status", `Installing ${ids.length} package(s) via WinGet / Choco / Scoop…`);
+            window.cwAppCenterLog?.start(`Installing ${ids.length} curated package(s) via App Center smart installer: ${ids.join(", ")}`);
             try {
-                const logOut = await invoke("app_installer_action", { action: { kind: "install_batch", ids } });
+                const logOut = await invoke("app_installer_action", { action: { kind: "install_batch", ids, manager: "auto" } });
                 window.cwAppCenterLog?.finish("Curated batch install finished", String(logOut), true);
                 selectedPkgIds.clear();
                 await loadAppStore(true);
@@ -945,7 +1386,7 @@ function createExtraModules(invoke) {
         ev.preventDefault();
         const query = byId("appstore-search-input").value.trim();
         if (!query) return;
-        const manager = byId("appstore-mgr-select")?.value || "winget";
+        const manager = byId("appstore-mgr-select")?.value || "all";
         const submitBtn = ev.currentTarget.querySelector('button[type="submit"]');
         await withBusy("appstore-search", submitBtn, async () => {
             show("appstore-status", `Searching ${manager} for '${query}'…`);

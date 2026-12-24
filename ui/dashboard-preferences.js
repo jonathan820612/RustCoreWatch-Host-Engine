@@ -642,11 +642,15 @@ async function verifyDashboardPreferences(core, preferences, events, maximized) 
             "A display setting exceeded its compact row.");
     }
     orientation.textContent = orientationLabel;
-    const tabs = header.querySelector(".modular-tabs").getBoundingClientRect();
+    const sidebar = byId("cwSidebar");
     const tools = header.querySelector(".header-right-group").getBoundingClientRect();
     const clockEl = byId("headerClockMarquee");
     const clockRect = clockEl?.getBoundingClientRect();
-    require(tabs.top >= tools.bottom - 1, "Dashboard tabs did not sit cleanly on Row 2 below Row 1 controls.");
+    if (sidebar && !sidebar.hidden) {
+        const sbRect = sidebar.getBoundingClientRect();
+        require(sbRect.width >= 48 && sbRect.top >= header.getBoundingClientRect().bottom - 2,
+            "Collapsible navigation sidebar did not sit cleanly below the top header.");
+    }
     require(header.scrollWidth <= header.clientWidth + 1, "Dashboard header overflowed horizontally.");
     if (clockRect) {
         const leftEl = header.querySelector(".header-left-group");

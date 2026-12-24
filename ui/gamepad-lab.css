@@ -598,3 +598,70 @@
     font-size: calc(11.5px * var(--cw-font-scale, 1));
     color: var(--cw-text-secondary);
 }
+
+.gp-remap-section {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--cw-border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.gp-remap-subhead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.gp-remap-toggles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: calc(11.5px * var(--cw-font-scale, 1));
+    color: var(--cw-text-secondary);
+}
+.gp-remap-toggles label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+}
+.gp-remap-grid,
+.gp-kbm-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 6px;
+}
+.gp-remap-cell {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 7px;
+    border: 1px solid var(--cw-border);
+    border-radius: 5px;
+    background: var(--cw-bg-app);
+    font-size: calc(11px * var(--cw-font-scale, 1));
+}
+.gp-remap-cell span {
+    font-weight: 600;
+    color: var(--cw-text-primary);
+}
+.gp-remap-cell select {
+    max-width: 96px;
+    font-size: calc(11px * var(--cw-font-scale, 1));
+}
+.gp-kbm-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    font-size: calc(11.5px * var(--cw-font-scale, 1));
+}
+.gp-kbm-controls label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--cw-text-secondary);
+}

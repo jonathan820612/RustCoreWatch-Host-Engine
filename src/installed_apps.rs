@@ -2,12 +2,15 @@ use crate::dashboard_actions;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
+    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
 };
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 use winreg::{
     RegKey,
-    enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ},
+    enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE},
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -25,6 +28,7 @@ pub struct InstalledApp {
     pub source: String,
     pub is_system: bool,
     pub launch_target: Option<String>,
+    pub uninstaller_missing: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -32,7 +36,54 @@ pub struct InstalledApp {
 pub enum AppAction {
     OpenFolder { path: String },
     Uninstall { id: String },
+    UninstallTerminal { id: String },
+    RemoveStaleEntry { id: String },
     Launch { target: String },
+}
+
+fn find_scoop_ps1() -> Option<PathBuf> {
+    let user_ps1 = std::env::var("USERPROFILE")
+        .ok()
+        .map(|u| PathBuf::from(u).join(r"scoop\apps\scoop\current\bin\scoop.ps1"))
+        .filter(|p| p.is_file());
+    let global_ps1 = std::env::var("ProgramData")
+        .ok()
+        .map(|g| PathBuf::from(g).join(r"scoop\apps\scoop\current\bin\scoop.ps1"))
+        .filter(|p| p.is_file());
+    user_ps1.or(global_ps1)
+}
+
+fn win_powershell_exe() -> PathBuf {
+    crate::network::system_directory()
+        .ok()
+        .map(|sys| sys.join(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("powershell.exe"))
+}
+
+pub(crate) fn run_scoop_via_win_powershell(args: &[&str]) -> std::io::Result<std::process::Output> {
+    // Run scoop.ps1 with built-in Windows PowerShell 5.1 so Scoop never self-locks pwsh.exe!
+    if let Some(ps1) = find_scoop_ps1() {
+        return Command::new(win_powershell_exe())
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&ps1)
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+    let scoop = std::env::var("USERPROFILE")
+        .map(|p| PathBuf::from(p).join(r"scoop\shims\scoop.cmd"))
+        .ok()
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("scoop.cmd"));
+    Command::new(scoop)
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+}
+
+fn ps_quote(raw: &str) -> String {
+    format!("'{}'", raw.replace('\'', "''"))
 }
 
 fn is_launchable_exe_name(file_name: &str) -> bool {
@@ -269,6 +320,12 @@ pub fn list() -> Vec<InstalledApp> {
             } else {
                 infer_launch_exe(&display_icon, &install_location, &name)
             };
+            let uninstaller_missing = is_uninstaller_missing(
+                &uninstall_string,
+                &install_location,
+                &display_icon,
+                launch_target.as_deref(),
+            );
 
             apps.push(InstalledApp {
                 id: format!("{scope}|{key_name}"),
@@ -283,6 +340,7 @@ pub fn list() -> Vec<InstalledApp> {
                 source: "Windows".into(),
                 is_system,
                 launch_target,
+                uninstaller_missing,
             });
         }
     }
@@ -341,6 +399,7 @@ fn append_scoop_apps(apps: &mut Vec<InstalledApp>, seen: &mut HashSet<String>) {
             source: "Scoop".into(),
             is_system: false,
             launch_target,
+            uninstaller_missing: false,
         });
     }
 }
@@ -400,6 +459,7 @@ fn append_choco_apps(apps: &mut Vec<InstalledApp>, seen: &mut HashSet<String>) {
             source: "Chocolatey".into(),
             is_system: false,
             launch_target: None,
+            uninstaller_missing: false,
         });
     }
 }
@@ -424,35 +484,92 @@ pub fn execute(action: AppAction) -> Result<String, String> {
                 return Err("This application does not expose an uninstall command.".into());
             }
             if app.source == "Scoop" {
-                let scoop = std::env::var("USERPROFILE")
-                    .map(|p| PathBuf::from(p).join(r"scoop\shims\scoop.cmd"))
-                    .ok()
-                    .filter(|p| p.is_file())
-                    .unwrap_or_else(|| PathBuf::from("scoop.cmd"));
-                let out = Command::new(scoop)
-                    .args(["uninstall", &app.name])
-                    .output()
+                let is_global = app
+                    .install_location
+                    .to_ascii_lowercase()
+                    .contains("programdata\\scoop");
+                let mut args = vec!["uninstall", app.name.as_str()];
+                if is_global {
+                    args.push("--global");
+                }
+                let out = run_scoop_via_win_powershell(&args)
                     .map_err(|e| format!("Failed running Scoop uninstall: {e}"))?;
-                if !out.status.success() {
+                let stdout = crate::update_center::strip_ansi_and_progress(
+                    &String::from_utf8_lossy(&out.stdout),
+                );
+                let stderr = crate::update_center::strip_ansi_and_progress(
+                    &String::from_utf8_lossy(&out.stderr),
+                );
+                let combined = format!("{stdout}\n{stderr}").trim().to_owned();
+                let still_exists = (!app.install_location.is_empty())
+                    .then(|| PathBuf::from(&app.install_location))
+                    .filter(|p| p.exists())
+                    .or_else(|| {
+                        std::env::var("USERPROFILE")
+                            .ok()
+                            .map(|u| PathBuf::from(u).join("scoop").join("apps").join(&app.name))
+                            .filter(|p| p.exists())
+                    })
+                    .is_some();
+                let has_scoop_error = combined.contains("ERROR")
+                    || combined.contains("Couldn't")
+                    || combined.to_ascii_lowercase().contains("not installed");
+                if !out.status.success() || has_scoop_error || still_exists {
+                    let detail = if combined.is_empty() {
+                        "Scoop directory still exists after running scoop uninstall (try closing any running pwsh.exe processes first).".to_owned()
+                    } else {
+                        combined
+                    };
                     return Err(format!(
-                        "Scoop uninstall failed: {}",
-                        String::from_utf8_lossy(&out.stderr).trim()
+                        "Scoop uninstall failed for '{}': {detail}",
+                        app.name
                     ));
                 }
-                return Ok(format!("Uninstalled '{}' via Scoop.", app.name));
+                let summary = combined
+                    .lines()
+                    .map(str::trim)
+                    .rfind(|l| !l.is_empty())
+                    .unwrap_or("Done");
+                return Ok(format!("Uninstalled '{}' via Scoop: {summary}", app.name));
             }
             if app.source == "Chocolatey" {
                 let out = Command::new("choco.exe")
-                    .args(["uninstall", &app.name, "-y"])
+                    .args(["uninstall", &app.name, "-y", "-x", "--no-progress"])
+                    .creation_flags(CREATE_NO_WINDOW)
                     .output()
                     .map_err(|e| format!("Failed running Chocolatey uninstall: {e}"))?;
-                if !out.status.success() {
-                    return Err(format!(
-                        "Chocolatey uninstall failed: {}",
-                        String::from_utf8_lossy(&out.stdout).trim()
-                    ));
+                if out.status.success() {
+                    return Ok(format!("Uninstalled '{}' via Chocolatey.", app.name));
                 }
-                return Ok(format!("Uninstalled '{}' via Chocolatey.", app.name));
+                let combined = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                if combined.contains("1639")
+                    && let Some(guid) = extract_msi_guid(&combined)
+                {
+                    let msi_exe = crate::network::system_directory()
+                        .map(|sys| sys.join("msiexec.exe"))
+                        .unwrap_or_else(|_| PathBuf::from("msiexec.exe"));
+                    let msi_res = Command::new(&msi_exe)
+                        .args(["/x", &guid, "/qn", "/norestart"])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .status();
+                    if let Ok(st) = msi_res
+                        && matches!(st.code(), Some(0) | Some(3010))
+                    {
+                        let _ = Command::new("choco.exe")
+                            .args(["uninstall", &app.name, "-y", "-n", "--skip-autouninstaller"])
+                            .creation_flags(CREATE_NO_WINDOW)
+                            .output();
+                        return Ok(format!(
+                            "Uninstalled '{}' via direct MSI ({guid}) and cleaned Chocolatey package entry.",
+                            app.name
+                        ));
+                    }
+                }
+                return Err(format!("Chocolatey uninstall failed:\n{}", combined.trim()));
             }
             // Convert MSI `/I{GUID}` repair/modify strings cleanly to `/X{GUID}` uninstall!
             let cmd = if app
@@ -468,14 +585,327 @@ pub fn execute(action: AppAction) -> Result<String, String> {
             } else {
                 app.uninstall_string.clone()
             };
-            Command::new("cmd.exe")
-                .args(["/C", "start", "", &cmd])
+            let Some((exe, args)) = split_windows_command(&cmd) else {
+                return Err("This application does not expose a valid uninstall command.".into());
+            };
+            let resolved_exe =
+                if exe.eq_ignore_ascii_case("msiexec.exe") || exe.eq_ignore_ascii_case("msiexec") {
+                    crate::network::system_directory()
+                        .map(|sys| sys.join("msiexec.exe"))
+                        .unwrap_or_else(|_| PathBuf::from("msiexec.exe"))
+                } else {
+                    PathBuf::from(&exe)
+                };
+            Command::new(&resolved_exe)
+                .args(&args)
                 .spawn()
-                .map_err(|e| format!("Failed launching uninstaller: {e}"))?;
+                .map_err(|e| {
+                    format!(
+                        "Failed launching uninstaller '{}': {e}",
+                        resolved_exe.display()
+                    )
+                })?;
             Ok(format!("Launched uninstaller for '{}'.", app.name))
         }
+        AppAction::UninstallTerminal { id } => {
+            let app = list()
+                .into_iter()
+                .find(|a| a.id == id)
+                .ok_or("Installed application entry was not found.")?;
+            let q_name = ps_quote(&app.name);
+            let script = match app.source.as_str() {
+                "Scoop" => {
+                    let is_global = app
+                        .install_location
+                        .to_ascii_lowercase()
+                        .contains("programdata\\scoop");
+                    let global_flag = if is_global { " --global" } else { "" };
+                    if let Some(ps1) = find_scoop_ps1() {
+                        format!(
+                            "Write-Host 'Running Scoop uninstall via Windows PowerShell 5.1 (avoids pwsh lock)...' -ForegroundColor Cyan; & {} uninstall {}{}",
+                            ps_quote(&ps1.display().to_string()),
+                            q_name,
+                            global_flag
+                        )
+                    } else {
+                        format!("scoop uninstall {}{}", q_name, global_flag)
+                    }
+                }
+                "Chocolatey" => {
+                    format!(
+                        "Write-Host 'Running Chocolatey uninstall...' -ForegroundColor Cyan; choco uninstall {q_name} -y -x; if ($LASTEXITCODE -ne 0) {{ Write-Host \"`nIf Chocolatey failed with MSI error 1639, run: choco uninstall {q_name} -y -n --skip-autouninstaller\" -ForegroundColor Yellow }}"
+                    )
+                }
+                _ => {
+                    let cmd = if app
+                        .uninstall_string
+                        .to_ascii_lowercase()
+                        .contains("msiexec")
+                    {
+                        app.uninstall_string
+                            .replace("/I{", "/X{")
+                            .replace("/i{", "/X{")
+                            .replace("/I ", "/X ")
+                            .replace("/i ", "/X ")
+                    } else {
+                        app.uninstall_string.clone()
+                    };
+                    if let Some((exe, args)) = split_windows_command(&cmd) {
+                        let arg_list = args
+                            .iter()
+                            .map(|a| ps_quote(a))
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        format!(
+                            "Write-Host 'Running native Windows uninstaller...' -ForegroundColor Cyan; & {} {}",
+                            ps_quote(&exe),
+                            arg_list
+                        )
+                    } else {
+                        format!(
+                            "Write-Host 'Running WinGet interactive uninstall...' -ForegroundColor Cyan; winget uninstall --name {q_name} --interactive"
+                        )
+                    }
+                }
+            };
+            Command::new(win_powershell_exe())
+                .args(["-NoProfile", "-NoExit", "-Command", &script])
+                .spawn()
+                .map_err(|e| format!("Failed opening fallback uninstall terminal: {e}"))?;
+            Ok(format!(
+                "Opened interactive {} uninstall terminal for '{}'.",
+                app.source, app.name
+            ))
+        }
+        AppAction::RemoveStaleEntry { id } => remove_stale_uninstall_entry(&id),
         AppAction::Launch { target } => crate::app_installer::launch_app(&target),
     }
+}
+
+fn expand_env_vars(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        if let Some(end) = after.find('%') {
+            let var_name = &after[..end];
+            if !var_name.is_empty()
+                && !var_name.contains(' ')
+                && let Ok(val) = std::env::var(var_name)
+            {
+                out.push_str(&val);
+            } else {
+                out.push('%');
+                out.push_str(var_name);
+                out.push('%');
+            }
+            rest = &after[end + 1..];
+        } else {
+            out.push('%');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn resolve_command_exe(cmd: &str) -> Option<String> {
+    let expanded = expand_env_vars(cmd);
+    let trimmed = expanded.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let end = rest.find('"')?;
+        let exe = rest[..end].trim();
+        return (!exe.is_empty()).then(|| exe.to_owned());
+    }
+    // For unquoted commands (e.g. `C:\Program Files (x86)\Steam\uninstall.exe /S`),
+    // check progressively longer space-delimited prefixes or `.exe`/`.bat`/`.cmd`/`.msi` boundaries.
+    let lower = trimmed.to_ascii_lowercase();
+    for ext in [".exe", ".bat", ".cmd", ".msi", ".com"] {
+        let mut search_from = 0usize;
+        while let Some(pos) = lower[search_from..].find(ext) {
+            let end = search_from + pos + ext.len();
+            let next_ch = trimmed.as_bytes().get(end).copied();
+            if next_ch.is_none() || next_ch == Some(b' ') || next_ch == Some(b'\t') {
+                return Some(trimmed[..end].trim().to_owned());
+            }
+            search_from = end;
+        }
+    }
+    split_windows_command(trimmed).map(|(exe, _)| exe)
+}
+
+fn display_icon_exists(display_icon: &str) -> bool {
+    let expanded = expand_env_vars(display_icon);
+    let mut s = expanded.trim();
+    if s.is_empty() {
+        return false;
+    }
+    if let Some(rest) = s.strip_prefix('"') {
+        if let Some(end) = rest.find('"') {
+            s = rest[..end].trim();
+        }
+    } else if let Some((head, tail)) = s.rsplit_once(',')
+        && tail
+            .trim()
+            .trim_start_matches('-')
+            .chars()
+            .all(|c| c.is_ascii_digit())
+    {
+        s = head.trim();
+    }
+    !s.is_empty() && Path::new(s).exists()
+}
+
+pub fn is_uninstaller_missing(
+    uninstall_string: &str,
+    install_location: &str,
+    display_icon: &str,
+    launch_target: Option<&str>,
+) -> bool {
+    if launch_target.is_some_and(|t| !t.trim().is_empty() && Path::new(t.trim()).exists()) {
+        return false;
+    }
+    let loc = expand_env_vars(install_location);
+    let loc = loc.trim().trim_matches('"');
+    if !loc.is_empty() && Path::new(loc).exists() {
+        return false;
+    }
+    if display_icon_exists(display_icon) {
+        return false;
+    }
+    let Some(exe) = resolve_command_exe(uninstall_string) else {
+        return false;
+    };
+    let exe_name = Path::new(&exe)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&exe)
+        .to_ascii_lowercase();
+    if matches!(
+        exe_name.as_str(),
+        "msiexec.exe"
+            | "msiexec"
+            | "rundll32.exe"
+            | "rundll32"
+            | "cmd.exe"
+            | "cmd"
+            | "powershell.exe"
+            | "powershell"
+    ) {
+        return !loc.is_empty() && !Path::new(loc).exists();
+    }
+    let is_abs_path = (exe.len() >= 3 && exe.as_bytes()[1] == b':') || exe.starts_with(r"\\");
+    if is_abs_path && (exe.contains('\\') || exe.contains('/')) {
+        return !Path::new(&exe).is_file();
+    }
+    false
+}
+
+fn parse_stale_uninstall_key(id: &str) -> Result<(winreg::HKEY, &'static str, String), String> {
+    let (scope, key_name) = id
+        .split_once('|')
+        .ok_or("Invalid installed application registry identifier.")?;
+    let key = key_name.trim();
+    if key.is_empty() || key.contains('\\') || key.contains('/') || key.contains("..") {
+        return Err("Refusing to remove invalid registry key name.".into());
+    }
+    let (hive, root_path) = match scope {
+        "Machine (64-bit)" => (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        "Machine (32-bit)" => (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        "Current User" => (
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        _ => {
+            return Err("Only Windows Uninstall registry entries can be removed as stale.".into());
+        }
+    };
+    Ok((hive, root_path, key.to_owned()))
+}
+
+fn remove_stale_uninstall_entry(id: &str) -> Result<String, String> {
+    let (hive, root_path, key_name) = parse_stale_uninstall_key(id)?;
+    let root = RegKey::predef(hive)
+        .open_subkey_with_flags(root_path, KEY_WRITE)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                "Administrator privileges required to remove a Machine (HKLM) uninstall entry. Restart CoreWatch as Administrator."
+                    .to_owned()
+            } else {
+                format!("Failed opening uninstall registry key: {e}")
+            }
+        })?;
+    root.delete_subkey_all(&key_name).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            "Administrator privileges required to delete this registry entry. Restart CoreWatch as Administrator."
+                .to_owned()
+        } else {
+            format!("Failed removing stale registry entry '{key_name}': {e}")
+        }
+    })?;
+    Ok(format!(
+        "Removed stale Windows Uninstall entry '{key_name}'."
+    ))
+}
+
+fn split_windows_command(raw: &str) -> Option<(String, Vec<String>)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    for ch in trimmed.chars() {
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if !current.is_empty() {
+                    parts.push(std::mem::take(&mut current));
+                }
+            }
+            c => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    let mut iter = parts.into_iter();
+    let exe = iter.next()?;
+    let args: Vec<String> = iter.collect();
+    Some((exe, args))
+}
+
+fn extract_msi_guid(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    for i in 0..bytes.len() {
+        if bytes[i] == b'{' && i + 38 <= bytes.len() && bytes[i + 37] == b'}' {
+            let candidate = &text[i..i + 38];
+            let inner = &candidate[1..37];
+            let parts: Vec<&str> = inner.split('-').collect();
+            if parts.len() == 5
+                && [8, 4, 4, 4, 12]
+                    .iter()
+                    .zip(parts.iter())
+                    .all(|(len, p)| p.len() == *len && p.chars().all(|c| c.is_ascii_hexdigit()))
+            {
+                return Some(candidate.to_owned());
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -492,5 +922,64 @@ mod tests {
         assert!(!is_launchable_exe_name("crashpad_handler.exe"));
         assert!(!is_launchable_exe_name("updater.exe"));
         assert!(!is_launchable_exe_name("app.dll"));
+    }
+
+    #[test]
+    fn splits_msiexec_and_quoted_uninstall_commands() {
+        let (exe, args) =
+            split_windows_command("MsiExec.exe /X{2E334F2C-291A-46DA-9D05-1697F697E04D}").unwrap();
+        assert_eq!(exe, "MsiExec.exe");
+        assert_eq!(args, vec!["/X{2E334F2C-291A-46DA-9D05-1697F697E04D}"]);
+
+        let (exe2, args2) =
+            split_windows_command(r#""C:\Program Files\My App\unins000.exe" /SILENT /NORESTART"#)
+                .unwrap();
+        assert_eq!(exe2, r"C:\Program Files\My App\unins000.exe");
+        assert_eq!(args2, vec!["/SILENT", "/NORESTART"]);
+    }
+
+    #[test]
+    fn extracts_msi_guid_from_choco_error() {
+        let log = r#"ERROR: Running ["C:\WINDOWS\System32\msiexec.exe" /x {1954B9E4-C410-4545-8D2C-24D931CC6472} /qn /X ] was not successful. Exit code was '1639'."#;
+        assert_eq!(
+            extract_msi_guid(log).as_deref(),
+            Some("{1954B9E4-C410-4545-8D2C-24D931CC6472}")
+        );
+    }
+
+    #[test]
+    fn detects_missing_uninstaller_and_validates_stale_key() {
+        assert!(is_uninstaller_missing(
+            r#""C:\NonExistentFolder_999\unins000.exe" /SILENT"#,
+            "",
+            "",
+            None
+        ));
+        assert!(!is_uninstaller_missing(
+            "MsiExec.exe /X{2E334F2C-291A-46DA-9D05-1697F697E04D}",
+            "",
+            "",
+            None
+        ));
+        // Unquoted path with spaces must resolve to the full `.exe`, not split at `C:\Program`
+        let tmp = tempfile::tempdir().unwrap();
+        let spaced_dir = tmp.path().join("Program Files (x86)").join("My Launcher");
+        std::fs::create_dir_all(&spaced_dir).unwrap();
+        let uninst = spaced_dir.join("Uninstall.exe");
+        std::fs::write(&uninst, b"stub").unwrap();
+        let unquoted = format!("{} /S", uninst.display());
+        assert!(!is_uninstaller_missing(&unquoted, "", "", None));
+        // Existing install_location prevents false positive even if uninstaller string is weird
+        assert!(!is_uninstaller_missing(
+            r#""C:\NonExistentFolder_999\unins000.exe""#,
+            &spaced_dir.to_string_lossy(),
+            "",
+            None
+        ));
+        assert!(parse_stale_uninstall_key(r"Machine (64-bit)|Bad\Key").is_err());
+        assert!(parse_stale_uninstall_key("Scoop|pwsh").is_err());
+        let (_, path, key) = parse_stale_uninstall_key("Current User|MyOldApp").unwrap();
+        assert!(path.ends_with("Uninstall"));
+        assert_eq!(key, "MyOldApp");
     }
 }

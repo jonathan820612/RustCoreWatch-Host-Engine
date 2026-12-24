@@ -9,6 +9,7 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr},
     path::PathBuf,
     ptr,
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use sysinfo::{ProcessesToUpdate, System};
@@ -34,21 +35,32 @@ pub struct Snapshot {
 #[derive(Serialize)]
 struct Process {
     pid: u32,
+    parent_pid: Option<u32>,
     name: String,
+    status: String,
     cpu: f32,
     ram: u64,
     handles: Option<u32>,
     threads: Option<u32>,
+    start_time: u64,
+    disk_read: u64,
+    disk_written: u64,
     path: Option<PathBuf>,
+    cmd_line: Option<String>,
     token: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Counts {
     process_id: u32,
+    parent_process_id: Option<u32>,
+    name: Option<String>,
     handle_count: u32,
     thread_count: u32,
+    working_set_size: Option<u64>,
+    executable_path: Option<String>,
+    command_line: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -250,28 +262,44 @@ pub fn enum_services_native() -> Result<Vec<ServiceRow>, String> {
     Ok(rows)
 }
 
+fn cached_wmi_counts() -> HashMap<u32, Counts> {
+    const COUNTS_CACHE_TTL: Duration = Duration::from_secs(10);
+    type CountsCache = Option<(Instant, HashMap<u32, Counts>)>;
+    static CACHE: OnceLock<Mutex<CountsCache>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock()
+        && let Some((ts, map)) = guard.as_ref()
+        && ts.elapsed() < COUNTS_CACHE_TTL
+    {
+        return map.clone();
+    }
+    let fresh = WMIConnection::new()
+        .ok()
+        .and_then(|wmi| {
+            wmi.raw_query::<Counts>("SELECT ProcessId,ParentProcessId,Name,HandleCount,ThreadCount,WorkingSetSize,ExecutablePath,CommandLine FROM Win32_Process")
+                .ok()
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| (row.process_id, row))
+        .collect::<HashMap<_, _>>();
+    if !fresh.is_empty()
+        && let Ok(mut guard) = lock.lock()
+    {
+        *guard = Some((Instant::now(), fresh.clone()));
+    }
+    fresh
+}
+
 pub fn snapshot() -> Snapshot {
     let mut system = System::new();
     system.refresh_processes(ProcessesToUpdate::All, true);
     let start = Instant::now();
 
-    // Collect WMI handle/thread counts, native SCM services, and TCP/UDP sockets concurrently
+    // Collect handle/thread counts, native SCM services, and TCP/UDP sockets concurrently
     // while waiting for sysinfo's CPU sampling interval!
     let (counts, svc_res, (sockets, socket_errors)) = std::thread::scope(|s| {
-        let h_counts = s.spawn(|| {
-            WMIConnection::new()
-                .ok()
-                .and_then(|wmi| {
-                    wmi.raw_query::<Counts>(
-                        "SELECT ProcessId,HandleCount,ThreadCount FROM Win32_Process",
-                    )
-                    .ok()
-                })
-                .unwrap_or_default()
-                .into_iter()
-                .map(|row| (row.process_id, row))
-                .collect::<HashMap<_, _>>()
-        });
+        let h_counts = s.spawn(cached_wmi_counts);
         let h_svc = s.spawn(enum_services_native);
         let h_sock = s.spawn(sockets);
         (
@@ -286,7 +314,8 @@ pub fn snapshot() -> Snapshot {
     std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.saturating_sub(start.elapsed()));
     system.refresh_processes(ProcessesToUpdate::All, true);
     let cpus = std::thread::available_parallelism().map_or(1, |cpus| cpus.get()) as f32;
-    let processes = system
+    let mut seen_pids = std::collections::HashSet::with_capacity(system.processes().len() + 16);
+    let mut processes: Vec<Process> = system
         .processes()
         .values()
         .filter_map(|process| {
@@ -294,24 +323,85 @@ pub fn snapshot() -> Snapshot {
             if pid == 0 {
                 return None;
             }
+            seen_pids.insert(pid);
             let name = process.name().to_string_lossy().into_owned();
             let info = counts.get(&pid);
             let token = process_token(process);
+            let disk = process.disk_usage();
+            let cmd = info
+                .and_then(|row| row.command_line.clone())
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    let parts: Vec<String> = process
+                        .cmd()
+                        .iter()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .collect();
+                    (!parts.is_empty()).then(|| parts.join(" "))
+                });
+            let path = process
+                .exe()
+                .filter(|path| path.is_absolute())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    info.and_then(|row| row.executable_path.as_deref())
+                        .filter(|p| !p.trim().is_empty())
+                        .map(PathBuf::from)
+                });
             Some(Process {
                 pid,
+                parent_pid: info
+                    .and_then(|row| row.parent_process_id)
+                    .or_else(|| process.parent().map(|p| p.as_u32())),
                 name,
+                status: format!("{:?}", process.status()),
                 cpu: (process.cpu_usage() / cpus).clamp(0.0, 100.0),
                 ram: process.memory(),
-                path: process
-                    .exe()
-                    .filter(|path| path.is_absolute())
-                    .map(PathBuf::from),
+                path,
+                cmd_line: cmd,
                 handles: info.map(|row| row.handle_count),
                 threads: info.map(|row| row.thread_count),
+                start_time: process.start_time(),
+                disk_read: disk.total_read_bytes,
+                disk_written: disk.total_written_bytes,
                 token,
             })
         })
         .collect();
+    // Merge any processes reported by Win32_Process that sysinfo could not open/enumerate
+    // (e.g. protected/elevated/AppContainer processes).
+    for (pid, info) in &counts {
+        if *pid == 0 || seen_pids.contains(pid) {
+            continue;
+        }
+        let Some(name) = info.name.as_deref().filter(|n| !n.trim().is_empty()) else {
+            continue;
+        };
+        processes.push(Process {
+            pid: *pid,
+            parent_pid: info.parent_process_id,
+            name: name.to_owned(),
+            status: "Run".into(),
+            cpu: 0.0,
+            ram: info.working_set_size.unwrap_or(0),
+            handles: Some(info.handle_count),
+            threads: Some(info.thread_count),
+            start_time: 0,
+            disk_read: 0,
+            disk_written: 0,
+            path: info
+                .executable_path
+                .as_deref()
+                .filter(|p| !p.trim().is_empty())
+                .map(PathBuf::from),
+            cmd_line: info
+                .command_line
+                .as_deref()
+                .filter(|c| !c.trim().is_empty())
+                .map(str::to_owned),
+            token: None,
+        });
+    }
     let mut errors = Vec::new();
     if counts.is_empty() {
         errors.push("Windows process handle and thread counts are unavailable.".into());

@@ -533,9 +533,16 @@ pub fn pick(owner: isize, initial: PathBuf, picker: Picker) -> Result<Option<Pat
                 }])?;
             }
             if save {
+                let default_report_name;
                 let default_board_name;
                 let (ext, name) = if matches!(picker, Picker::ReportSave) {
-                    ("md", "corewatch-diagnostics.md")
+                    default_report_name = initial
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or("corewatch-report.md")
+                        .to_string();
+                    ("md", default_report_name.as_str())
                 } else if matches!(picker, Picker::BoardLayoutSave) {
                     default_board_name = initial
                         .file_name()

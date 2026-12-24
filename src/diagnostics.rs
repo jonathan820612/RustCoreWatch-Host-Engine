@@ -62,8 +62,17 @@ pub struct Report {
     pub last_crash: Option<Record>,
     recurring: Vec<Signature>,
     dumps: Vec<Dump>,
+    recent_changes: Vec<SystemChange>,
     reliability_index: Option<f64>,
     wer_recent: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct SystemChange {
+    time_ms: u64,
+    kind: &'static str,
+    title: String,
+    detail: String,
 }
 
 #[derive(Serialize)]
@@ -521,8 +530,8 @@ pub fn scan(options: Options) -> Result<Report, String> {
         if options.warnings { " or Level=3" } else { "" }
     );
 
-    // Parallelize all 10 Event Log channels + reliability WMI + dump parsing + WER + last_crash!
-    let (channels, mut events, reliability_idx, dumps, wer_recent, last_crash) =
+    // Parallelize all 10 Event Log channels + reliability WMI + dump parsing + WER + last_crash + recent changes!
+    let (channels, mut events, reliability_idx, dumps, wer_recent, last_crash, recent_changes) =
         std::thread::scope(|s| {
             let chan_handles: Vec<_> = CHANNELS
                 .iter()
@@ -535,6 +544,7 @@ pub fn scan(options: Options) -> Result<Report, String> {
             let dump_h = s.spawn(dump_inventory);
             let wer_h = s.spawn(recent_wer);
             let crash_h = s.spawn(|| event_log::latest_crash().ok().flatten());
+            let changes_h = s.spawn(|| collect_recent_changes(options.hours));
 
             let mut channels = Vec::with_capacity(CHANNELS.len());
             let mut events = Vec::new();
@@ -551,6 +561,7 @@ pub fn scan(options: Options) -> Result<Report, String> {
                 dump_h.join().unwrap_or_default(),
                 wer_h.join().ok().flatten(),
                 crash_h.join().ok().flatten(),
+                changes_h.join().unwrap_or_default(),
             )
         });
 
@@ -677,9 +688,69 @@ pub fn scan(options: Options) -> Result<Report, String> {
         last_crash,
         recurring,
         dumps,
+        recent_changes,
         reliability_index: reliability_idx,
         wer_recent,
     })
+}
+
+fn collect_recent_changes(hours: u32) -> Vec<SystemChange> {
+    let ms = u64::from(hours) * 3_600_000;
+    let queries: &[(&str, &'static str, String)] = &[
+        (
+            "System",
+            "Driver Install",
+            format!(
+                "*[System[TimeCreated[timediff(@SystemTime) <= {ms}] and Provider[@Name='Microsoft-Windows-UserPnp'] and (EventID=20001 or EventID=20003)]]"
+            ),
+        ),
+        (
+            "Setup",
+            "Windows Update",
+            format!(
+                "*[System[TimeCreated[timediff(@SystemTime) <= {ms}] and (EventID=2 or EventID=4)]]"
+            ),
+        ),
+        (
+            "Application",
+            "App Install",
+            format!(
+                "*[System[TimeCreated[timediff(@SystemTime) <= {ms}] and Provider[@Name='MsiInstaller'] and (EventID=1033 or EventID=11707 or EventID=11724)]]"
+            ),
+        ),
+    ];
+
+    let Ok(mut reader) = Reader::open() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (channel, kind, xpath) in queries {
+        let Ok(mut query) = Query::open(channel, xpath) else {
+            continue;
+        };
+        for _ in 0..15 {
+            let Ok(Some(rec)) = query.next(&mut reader) else {
+                break;
+            };
+            let msg = rec.message.as_deref().unwrap_or("").trim();
+            let first_line = msg
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or(&rec.provider);
+            let title: String = first_line.chars().take(120).collect();
+            let detail: String = msg.chars().take(240).collect();
+            out.push(SystemChange {
+                time_ms: rec.key.time_ms,
+                kind,
+                title,
+                detail,
+            });
+        }
+    }
+    out.sort_unstable_by_key(|a| std::cmp::Reverse(a.time_ms));
+    out.truncate(25);
+    out
 }
 
 fn synthesize_crash_brief(

@@ -11,6 +11,17 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CatalogVersion {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub installed: bool,
+    pub installed_version: Option<String>,
+    pub installed_app_id: Option<String>,
+    pub launch_target: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CatalogApp {
     pub id: &'static str,
     pub name: &'static str,
@@ -21,6 +32,7 @@ pub struct CatalogApp {
     pub installed_version: Option<String>,
     pub installed_app_id: Option<String>,
     pub launch_target: Option<String>,
+    pub versions: Vec<CatalogVersion>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -67,6 +79,14 @@ pub enum InstallerAction {
     },
 }
 
+struct VersionSpec {
+    id: &'static str,
+    label: &'static str,
+    match_names: &'static [&'static str],
+    launch_bins: &'static [&'static str],
+    known_paths: &'static [&'static str],
+}
+
 struct CatalogSpec {
     id: &'static str,
     name: &'static str,
@@ -76,10 +96,11 @@ struct CatalogSpec {
     match_names: &'static [&'static str],
     launch_bins: &'static [&'static str],
     known_paths: &'static [&'static str],
+    versions: &'static [VersionSpec],
 }
 
-fn spec_matches_name(spec: &CatalogSpec, low_name: &str) -> bool {
-    spec.match_names.iter().any(|needle| match *needle {
+fn names_match(match_names: &[&str], low_name: &str) -> bool {
+    match_names.iter().any(|needle| match *needle {
         "git" => low_name == "git" || low_name.starts_with("git "),
         "love" | "löve" => {
             low_name == "love"
@@ -141,7 +162,7 @@ pub fn resolve_launch_target(
         .and_then(|id| specs.iter().find(|s| s.id.eq_ignore_ascii_case(id)))
         .or_else(|| {
             (!low_name.is_empty())
-                .then(|| specs.iter().find(|s| spec_matches_name(s, &low_name)))
+                .then(|| specs.iter().find(|s| names_match(s.match_names, &low_name)))
                 .flatten()
         })?;
     let path_dirs: Vec<PathBuf> = env::var_os("PATH")
@@ -213,8 +234,30 @@ fn catalog_specs() -> Vec<CatalogSpec> {
                 match_names,
                 launch_bins,
                 known_paths,
+                versions: &[],
             }
         };
+    let spec_v = |id,
+                  name,
+                  category,
+                  description,
+                  essential,
+                  match_names,
+                  launch_bins,
+                  known_paths,
+                  versions| {
+        CatalogSpec {
+            id,
+            name,
+            category,
+            description,
+            essential,
+            match_names,
+            launch_bins,
+            known_paths,
+            versions,
+        }
+    };
 
     vec![
         // Developer
@@ -254,7 +297,7 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             &["wt.exe"],
             &[r"%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"],
         ),
-        spec(
+        spec_v(
             "Microsoft.PowerShell",
             "PowerShell 7",
             "Developer",
@@ -263,6 +306,22 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             &["powershell 7", "powershell-7"],
             &["pwsh.exe"],
             &[r"%ProgramFiles%\PowerShell\7\pwsh.exe"],
+            &[
+                VersionSpec {
+                    id: "Microsoft.PowerShell",
+                    label: "7 (Stable)",
+                    match_names: &["powershell 7", "powershell-7"],
+                    launch_bins: &["pwsh.exe"],
+                    known_paths: &[r"%ProgramFiles%\PowerShell\7\pwsh.exe"],
+                },
+                VersionSpec {
+                    id: "Microsoft.PowerShell.Preview",
+                    label: "7 (Preview)",
+                    match_names: &["powershell 7-preview", "powershell preview"],
+                    launch_bins: &["pwsh.exe"],
+                    known_paths: &[r"%ProgramFiles%\PowerShell\7-preview\pwsh.exe"],
+                },
+            ],
         ),
         spec(
             "GitHub.cli",
@@ -388,25 +447,31 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             &[],
         ),
         // Game Dev (Godot Ecosystem, Engines, Art, Level & Graphics Debuggers)
-        spec(
+        spec_v(
             "GodotEngine.GodotEngine",
             "Godot Engine",
             "Game Dev",
-            "Open-source 2D & 3D cross-platform game engine (GDScript)",
+            "Open-source 2D & 3D cross-platform game engine (GDScript or .NET / C#)",
             false,
             &["godot engine"],
             &["Godot.exe", "godot.exe"],
             &[r"%LOCALAPPDATA%\Microsoft\WinGet\Links\godot.exe"],
-        ),
-        spec(
-            "GodotEngine.GodotEngine.Mono",
-            "Godot Engine (.NET / C#)",
-            "Game Dev",
-            "Godot Engine edition with C# and .NET scripting support",
-            false,
-            &["godot engine (mono)", "godot engine .net"],
-            &["Godot_mono.exe", "godot_mono.exe"],
-            &[],
+            &[
+                VersionSpec {
+                    id: "GodotEngine.GodotEngine",
+                    label: "4 (Standard)",
+                    match_names: &["godot engine"],
+                    launch_bins: &["Godot.exe", "godot.exe"],
+                    known_paths: &[r"%LOCALAPPDATA%\Microsoft\WinGet\Links\godot.exe"],
+                },
+                VersionSpec {
+                    id: "GodotEngine.GodotEngine.Mono",
+                    label: "4 (.NET / C#)",
+                    match_names: &["godot engine (mono)", "godot engine .net"],
+                    launch_bins: &["Godot_mono.exe", "godot_mono.exe"],
+                    known_paths: &[],
+                },
+            ],
         ),
         spec(
             "GodotLauncher.Launcher",
@@ -569,45 +634,118 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             &[],
             &[r"%USERPROFILE%\.cargo\bin\rustup.exe"],
         ),
-        spec(
+        spec_v(
             "OpenJS.NodeJS.LTS",
-            "Node.js LTS",
+            "Node.js",
             "Runtimes",
             "JavaScript runtime & npm package manager",
             false,
             &["node.js"],
             &[],
             &[r"%ProgramFiles%\nodejs\node.exe"],
+            &[
+                VersionSpec {
+                    id: "OpenJS.NodeJS.LTS",
+                    label: "LTS",
+                    match_names: &["node.js"],
+                    launch_bins: &[],
+                    known_paths: &[r"%ProgramFiles%\nodejs\node.exe"],
+                },
+                VersionSpec {
+                    id: "OpenJS.NodeJS",
+                    label: "Current",
+                    match_names: &["node.js"],
+                    launch_bins: &[],
+                    known_paths: &[r"%ProgramFiles%\nodejs\node.exe"],
+                },
+            ],
         ),
-        spec(
+        spec_v(
             "Python.Python.3.13",
-            "Python 3.13",
+            "Python",
             "Runtimes",
-            "Latest Python interpreter & pip",
+            "Python interpreter & pip package manager",
             false,
-            &["python 3.13"],
+            &["python 3."],
             &[],
             &[],
+            &[
+                VersionSpec {
+                    id: "Python.Python.3.14",
+                    label: "3.14",
+                    match_names: &["python 3.14"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "Python.Python.3.13",
+                    label: "3.13",
+                    match_names: &["python 3.13"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "Python.Python.3.12",
+                    label: "3.12 (LTS)",
+                    match_names: &["python 3.12"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "Python.Python.3.11",
+                    label: "3.11",
+                    match_names: &["python 3.11"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+            ],
         ),
-        spec(
-            "Python.Python.3.12",
-            "Python 3.12",
+        spec_v(
+            "EclipseAdoptium.Temurin.25.JDK",
+            "Eclipse Temurin JDK",
             "Runtimes",
-            "Python 3.12 LTS interpreter & pip",
+            "Eclipse Adoptium OpenJDK LTS distributions",
             false,
-            &["python 3.12"],
+            &["temurin jdk", "adoptium jdk"],
             &[],
             &[],
-        ),
-        spec(
-            "EclipseAdoptium.Temurin.21.JDK",
-            "Temurin JDK 21",
-            "Runtimes",
-            "OpenJDK 21 LTS distribution",
-            false,
-            &["temurin jdk 21", "adoptium jdk 21"],
-            &[],
-            &[],
+            &[
+                VersionSpec {
+                    id: "EclipseAdoptium.Temurin.25.JDK",
+                    label: "JDK 25 (Latest LTS)",
+                    match_names: &["temurin jdk 25", "adoptium jdk 25"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "EclipseAdoptium.Temurin.21.JDK",
+                    label: "JDK 21 (LTS)",
+                    match_names: &["temurin jdk 21", "adoptium jdk 21"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "EclipseAdoptium.Temurin.17.JDK",
+                    label: "JDK 17 (LTS)",
+                    match_names: &["temurin jdk 17", "adoptium jdk 17"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "EclipseAdoptium.Temurin.11.JDK",
+                    label: "JDK 11 (LTS)",
+                    match_names: &["temurin jdk 11", "adoptium jdk 11"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "EclipseAdoptium.Temurin.8.JDK",
+                    label: "JDK 8 (LTS)",
+                    match_names: &["temurin jdk 8", "adoptium jdk 8", "temurin jdk 8u"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+            ],
         ),
         spec(
             "GoLang.Go",
@@ -619,51 +757,73 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             &[],
             &[r"%ProgramFiles%\Go\bin\go.exe"],
         ),
-        spec(
+        spec_v(
             "Microsoft.DotNet.SDK.9",
-            ".NET 9 SDK",
+            ".NET SDK",
             "Runtimes",
-            "Microsoft .NET 9 runtime and SDK",
+            "Microsoft .NET runtime and SDK (used by C# & Godot .NET)",
             false,
-            &[".net sdk 9", "microsoft .net sdk 9"],
+            &[".net sdk", "microsoft .net sdk"],
             &[],
             &[],
+            &[
+                VersionSpec {
+                    id: "Microsoft.DotNet.SDK.10",
+                    label: ".NET 10 SDK",
+                    match_names: &[".net sdk 10", "microsoft .net sdk 10"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "Microsoft.DotNet.SDK.9",
+                    label: ".NET 9 SDK",
+                    match_names: &[".net sdk 9", "microsoft .net sdk 9"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "Microsoft.DotNet.SDK.8",
+                    label: ".NET 8 SDK (LTS)",
+                    match_names: &[".net sdk 8", "microsoft .net sdk 8"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+            ],
         ),
-        spec(
-            "Microsoft.DotNet.SDK.8",
-            ".NET 8 SDK (LTS)",
-            "Runtimes",
-            "Long-term support .NET 8 SDK used by Godot .NET & C# tooling",
-            false,
-            &[".net sdk 8", "microsoft .net sdk 8"],
-            &[],
-            &[],
-        ),
-        spec(
+        spec_v(
             "Microsoft.VCRedist.2015+.x64",
-            "Visual C++ 2015–2022 (x64)",
+            "Visual C++ 2015–2022",
             "Runtimes",
             "Essential C++ runtime libraries for apps & games",
             true,
             &[
-                "visual c++ 2015-2022 redistributable (x64)",
-                "visual c++ v14 redistributable (x64)",
+                "visual c++ 2015-2022 redistributable",
+                "visual c++ v14 redistributable",
             ],
             &[],
             &[],
-        ),
-        spec(
-            "Microsoft.VCRedist.2015+.x86",
-            "Visual C++ 2015–2022 (x86)",
-            "Runtimes",
-            "32-bit Visual C++ runtime libraries",
-            false,
             &[
-                "visual c++ 2015-2022 redistributable (x86)",
-                "visual c++ v14 redistributable (x86)",
+                VersionSpec {
+                    id: "Microsoft.VCRedist.2015+.x64",
+                    label: "x64 (64-bit)",
+                    match_names: &[
+                        "visual c++ 2015-2022 redistributable (x64)",
+                        "visual c++ v14 redistributable (x64)",
+                    ],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "Microsoft.VCRedist.2015+.x86",
+                    label: "x86 (32-bit)",
+                    match_names: &[
+                        "visual c++ 2015-2022 redistributable (x86)",
+                        "visual c++ v14 redistributable (x86)",
+                    ],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
             ],
-            &[],
-            &[],
         ),
         // Utilities & Companion Drivers
         spec(
@@ -742,6 +902,32 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             ],
             &[],
             &[],
+        ),
+        spec(
+            "Google.PlatformTools",
+            "Android Platform Tools (ADB)",
+            "Utilities",
+            "Official Android Debug Bridge (ADB) & Fastboot tools (used by Phone Link)",
+            false,
+            &["platform-tools", "android platform tools", "adb"],
+            &["adb.exe"],
+            &[
+                r"%LOCALAPPDATA%\com.corewatch.rust.dashboard\tools\platform-tools\adb.exe",
+                r"%USERPROFILE%\scoop\shims\adb.exe",
+            ],
+        ),
+        spec(
+            "Genymobile.scrcpy",
+            "scrcpy (Android Mirror)",
+            "Utilities",
+            "Low-latency USB & Wi-Fi Android screen mirroring (used by Phone Link)",
+            false,
+            &["scrcpy"],
+            &["scrcpy.exe"],
+            &[
+                r"%LOCALAPPDATA%\com.corewatch.rust.dashboard\tools\scrcpy\scrcpy.exe",
+                r"%USERPROFILE%\scoop\shims\scrcpy.exe",
+            ],
         ),
         spec(
             "Bitwarden.Bitwarden",
@@ -935,6 +1121,19 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             &[r"%ProgramFiles%\obs-studio\bin\64bit\obs64.exe"],
         ),
         spec(
+            "Gyan.FFmpeg",
+            "FFmpeg",
+            "Media",
+            "Open-source audio/video transcoder & hardware encoder (required by Creator Studio)",
+            false,
+            &["ffmpeg"],
+            &["ffmpeg.exe"],
+            &[
+                r"%ProgramFiles%\FFmpeg\bin\ffmpeg.exe",
+                r"%USERPROFILE%\scoop\shims\ffmpeg.exe",
+            ],
+        ),
+        spec(
             "GIMP.GIMP",
             "GIMP",
             "Media",
@@ -1027,6 +1226,23 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             &["Playnite.DesktopApp.exe"],
             &[r"%LOCALAPPDATA%\Playnite\Playnite.DesktopApp.exe"],
         ),
+        spec(
+            "AntiMicroX.antimicrox",
+            "AntiMicroX",
+            "Gaming",
+            "Open-source gamepad-to-keyboard & mouse mapper (Minecraft & non-controller games)",
+            false,
+            &["antimicrox"],
+            &["antimicrox.exe"],
+            &[
+                r"%ProgramFiles%\AntiMicroX\bin\antimicrox.exe",
+                r"%ProgramFiles%\AntiMicroX\antimicrox.exe",
+                r"%ProgramFiles(x86)%\AntiMicroX\bin\antimicrox.exe",
+                r"%ProgramFiles(x86)%\AntiMicroX\antimicrox.exe",
+                r"%LocalAppData%\Programs\AntiMicroX\bin\antimicrox.exe",
+                r"%LocalAppData%\Programs\AntiMicroX\antimicrox.exe",
+            ],
+        ),
     ]
 }
 
@@ -1040,26 +1256,76 @@ pub fn catalog() -> Vec<CatalogApp> {
     let mut items: Vec<CatalogApp> = specs
         .into_iter()
         .map(|s| {
-            let matched = installed_list.iter().find(|inst| {
-                let low = inst.name.to_ascii_lowercase();
-                spec_matches_name(&s, &low)
-            });
-
-            let known_hit = s.known_paths.iter().find_map(|tpl| expand_known_path(tpl));
-            let path_hit = if !s.launch_bins.is_empty() {
-                s.launch_bins
-                    .iter()
-                    .find_map(|b| find_in_path(b, &path_dirs))
-            } else {
-                None
+            let resolve = |match_names: &[&str], launch_bins: &[&str], known_paths: &[&str]| {
+                let matched = installed_list.iter().find(|inst| {
+                    let low = inst.name.to_ascii_lowercase();
+                    names_match(match_names, &low)
+                });
+                let known_hit = known_paths.iter().find_map(|tpl| expand_known_path(tpl));
+                let path_hit = if !launch_bins.is_empty() {
+                    launch_bins.iter().find_map(|b| find_in_path(b, &path_dirs))
+                } else {
+                    None
+                };
+                let installed = matched.is_some() || known_hit.is_some() || path_hit.is_some();
+                let installed_version =
+                    matched.map(|m| m.version.clone()).filter(|v| !v.is_empty());
+                let installed_app_id = matched.map(|m| m.id.clone());
+                let install_loc = matched.map(|m| m.install_location.as_str()).unwrap_or("");
+                let launch_target = if !install_loc.is_empty() {
+                    find_exe_in_dir(install_loc, launch_bins)
+                        .or_else(|| known_hit.clone())
+                        .or_else(|| path_hit.clone())
+                        .map(|p| p.to_string_lossy().into_owned())
+                } else {
+                    known_hit
+                        .or(path_hit)
+                        .map(|p| p.to_string_lossy().into_owned())
+                };
+                (
+                    installed,
+                    installed_version,
+                    installed_app_id,
+                    launch_target,
+                )
             };
 
-            let installed = matched.is_some() || known_hit.is_some() || path_hit.is_some();
-            let installed_version = matched.map(|m| m.version.clone()).filter(|v| !v.is_empty());
-            let installed_app_id = matched.map(|m| m.id.clone());
+            let versions: Vec<CatalogVersion> = s
+                .versions
+                .iter()
+                .map(|v| {
+                    let (installed, installed_version, installed_app_id, launch_target) =
+                        resolve(v.match_names, v.launch_bins, v.known_paths);
+                    CatalogVersion {
+                        id: v.id,
+                        label: v.label,
+                        installed,
+                        installed_version,
+                        installed_app_id,
+                        launch_target,
+                    }
+                })
+                .collect();
 
-            let install_loc = matched.map(|m| m.install_location.as_str()).unwrap_or("");
-            let launch_target = find_spec_launch_target(&s, install_loc, &path_dirs);
+            let (installed, installed_version, installed_app_id, launch_target) =
+                if let Some(first_inst) = versions.iter().find(|v| v.installed) {
+                    (
+                        true,
+                        first_inst.installed_version.clone(),
+                        first_inst.installed_app_id.clone(),
+                        first_inst.launch_target.clone(),
+                    )
+                } else if let Some(first) = versions.first() {
+                    (
+                        first.installed,
+                        first.installed_version.clone(),
+                        first.installed_app_id.clone(),
+                        first.launch_target.clone(),
+                    )
+                } else {
+                    let _ = find_spec_launch_target;
+                    resolve(s.match_names, s.launch_bins, s.known_paths)
+                };
 
             CatalogApp {
                 id: s.id,
@@ -1071,6 +1337,7 @@ pub fn catalog() -> Vec<CatalogApp> {
                 installed_version,
                 installed_app_id,
                 launch_target,
+                versions,
             }
         })
         .collect();
@@ -1427,12 +1694,8 @@ pub fn install_manager(manager: &str) -> Result<String, String> {
     }
 }
 
-pub fn search(query: &str, manager: Option<&str>) -> Result<Vec<SearchResult>, String> {
-    let q = query.trim();
-    if q.is_empty() || q.starts_with('-') {
-        return Err("Enter a valid package name to search.".into());
-    }
-    match manager.unwrap_or("winget") {
+fn search_single_manager(q: &str, mgr: &str) -> Result<Vec<SearchResult>, String> {
+    match mgr {
         "choco" => {
             let out = Command::new(choco_executable())
                 .args(["search", q, "--limit-output"])
@@ -1507,11 +1770,450 @@ pub fn search(query: &str, manager: Option<&str>) -> Result<Vec<SearchResult>, S
     }
 }
 
+pub fn search(query: &str, manager: Option<&str>) -> Result<Vec<SearchResult>, String> {
+    let q = query.trim();
+    if q.is_empty() || q.starts_with('-') {
+        return Err("Enter a valid package name to search.".into());
+    }
+    let mgr = manager.unwrap_or("all");
+    if mgr != "all" {
+        return search_single_manager(q, mgr);
+    }
+    let managers = package_managers();
+    let mut merged = Vec::new();
+    let mut last_err = None;
+    for m in ["winget", "choco", "scoop"] {
+        if !managers.iter().any(|info| info.id == m && info.available) {
+            continue;
+        }
+        match search_single_manager(q, m) {
+            Ok(mut rows) => merged.append(&mut rows),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    if merged.is_empty()
+        && let Some(err) = last_err
+    {
+        return Err(err);
+    }
+    Ok(merged)
+}
+
+fn manager_candidates(id: &str) -> (&str, Option<&'static str>, Option<&'static str>) {
+    match id {
+        // Dev & Terminals
+        "Microsoft.VisualStudioCode" => (id, Some("vscode"), Some("extras/vscode")),
+        "Git.Git" => (id, Some("git"), Some("git")),
+        "Microsoft.WindowsTerminal" => (
+            id,
+            Some("microsoft-windows-terminal"),
+            Some("extras/windows-terminal"),
+        ),
+        "Microsoft.PowerShell" => (id, Some("powershell-core"), Some("pwsh")),
+        "Microsoft.PowerShell.Preview" => (id, Some("powershell-preview"), Some("pwsh-beta")),
+        "GitHub.cli" => (id, Some("gh"), Some("gh")),
+        "GitHub.GitLFS" => (id, Some("git-lfs"), Some("git-lfs")),
+        "GitHub.GitHubDesktop" => (id, Some("github-desktop"), Some("extras/github-desktop")),
+        "Kitware.CMake" => (id, Some("cmake"), Some("cmake")),
+        "Microsoft.VisualStudio.2022.Community" => (id, Some("visualstudio2022community"), None),
+        "JetBrains.Toolbox" => (
+            id,
+            Some("jetbrainstoolbox"),
+            Some("extras/jetbrains-toolbox"),
+        ),
+        "Docker.DockerDesktop" => (id, Some("docker-desktop"), None),
+        "Postman.Postman" => (id, Some("postman"), Some("extras/postman")),
+        "DBeaver.DBeaver.Community" => (id, Some("dbeaver"), Some("extras/dbeaver")),
+        "Neovim.Neovim" => (id, Some("neovim"), Some("neovim")),
+        "BurntSushi.ripgrep.MSVC" => (id, Some("ripgrep"), Some("ripgrep")),
+        "ajeetdsouza.zoxide" => (id, Some("zoxide"), Some("zoxide")),
+        // Game Dev
+        "GodotEngine.GodotEngine" => (id, Some("godot"), Some("extras/godot")),
+        "GodotEngine.GodotEngine.Mono" => (id, Some("godot-mono"), Some("extras/godot-mono")),
+        "GodotLauncher.Launcher" => (id, None, None),
+        "OramaInteractive.Pixelorama" => (id, None, Some("extras/pixelorama")),
+        "RodZill4.MaterialMaker" => (id, None, Some("extras/material-maker")),
+        "Unity.UnityHub" => (id, Some("unity-hub"), Some("extras/unity-hub")),
+        "Love2d.Love2d" => (id, Some("love"), Some("extras/love")),
+        "GDevelop.GDevelop" => (id, Some("gdevelop"), None),
+        "BlenderFoundation.Blender" => (id, Some("blender"), Some("extras/blender")),
+        "JannisX11.Blockbench" => (id, Some("blockbench"), Some("extras/blockbench")),
+        "KDE.Krita" => (id, Some("krita"), Some("extras/krita")),
+        "Inkscape.Inkscape" => (id, Some("inkscape"), Some("extras/inkscape")),
+        "Tiled.Tiled" => (id, Some("tiled"), Some("extras/tiled")),
+        "deepnight.LDtk" => (id, None, Some("extras/ldtk")),
+        "BaldurKarlsson.RenderDoc" => (id, Some("renderdoc"), Some("extras/renderdoc")),
+        "LMMS.LMMS" => (id, Some("lmms"), Some("extras/lmms")),
+        "ItchIo.Itch" => (id, Some("itch"), Some("games/itch")),
+        // Runtimes
+        "Rustlang.Rustup" => (id, Some("rustup.install"), Some("rustup")),
+        "OpenJS.NodeJS" => (id, Some("nodejs"), Some("nodejs")),
+        "OpenJS.NodeJS.LTS" => (id, Some("nodejs-lts"), Some("nodejs-lts")),
+        "Python.Python.3.14" => (id, Some("python314"), Some("python")),
+        "Python.Python.3.13" => (id, Some("python313"), Some("python")),
+        "Python.Python.3.12" => (id, Some("python312"), Some("versions/python312")),
+        "Python.Python.3.11" => (id, Some("python311"), Some("versions/python311")),
+        "EclipseAdoptium.Temurin.25.JDK" => (id, Some("temurin25"), Some("java/temurin25-jdk")),
+        "EclipseAdoptium.Temurin.21.JDK" => (id, Some("temurin21"), Some("java/temurin21-jdk")),
+        "EclipseAdoptium.Temurin.17.JDK" => (id, Some("temurin17"), Some("java/temurin17-jdk")),
+        "EclipseAdoptium.Temurin.11.JDK" => (id, Some("temurin11"), Some("java/temurin11-jdk")),
+        "EclipseAdoptium.Temurin.8.JDK" => (id, Some("temurin8"), Some("java/temurin8-jdk")),
+        "GoLang.Go" => (id, Some("golang"), Some("go")),
+        "Microsoft.DotNet.SDK.10" => (id, Some("dotnet-10.0-sdk"), None),
+        "Microsoft.DotNet.SDK.9" => (id, Some("dotnet-9.0-sdk"), Some("versions/dotnet9-sdk")),
+        "Microsoft.DotNet.SDK.8" => (id, Some("dotnet-8.0-sdk"), Some("versions/dotnet8-sdk")),
+        "Microsoft.VCRedist.2015+.x64" => (id, Some("vcredist140"), Some("extras/vcredist2022")),
+        "Microsoft.VCRedist.2015+.x86" => (id, Some("vcredist140"), None),
+        // Utilities & Drivers
+        "7zip.7zip" => (id, Some("7zip"), Some("7zip")),
+        "voidtools.Everything" => (id, Some("everything"), Some("extras/everything")),
+        "Notepad++.Notepad++" => (id, Some("notepadplusplus"), Some("extras/notepadplusplus")),
+        "ShareX.ShareX" => (id, Some("sharex"), Some("extras/sharex")),
+        "Rufus.Rufus" => (id, Some("rufus"), Some("extras/rufus")),
+        "namazso.PawnIO" => (id, None, None),
+        "ViGEm.ViGEmBus" => (id, Some("vigembus"), None),
+        "Google.PlatformTools" => (id, Some("adb"), Some("main/adb")),
+        "Genymobile.scrcpy" => (id, Some("scrcpy"), Some("main/scrcpy")),
+        // Security & Networking / LAN Mesh
+        "Bitwarden.Bitwarden" => (id, Some("bitwarden"), Some("extras/bitwarden")),
+        "KeePassXCTeam.KeePassXC" => (id, Some("keepassxc"), Some("extras/keepassxc")),
+        "Tailscale.Tailscale" => (id, Some("tailscale"), Some("extras/tailscale")),
+        "WireGuard.WireGuard" => (id, Some("wireguard"), None),
+        "WiresharkFoundation.Wireshark" => (id, Some("wireshark"), Some("extras/wireshark")),
+        "WinSCP.WinSCP" => (id, Some("winscp"), Some("extras/winscp")),
+        "PuTTY.PuTTY" => (id, Some("putty"), Some("extras/putty")),
+        "Deskflow.Deskflow" => (id, Some("deskflow"), Some("extras/deskflow")),
+        "RustDesk.RustDesk" => (id, Some("rustdesk"), Some("extras/rustdesk")),
+        "MoonlightGameStreamingProject.Moonlight" => {
+            (id, Some("moonlight-qt"), Some("extras/moonlight"))
+        }
+        "LizardByte.Sunshine" => (id, Some("sunshine"), Some("extras/sunshine")),
+        "AntiMicroX.antimicrox" => (id, Some("antimicrox"), Some("extras/antimicrox")),
+        // Browsers, Media, Comms, Gaming
+        "Mozilla.Firefox" => (id, Some("firefox"), Some("extras/firefox")),
+        "Brave.Brave" => (id, Some("brave"), Some("extras/brave")),
+        "Google.Chrome" => (id, Some("googlechrome"), Some("extras/googlechrome")),
+        "Zen-Team.Zen-Browser" => (id, Some("zen-browser"), Some("extras/zen-browser")),
+        "VideoLAN.VLC" => (id, Some("vlc"), Some("extras/vlc")),
+        "OBSProject.OBSStudio" => (id, Some("obs-studio"), Some("extras/obs-studio")),
+        "Gyan.FFmpeg" => (id, Some("ffmpeg"), Some("main/ffmpeg")),
+        "GIMP.GIMP" => (id, Some("gimp"), Some("extras/gimp")),
+        "Audacity.Audacity" => (id, Some("audacity"), Some("extras/audacity")),
+        "HandBrake.HandBrake" => (id, Some("handbrake"), Some("extras/handbrake")),
+        "dotPDN.PaintDotNet" => (id, Some("paint.net"), Some("extras/paint.net")),
+        "Discord.Discord" => (id, Some("discord"), Some("extras/discord")),
+        "SlackTechnologies.Slack" => (id, Some("slack"), Some("extras/slack")),
+        "Valve.Steam" => (id, Some("steam"), Some("games/steam")),
+        "EpicGames.EpicGamesLauncher" => (
+            id,
+            Some("epicgameslauncher"),
+            Some("games/epic-games-launcher"),
+        ),
+        "Playnite.Playnite" => (id, Some("playnite"), Some("games/playnite")),
+        _ => (id, None, None),
+    }
+}
+
+fn scoop_bucket_installed(pkg: &str) -> bool {
+    let Some((bucket, _)) = pkg.split_once('/') else {
+        return true;
+    };
+    let user_has = std::env::var("USERPROFILE")
+        .ok()
+        .map(|u| PathBuf::from(u).join("scoop").join("buckets").join(bucket))
+        .is_some_and(|p| p.is_dir());
+    let global_has = std::env::var("ProgramData")
+        .ok()
+        .map(|g| PathBuf::from(g).join("scoop").join("buckets").join(bucket))
+        .is_some_and(|p| p.is_dir());
+    user_has || global_has
+}
+
+fn scoop_app_dir_exists(short: &str) -> bool {
+    let user_has = std::env::var("USERPROFILE")
+        .ok()
+        .map(|u| PathBuf::from(u).join("scoop").join("apps").join(short))
+        .is_some_and(|p| p.exists());
+    let global_has = std::env::var("ProgramData")
+        .ok()
+        .map(|g| PathBuf::from(g).join("scoop").join("apps").join(short))
+        .is_some_and(|p| p.exists());
+    user_has || global_has
+}
+
+fn parse_version_parts(raw: &str) -> Vec<u64> {
+    raw.trim()
+        .trim_start_matches(['v', 'V'])
+        .split(['.', '-', '_', '+'])
+        .filter_map(|part| {
+            let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if digits.is_empty() {
+                None
+            } else {
+                digits.parse::<u64>().ok()
+            }
+        })
+        .collect()
+}
+
+fn compare_version_str(a: &str, b: &str) -> std::cmp::Ordering {
+    let pa = parse_version_parts(a);
+    let pb = parse_version_parts(b);
+    let max_len = pa.len().max(pb.len());
+    for i in 0..max_len {
+        let va = pa.get(i).copied().unwrap_or(0);
+        let vb = pb.get(i).copied().unwrap_or(0);
+        match va.cmp(&vb) {
+            std::cmp::Ordering::Equal => continue,
+            ord => return ord,
+        }
+    }
+    std::cmp::Ordering::Equal
+}
+
+fn probe_winget_version(id: &str) -> Option<String> {
+    let out = Command::new(winget_executable())
+        .args([
+            "show",
+            "--id",
+            id,
+            "--exact",
+            "--source",
+            "winget",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let cleaned = strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout));
+    cleaned.lines().find_map(|line| {
+        let t = line.trim();
+        t.strip_prefix("Version:")
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    })
+}
+
+fn probe_choco_version(id: &str) -> Option<String> {
+    let out = Command::new(choco_executable())
+        .args(["search", id, "--exact", "--limit-output"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    stdout.lines().find_map(|line| {
+        let (name, ver) = line.trim().split_once('|')?;
+        if name.trim().eq_ignore_ascii_case(id) && !ver.trim().is_empty() {
+            Some(ver.trim().to_owned())
+        } else {
+            None
+        }
+    })
+}
+
+fn probe_scoop_version(id: &str) -> Option<String> {
+    let short = id.rsplit('/').next().unwrap_or(id);
+    let out = Command::new(scoop_executable())
+        .args(["search", short])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let cleaned = strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout));
+    for line in cleaned.lines() {
+        let cols = split_columns(line.trim());
+        if cols.len() >= 2 && cols[0].eq_ignore_ascii_case(short) {
+            return Some(cols[1].to_owned());
+        }
+    }
+    None
+}
+
+fn run_single_manager_install(mgr: &str, pkg_id: &str) -> std::io::Result<std::process::Output> {
+    match mgr {
+        "choco" => Command::new(choco_executable())
+            .args(["install", pkg_id, "-y", "--no-progress"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output(),
+        "scoop" => Command::new(scoop_executable())
+            .args(["install", pkg_id])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output(),
+        _ => Command::new(winget_executable())
+            .args([
+                "install",
+                "--id",
+                pkg_id,
+                "--exact",
+                "--source",
+                "winget",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+                "--disable-interactivity",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output(),
+    }
+}
+
+pub(crate) fn scoop_output_failed(combined: &str) -> bool {
+    let low = combined.to_ascii_lowercase();
+    low.contains("couldn't find manifest")
+        || low.contains("could not find manifest")
+        || low.contains("no manifest")
+        || low.contains("not installed")
+        || low.contains("doesn't exist")
+        || low.contains("cannot find")
+        || low.contains("still running")
+        || low.contains("aborting")
+        || low.contains("failed")
+        || low.contains("error")
+}
+
+fn manager_rank(mgr: &str) -> u8 {
+    match mgr {
+        "winget" => 0,
+        "choco" => 1,
+        "scoop" => 2,
+        _ => 3,
+    }
+}
+
+fn verify_manager_install(mgr: &str, pkg_id: &str, code: Option<i32>, combined: &str) -> bool {
+    let low = combined.to_ascii_lowercase();
+    match mgr {
+        "scoop" => {
+            let short = pkg_id.rsplit('/').next().unwrap_or(pkg_id);
+            code == Some(0) && !scoop_output_failed(combined) && scoop_app_dir_exists(short)
+        }
+        "choco" => {
+            matches!(code, Some(0) | Some(3010) | Some(1641))
+                && !low.contains("0/1 packages")
+                && !low.contains("not installed")
+        }
+        _ => {
+            // 0 = OK, 3010 = reboot required, -1978335189 (0x8A15002B) = already installed
+            matches!(code, Some(0) | Some(3010) | Some(-1_978_335_189))
+                && !low.contains("no package found")
+                && !low.contains("no applicable installer")
+        }
+    }
+}
+
+fn smart_install_one(raw_id: &str, log_lines: &mut Vec<String>) -> bool {
+    let (wg_id, choco_opt, scoop_opt) = manager_candidates(raw_id);
+    let managers = package_managers();
+    let has_wg = managers.iter().any(|m| m.id == "winget" && m.available);
+    let has_choco = managers.iter().any(|m| m.id == "choco" && m.available);
+    let has_scoop = managers.iter().any(|m| m.id == "scoop" && m.available);
+
+    let short_fallback = raw_id
+        .rsplit('.')
+        .next()
+        .unwrap_or(raw_id)
+        .to_ascii_lowercase();
+
+    let mut candidates: Vec<(&'static str, String, Option<String>)> = Vec::new();
+    if has_wg && let Some(ver) = probe_winget_version(wg_id) {
+        candidates.push(("winget", wg_id.to_owned(), Some(ver)));
+    }
+    if has_choco {
+        let cid = choco_opt.unwrap_or(short_fallback.as_str());
+        if let Some(ver) = probe_choco_version(cid) {
+            candidates.push(("choco", cid.to_owned(), Some(ver)));
+        }
+    }
+    if has_scoop {
+        let sid = scoop_opt.unwrap_or(short_fallback.as_str());
+        if scoop_bucket_installed(sid)
+            && let Some(ver) = probe_scoop_version(sid)
+        {
+            candidates.push(("scoop", sid.to_owned(), Some(ver)));
+        }
+    }
+
+    if candidates.is_empty() {
+        if has_wg {
+            candidates.push(("winget", wg_id.to_owned(), None));
+        }
+        if has_choco && let Some(cid) = choco_opt {
+            candidates.push(("choco", cid.to_owned(), None));
+        }
+        if has_scoop
+            && let Some(sid) = scoop_opt
+            && scoop_bucket_installed(sid)
+        {
+            candidates.push(("scoop", sid.to_owned(), None));
+        }
+        if candidates.is_empty() {
+            candidates.push(("winget", wg_id.to_owned(), None));
+        }
+    }
+
+    candidates.sort_by(|a, b| match (&b.2, &a.2) {
+        (Some(vb), Some(va)) => {
+            compare_version_str(vb, va).then_with(|| manager_rank(a.0).cmp(&manager_rank(b.0)))
+        }
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => manager_rank(a.0).cmp(&manager_rank(b.0)),
+    });
+
+    for (mgr, pkg_id, ver) in candidates {
+        let ver_note = ver.as_deref().map(|v| format!(" v{v}")).unwrap_or_default();
+        match run_single_manager_install(mgr, &pkg_id) {
+            Ok(res) => {
+                let stdout_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stdout));
+                let stderr_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stderr));
+                let combined = format!("{stdout_clean}\n{stderr_clean}");
+                if verify_manager_install(mgr, &pkg_id, res.status.code(), &combined) {
+                    let tail = stdout_clean
+                        .lines()
+                        .map(str::trim)
+                        .rfind(|l| !l.is_empty())
+                        .unwrap_or("Done");
+                    log_lines.push(format!(
+                        "[OK] Installed {pkg_id}{ver_note} via {mgr}: {tail}"
+                    ));
+                    return true;
+                }
+                let detail = combined
+                    .lines()
+                    .map(str::trim)
+                    .rfind(|l| !l.is_empty())
+                    .unwrap_or("Install command failed")
+                    .to_owned();
+                log_lines.push(format!(
+                    "[TRY {mgr}] {pkg_id}{ver_note} failed ({}): {detail}",
+                    res.status
+                ));
+            }
+            Err(e) => {
+                log_lines.push(format!("[ERR {mgr}] {pkg_id}: {e}"));
+            }
+        }
+    }
+    false
+}
+
+pub fn install_curated_app_smart(catalog_id: &str) -> Result<String, String> {
+    install_batch(&[catalog_id.to_owned()], Some("auto"))
+}
+
 pub fn install_batch(ids: &[String], manager: Option<&str>) -> Result<String, String> {
     if ids.is_empty() {
         return Err("Select at least one package to install.".into());
     }
-    let mgr = manager.unwrap_or("winget");
+    let mgr = manager.unwrap_or("auto");
     let mut log_lines = Vec::new();
     let mut succeeded = 0usize;
     for id in ids {
@@ -1520,30 +2222,13 @@ pub fn install_batch(ids: &[String], manager: Option<&str>) -> Result<String, St
             log_lines.push(format!("[SKIP] Invalid package ID: {clean}"));
             continue;
         }
-        let out = match mgr {
-            "choco" => Command::new(choco_executable())
-                .args(["install", clean, "-y", "--no-progress"])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output(),
-            "scoop" => Command::new(scoop_executable())
-                .args(["install", clean])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output(),
-            _ => Command::new(winget_executable())
-                .args([
-                    "install",
-                    "--id",
-                    clean,
-                    "--exact",
-                    "--source",
-                    "winget",
-                    "--accept-package-agreements",
-                    "--accept-source-agreements",
-                    "--disable-interactivity",
-                ])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output(),
-        };
+        if mgr == "auto" {
+            if smart_install_one(clean, &mut log_lines) {
+                succeeded += 1;
+            }
+            continue;
+        }
+        let out = run_single_manager_install(mgr, clean);
         match out {
             Ok(res) if res.status.success() => {
                 succeeded += 1;
@@ -1596,6 +2281,14 @@ pub fn uninstall_app(id: &str, installed_app_id: Option<&str>) -> Result<String,
     if !valid_pkg_id(clean) {
         return Err("Invalid package ID.".into());
     }
+    if let Some(app_id) = installed_app_id.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(entry) = installed_apps::list().into_iter().find(|a| a.id == app_id)
+        && matches!(entry.source.as_str(), "Scoop" | "Chocolatey")
+    {
+        return installed_apps::execute(installed_apps::AppAction::Uninstall {
+            id: app_id.to_owned(),
+        });
+    }
     let out = Command::new(winget_executable())
         .args([
             "uninstall",
@@ -1611,13 +2304,50 @@ pub fn uninstall_app(id: &str, installed_app_id: Option<&str>) -> Result<String,
     if let Ok(res) = out {
         let stdout_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stdout));
         let stderr_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stderr));
-        if res.status.success() {
+        let wg_combined = format!("{stdout_clean}\n{stderr_clean}");
+        if matches!(res.status.code(), Some(0) | Some(3010))
+            && !wg_combined
+                .to_ascii_lowercase()
+                .contains("no installed package found")
+        {
             let tail = stdout_clean
                 .lines()
                 .map(str::trim)
                 .rfind(|l| !l.is_empty())
                 .unwrap_or("Uninstalled");
             return Ok(format!("[OK] Uninstalled {clean} via WinGet: {tail}"));
+        }
+        let (_, choco_opt, scoop_opt) = manager_candidates(clean);
+        if let Some(cid) = choco_opt
+            && choco_executable().is_file()
+            && let Ok(ch_out) = Command::new(choco_executable())
+                .args(["uninstall", cid, "-y", "-x", "--no-progress"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            && ch_out.status.success()
+        {
+            return Ok(format!("[OK] Uninstalled {clean} via Chocolatey ({cid})."));
+        }
+        if let Some(sid) = scoop_opt
+            && scoop_executable().is_file()
+        {
+            let short = sid.rsplit('/').next().unwrap_or(sid);
+            if scoop_app_dir_exists(short)
+                && let Ok(sc_out) =
+                    installed_apps::run_scoop_via_win_powershell(&["uninstall", short])
+            {
+                let sc_combined = format!(
+                    "{}\n{}",
+                    strip_ansi_and_progress(&String::from_utf8_lossy(&sc_out.stdout)),
+                    strip_ansi_and_progress(&String::from_utf8_lossy(&sc_out.stderr))
+                );
+                if sc_out.status.success()
+                    && !scoop_output_failed(&sc_combined)
+                    && !scoop_app_dir_exists(short)
+                {
+                    return Ok(format!("[OK] Uninstalled {clean} via Scoop ({short})."));
+                }
+            }
         }
         if let Some(app_id) = installed_app_id.map(str::trim).filter(|s| !s.is_empty())
             && let Ok(msg) = installed_apps::execute(installed_apps::AppAction::Uninstall {
@@ -1626,7 +2356,7 @@ pub fn uninstall_app(id: &str, installed_app_id: Option<&str>) -> Result<String,
         {
             return Ok(msg);
         }
-        let detail = format!("{stdout_clean}\n{stderr_clean}")
+        let detail = wg_combined
             .lines()
             .map(str::trim)
             .rfind(|l| !l.is_empty())
@@ -1655,6 +2385,9 @@ mod tests {
         for item in &items {
             assert!(valid_pkg_id(item.id), "invalid WinGet id: {}", item.id);
             assert!(seen.insert(item.id), "duplicate WinGet id: {}", item.id);
+            for v in &item.versions {
+                assert!(valid_pkg_id(v.id), "invalid version WinGet id: {}", v.id);
+            }
         }
         for expected in [
             "GodotEngine.GodotEngine",
@@ -1666,9 +2399,13 @@ mod tests {
             "Tiled.Tiled",
             "BaldurKarlsson.RenderDoc",
             "ViGEm.ViGEmBus",
+            "EclipseAdoptium.Temurin.25.JDK",
+            "EclipseAdoptium.Temurin.21.JDK",
         ] {
             assert!(
-                seen.contains(expected),
+                items
+                    .iter()
+                    .any(|c| c.id == expected || c.versions.iter().any(|v| v.id == expected)),
                 "missing expected package: {expected}"
             );
         }
@@ -1687,5 +2424,50 @@ mod tests {
                 "competitor should be removed: {removed}"
             );
         }
+    }
+
+    #[test]
+    fn compares_versions_and_maps_multi_manager_ids() {
+        assert_eq!(
+            compare_version_str("1.4.0", "1.3.9"),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            compare_version_str("v2.10.1", "2.9.99"),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            compare_version_str("1.2.0", "1.2"),
+            std::cmp::Ordering::Equal
+        );
+        let (_, choco, scoop) = manager_candidates("RustDesk.RustDesk");
+        assert_eq!(choco, Some("rustdesk"));
+        assert_eq!(scoop, Some("extras/rustdesk"));
+    }
+
+    #[test]
+    fn detects_scoop_false_zero_errors() {
+        assert!(scoop_output_failed(
+            "Couldn't find manifest for 'deskflow' from 'extras' bucket."
+        ));
+        assert!(scoop_output_failed(
+            "ERROR The following instances of \"pwsh\" are still running."
+        ));
+        assert!(!scoop_output_failed(
+            "'deskflow' (1.21.0) was installed successfully!"
+        ));
+        assert!(verify_manager_install(
+            "choco",
+            "rustdesk",
+            Some(0),
+            "rustdesk v1.4.0 installed"
+        ));
+        assert!(!verify_manager_install(
+            "winget",
+            "Foo.Bar",
+            Some(0),
+            "No package found matching input criteria."
+        ));
+        assert!(scoop_bucket_installed("pwsh"));
     }
 }

@@ -34,6 +34,15 @@ pub struct PathEntryAudit {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DefenderThreat {
+    pub name: String,
+    pub process: String,
+    pub time: String,
+    pub action_success: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SecurityPosture {
     pub is_admin: bool,
     pub checks: Vec<PostureCheck>,
@@ -45,6 +54,8 @@ pub struct SecurityPosture {
     pub proxy_server: String,
     pub path_entries: Vec<String>,
     pub path_audit: Vec<PathEntryAudit>,
+    pub defender_exclusions: Vec<String>,
+    pub defender_threats: Vec<DefenderThreat>,
     pub temp_bloat_bytes: u64,
     pub temp_file_count: usize,
     pub score: u8,
@@ -495,6 +506,8 @@ pub fn audit() -> SecurityPosture {
     ];
     let (anti_cheat_ready, anti_cheat_summary) = evaluate_anti_cheat_readiness(&anti_cheat_checks);
 
+    let (defender_exclusions, defender_threats) = read_defender_exclusions_and_threats();
+
     SecurityPosture {
         is_admin: native::elevated(),
         checks,
@@ -506,10 +519,83 @@ pub fn audit() -> SecurityPosture {
         proxy_server,
         path_entries,
         path_audit,
+        defender_exclusions,
+        defender_threats,
         temp_bloat_bytes,
         temp_file_count,
         score: score.clamp(0, 100) as u8,
     }
+}
+
+fn read_defender_exclusions_and_threats() -> (Vec<String>, Vec<DefenderThreat>) {
+    let mut exclusions = Vec::new();
+    let mut threats = Vec::new();
+    let Ok(conn) = wmi::WMIConnection::with_namespace_path(r"ROOT\Microsoft\Windows\Defender")
+    else {
+        return (exclusions, threats);
+    };
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct PrefRow {
+        exclusion_path: Option<Vec<String>>,
+        exclusion_process: Option<Vec<String>>,
+    }
+    if let Ok(rows) =
+        conn.raw_query::<PrefRow>("SELECT ExclusionPath, ExclusionProcess FROM MSFT_MpPreference")
+    {
+        for r in rows {
+            for p in r.exclusion_path.into_iter().flatten() {
+                if !p.trim().is_empty() {
+                    exclusions.push(format!("Path: {p}"));
+                }
+            }
+            for p in r.exclusion_process.into_iter().flatten() {
+                if !p.trim().is_empty() {
+                    exclusions.push(format!("Process: {p}"));
+                }
+            }
+        }
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct ThreatRow {
+        process_name: Option<String>,
+        initial_detection_time: Option<String>,
+        action_success: Option<bool>,
+        resources: Option<Vec<String>>,
+    }
+    if let Ok(rows) = conn.raw_query::<ThreatRow>(
+        "SELECT ProcessName, InitialDetectionTime, ActionSuccess, Resources FROM MSFT_MpThreatDetection",
+    ) {
+        for r in rows.into_iter().take(15) {
+            let name = r
+                .resources
+                .and_then(|v| v.into_iter().next())
+                .unwrap_or_else(|| "Detected Threat".into());
+            let time = r
+                .initial_detection_time
+                .as_deref()
+                .and_then(|s| s.get(..14))
+                .map(|s| {
+                    format!(
+                        "{}-{}-{} {}:{}",
+                        &s[0..4],
+                        &s[4..6],
+                        &s[6..8],
+                        &s[8..10],
+                        &s[10..12]
+                    )
+                })
+                .unwrap_or_default();
+            threats.push(DefenderThreat {
+                name,
+                process: r.process_name.unwrap_or_default(),
+                time,
+                action_success: r.action_success.unwrap_or(true),
+            });
+        }
+    }
+    (exclusions, threats)
 }
 
 fn measure_temp_bloat() -> (u64, usize) {

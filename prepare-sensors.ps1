@@ -30,7 +30,7 @@ if (-not $source) {
 }
 
 $destination = if ($Release) { Join-Path $PSScriptRoot 'target\release\sensors' }
-               else { Join-Path $PSScriptRoot 'bin\sensors' }
+            else { Join-Path $PSScriptRoot 'bin\sensors' }
 
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
 if ([System.IO.Path]::GetFullPath($source).TrimEnd('\') -ieq [System.IO.Path]::GetFullPath($destination).TrimEnd('\')) {

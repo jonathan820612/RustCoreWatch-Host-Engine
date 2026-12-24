@@ -195,6 +195,7 @@ impl AlertsEngine {
                 unread_count: 0,
                 muted: false,
             });
+        ensure_toast_aumid_registered();
         let initial_unread = store.unread_count;
         let initial_enabled = !store.muted && store.rules.iter().any(|r| r.enabled);
         let next_event_id = store.history.iter().map(|e| e.id).max().unwrap_or(0) + 1;
@@ -858,28 +859,53 @@ fn escape_xml(input: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-fn send_windows_toast(title: &str, body: &str) {
-    static LAST_TOAST: std::sync::OnceLock<Mutex<Option<std::time::Instant>>> =
-        std::sync::OnceLock::new();
-    let gate = LAST_TOAST.get_or_init(|| Mutex::new(None));
-    {
-        let mut last = gate.lock().unwrap_or_else(|e| e.into_inner());
-        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(5)) {
-            return;
+fn ensure_toast_aumid_registered() {
+    static REGISTERED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    REGISTERED.get_or_init(|| {
+        let icon_path = std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .map(|p| p.join("CoreWatch").join("toast-icon.png"));
+        let icon_uri = icon_path.and_then(|path| {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            const ICON_BYTES: &[u8] = include_bytes!("../ui/icon-64.png");
+            let needs_write = std::fs::metadata(&path)
+                .map(|m| m.len() != ICON_BYTES.len() as u64)
+                .unwrap_or(true);
+            if needs_write {
+                let _ = std::fs::write(&path, ICON_BYTES);
+            }
+            path.is_file().then(|| path.to_string_lossy().into_owned())
+        });
+        if let Ok((key, _)) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+            .create_subkey(r"Software\Classes\AppUserModelId\com.corewatch.rust.dashboard")
+        {
+            let _ = key.set_value("DisplayName", &"RustCoreWatch");
+            let _ = key.set_value("IconBackgroundColor", &"0");
+            if let Some(uri) = icon_uri {
+                let _ = key.set_value("IconUri", &uri);
+            }
         }
-        *last = Some(std::time::Instant::now());
-    }
+    });
+}
+
+fn spawn_windows_toast(title: &str, body: &str, audio_src: Option<&str>) {
+    ensure_toast_aumid_registered();
     let Ok(sysdir) = crate::network::system_directory() else {
         return;
     };
     let ps = sysdir.join(r"WindowsPowerShell\v1.0\powershell.exe");
     let t = escape_xml(title).replace('\'', "''");
     let b = escape_xml(body).replace('\'', "''");
+    let audio_xml = audio_src
+        .map(|src| format!("<audio src=\"{}\"/>", escape_xml(src).replace('\'', "''")))
+        .unwrap_or_default();
     let script = format!(
         "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
          [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; \
          $xml = New-Object Windows.Data.Xml.Dom.XmlDocument; \
-         $xml.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>{t}</text><text>{b}</text></binding></visual></toast>'); \
+         $xml.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>{t}</text><text>{b}</text></binding></visual>{audio_xml}</toast>'); \
          $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); \
          [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('com.corewatch.rust.dashboard').Show($toast)"
     );
@@ -891,6 +917,34 @@ fn send_windows_toast(title: &str, body: &str) {
                 .creation_flags(CREATE_NO_WINDOW)
                 .output();
         });
+}
+
+fn send_windows_toast(title: &str, body: &str) {
+    static LAST_TOAST: std::sync::OnceLock<Mutex<Option<std::time::Instant>>> =
+        std::sync::OnceLock::new();
+    let gate = LAST_TOAST.get_or_init(|| Mutex::new(None));
+    {
+        let mut last = gate.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(5)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    spawn_windows_toast(title, body, None);
+}
+
+pub fn send_windows_chat_toast(title: &str, body: &str) {
+    static LAST_CHAT_TOAST: std::sync::OnceLock<Mutex<Option<std::time::Instant>>> =
+        std::sync::OnceLock::new();
+    let gate = LAST_CHAT_TOAST.get_or_init(|| Mutex::new(None));
+    {
+        let mut last = gate.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    spawn_windows_toast(title, body, Some("ms-winsoundevent:Notification.IM"));
 }
 
 #[cfg(test)]

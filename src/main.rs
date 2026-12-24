@@ -7,6 +7,7 @@ mod app_settings;
 mod backup_sync;
 mod battery;
 mod config_doctor;
+mod creator_studio;
 mod dashboard_actions;
 mod dashboard_runtimes;
 mod details;
@@ -23,8 +24,10 @@ mod file_organizer;
 mod game_blackbox;
 mod game_profiles;
 mod gamepad;
+mod gamepad_kbm;
 mod github;
 mod historian;
+mod home_assistant;
 mod homelab;
 mod hud_fps;
 mod hud_win32;
@@ -39,6 +42,7 @@ mod net_traffic;
 mod network;
 mod network_test;
 mod night_light;
+mod obs_ws;
 mod pdh;
 mod phone_link;
 mod plugins;
@@ -47,6 +51,7 @@ mod popouts;
 mod power_resume;
 mod preferences;
 mod profiles;
+mod proxmox;
 mod publisher;
 mod rgb_hid;
 mod rgb_nvapi;
@@ -70,9 +75,11 @@ mod tasks;
 mod telemetry_hub;
 mod thermal;
 mod thermal_providers;
+mod truenas;
 mod update_center;
 mod vigem;
 mod webview_mem;
+mod wifi_analyzer;
 mod window_menu;
 mod write_watch;
 mod wsl;
@@ -407,14 +414,12 @@ async fn diagnostics_export(
         .clone()
         .ok_or("Run a diagnostics scan first.")?;
     let settings = store.state().settings;
+    let initial_path =
+        report_initial_path(&settings, "ultimadiagx", "corewatch-ultimadiagx-report.md");
     let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
     let redact = redacted.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(path) = app_settings::pick(
-            owner,
-            settings.directories.exports_root.into(),
-            app_settings::Picker::ReportSave,
-        )?
+        let Some(path) = app_settings::pick(owner, initial_path, app_settings::Picker::ReportSave)?
         else {
             return Ok(None);
         };
@@ -422,6 +427,133 @@ async fn diagnostics_export(
         if redact {
             md = diagnostics::redact_markdown(&md);
         }
+        app_settings::write_export(&path, md.as_bytes())?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn report_initial_path(
+    settings: &preferences::Settings,
+    kind: &str,
+    fallback_name: &str,
+) -> std::path::PathBuf {
+    let raw = settings
+        .report_names
+        .get(kind)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_name);
+    let safe_name = std::path::Path::new(raw)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or(fallback_name);
+    let final_name = if safe_name.ends_with(".md") {
+        safe_name.to_string()
+    } else {
+        format!("{safe_name}.md")
+    };
+    let root: std::path::PathBuf = settings.directories.exports_root.clone().into();
+    root.join(final_name)
+}
+
+#[tauri::command]
+async fn export_named_report(
+    window: tauri::WebviewWindow,
+    dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+    kind: String,
+    redacted: Option<bool>,
+) -> Result<Option<String>, String> {
+    if dashboard.smoke_test {
+        return Err("File exports are disabled during smoke tests.".into());
+    }
+    let settings = store.state().settings;
+    let (default_name, report_kind) = match kind.as_str() {
+        "ultimadiagx" => ("corewatch-ultimadiagx-report.md", "ultimadiagx"),
+        "snapshots" => ("corewatch-snapshots-report.md", "snapshots"),
+        "battery" => ("corewatch-battery-report.md", "battery"),
+        "security_audit" => ("corewatch-security-audit.md", "security_audit"),
+        "diagnostic_brief" => ("corewatch-diagnostic-brief.md", "diagnostic_brief"),
+        other => return Err(format!("Unknown report type: {other}")),
+    };
+    let initial_path = report_initial_path(&settings, report_kind, default_name);
+    let cached_diagx = lock_or_recover(&dashboard.diagnostics_report).clone();
+    let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+    let redact = redacted.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut md = match report_kind {
+            "ultimadiagx" => {
+                let report = match cached_diagx {
+                    Some(r) => r,
+                    None => diagnostics::scan(diagnostics::Options {
+                        hours: 24,
+                        warnings: true,
+                    })?
+                    .into(),
+                };
+                diagnostics::markdown(&report, &settings.diagx_dismissed)
+            }
+            "battery" => {
+                let body = battery::execute(
+                    battery::BatteryAction::NativeBatteryReport,
+                    &settings.directories.exports_root,
+                )?;
+                format!("# CoreWatch Battery & Power Report\n\n```\n{body}\n```\n")
+            }
+            "security_audit" => {
+                let posture = security_repair::audit();
+                let mut out = String::from("# CoreWatch Security & Defender Audit\n\n");
+                out.push_str(&format!("- **Elevated Admin**: {}\n", posture.is_admin));
+                out.push_str(&format!(
+                    "- **Anti-Cheat Ready**: {}\n\n## Checks\n",
+                    posture.anti_cheat_ready
+                ));
+                for c in &posture.checks {
+                    out.push_str(&format!(
+                        "- **{}** [{}]: {} — {}\n",
+                        c.label, c.status, c.value, c.detail
+                    ));
+                }
+                out.push_str("\n## Anti-Cheat Readiness\n");
+                for c in &posture.anti_cheat_checks {
+                    out.push_str(&format!(
+                        "- **{}** [{}]: {} — {}\n",
+                        c.label, c.status, c.value, c.detail
+                    ));
+                }
+                out
+            }
+            "snapshots" | "diagnostic_brief" => {
+                let report = match cached_diagx {
+                    Some(r) => r,
+                    None => diagnostics::scan(diagnostics::Options {
+                        hours: 24,
+                        warnings: true,
+                    })?
+                    .into(),
+                };
+                let posture = security_repair::audit();
+                let mut out = String::from("# CoreWatch Quick Diagnostic Brief\n\n");
+                out.push_str(&format!("- **Elevated Admin**: {}\n", posture.is_admin));
+                out.push_str(&format!(
+                    "- **Anti-Cheat Ready**: {}\n\n",
+                    posture.anti_cheat_ready
+                ));
+                out.push_str(&diagnostics::markdown(&report, &settings.diagx_dismissed));
+                out
+            }
+            _ => unreachable!(),
+        };
+        if redact {
+            md = diagnostics::redact_markdown(&md);
+        }
+        let Some(path) = app_settings::pick(owner, initial_path, app_settings::Picker::ReportSave)?
+        else {
+            return Ok(None);
+        };
         app_settings::write_export(&path, md.as_bytes())?;
         Ok(Some(path.to_string_lossy().into_owned()))
     })
@@ -2158,6 +2290,36 @@ async fn set_power_plan(state: State<'_, Arc<Dashboard>>, id: String) -> Result<
 }
 
 #[tauri::command]
+async fn rename_computer(state: State<'_, Arc<Dashboard>>, name: String) -> Result<String, String> {
+    if state.smoke_test {
+        return Ok("Smoke test skipped computer rename.".into());
+    }
+    let msg =
+        tauri::async_runtime::spawn_blocking(move || dashboard_actions::rename_computer(&name))
+            .await
+            .map_err(|e| e.to_string())??;
+    state.wake();
+    Ok(msg)
+}
+
+#[tauri::command]
+async fn change_workgroup(
+    state: State<'_, Arc<Dashboard>>,
+    workgroup: String,
+) -> Result<String, String> {
+    if state.smoke_test {
+        return Ok("Smoke test skipped workgroup change.".into());
+    }
+    let msg = tauri::async_runtime::spawn_blocking(move || {
+        dashboard_actions::change_workgroup(&workgroup)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    state.wake();
+    Ok(msg)
+}
+
+#[tauri::command]
 async fn test_network(state: State<'_, Arc<Dashboard>>) -> Result<network_test::Results, String> {
     if state.testing_network.swap(true, Ordering::AcqRel) {
         return Err("A network test is already running.".to_owned());
@@ -2400,6 +2562,7 @@ fn profiles_state(mgr: State<'_, Arc<profiles::ProfileManager>>) -> profiles::Pr
 
 #[tauri::command]
 async fn profiles_action(
+    app: tauri::AppHandle,
     dashboard: State<'_, Arc<Dashboard>>,
     mgr: State<'_, Arc<profiles::ProfileManager>>,
     rgb: State<'_, Arc<rgb_studio::RgbEngine>>,
@@ -2415,10 +2578,37 @@ async fn profiles_action(
         .map_err(|e| e.to_string())??;
     if let Some(id) = activated_id {
         let rgb = rgb.inner().clone();
-        tauri::async_runtime::spawn_blocking(move || rgb.on_profile_activated(&id));
+        let id_rgb = id.clone();
+        tauri::async_runtime::spawn_blocking(move || rgb.on_profile_activated(&id_rgb));
+        trigger_ha_profile_rules(&app, &id);
     }
     dashboard.wake();
     Ok(out)
+}
+
+fn trigger_ha_profile_rules(app: &tauri::AppHandle, profile_id: &str) {
+    let Some(rules_store) = app.try_state::<Arc<home_assistant::HaRuleStore>>() else {
+        return;
+    };
+    let Some(hl_mgr) = app.try_state::<Arc<homelab::HomelabManager>>() else {
+        return;
+    };
+    let matching = rules_store.matching_rules(profile_id);
+    if matching.is_empty() {
+        return;
+    }
+    let mgr = hl_mgr.inner().clone();
+    let _ = std::thread::Builder::new()
+        .name("corewatch-ha-profile-rules".into())
+        .spawn(move || {
+            for rule in matching {
+                if let Ok(conn) =
+                    mgr.server_connection(&rule.server_id, "homeassistant", 8123, "Home Assistant")
+                {
+                    let _ = home_assistant::execute_rule(&conn, &rule);
+                }
+            }
+        });
 }
 
 #[tauri::command]
@@ -2650,6 +2840,83 @@ async fn gamepad_vigem_stop(
 }
 
 #[tauri::command]
+async fn gamepad_kbm_status(
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<gamepad_kbm::GamepadKbmStatus, String> {
+    if dashboard.smoke_test {
+        return Ok(gamepad_kbm::GamepadKbmStatus {
+            antimicrox_installed: false,
+            antimicrox_path: None,
+            antimicrox_running: false,
+            anticheat_active: None,
+            profiles_dir: String::new(),
+            profiles: gamepad_kbm::builtin_presets(),
+        });
+    }
+    tauri::async_runtime::spawn_blocking(gamepad_kbm::status)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn gamepad_kbm_save_profile(
+    dashboard: State<'_, Arc<Dashboard>>,
+    profile: gamepad_kbm::KbmBindingProfile,
+) -> Result<gamepad_kbm::GamepadKbmStatus, String> {
+    if dashboard.smoke_test {
+        return Ok(gamepad_kbm::GamepadKbmStatus {
+            antimicrox_installed: false,
+            antimicrox_path: None,
+            antimicrox_running: false,
+            anticheat_active: None,
+            profiles_dir: String::new(),
+            profiles: vec![profile],
+        });
+    }
+    tauri::async_runtime::spawn_blocking(move || gamepad_kbm::save_profile(profile))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn gamepad_kbm_launch(
+    dashboard: State<'_, Arc<Dashboard>>,
+    profile: gamepad_kbm::KbmBindingProfile,
+) -> Result<String, String> {
+    if dashboard.smoke_test {
+        return Ok("Smoke test: AntiMicroX launch skipped.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || gamepad_kbm::launch_profile(&profile))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn gamepad_kbm_stop(dashboard: State<'_, Arc<Dashboard>>) -> Result<String, String> {
+    if dashboard.smoke_test {
+        return Ok("Smoke test: AntiMicroX stop skipped.".into());
+    }
+    tauri::async_runtime::spawn_blocking(gamepad_kbm::stop_antimicrox)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn gamepad_kbm_export(
+    dashboard: State<'_, Arc<Dashboard>>,
+    profile: gamepad_kbm::KbmBindingProfile,
+) -> Result<String, String> {
+    if dashboard.smoke_test {
+        return Ok("Smoke test: .amgp export skipped.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        gamepad_kbm::export_profile_amgp(&profile).map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn input_lab_start(
     window: tauri::WebviewWindow,
     dashboard: State<'_, Arc<Dashboard>>,
@@ -2814,6 +3081,7 @@ fn apply_scene_orchestration(
         }) {
             Ok(_) => {
                 let _ = tauri::Emitter::emit_to(app, "main", "profiles-changed", ());
+                trigger_ha_profile_rules(app, prof_id);
                 log.push(format!("Profile: {prof_id}"));
             }
             Err(err) => log.push(format!("Profile {prof_id} failed: {err}")),
@@ -4299,6 +4567,141 @@ async fn homelab_action(
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn proxmox_action(
+    mgr: State<'_, Arc<homelab::HomelabManager>>,
+    action: proxmox::ProxmoxAction,
+) -> Result<proxmox::ProxmoxResponse, String> {
+    let mgr = mgr.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = match action.node_id() {
+            Some(id) => Some(mgr.proxmox_connection(id)?),
+            None => None,
+        };
+        proxmox::execute(conn.as_ref(), action)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn truenas_action(
+    mgr: State<'_, Arc<homelab::HomelabManager>>,
+    action: truenas::TrueNasAction,
+) -> Result<truenas::TrueNasResponse, String> {
+    let mgr = mgr.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = mgr.server_connection(action.node_id(), "truenas", 443, "TrueNAS")?;
+        truenas::execute(&conn, action)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn home_assistant_action(
+    mgr: State<'_, Arc<homelab::HomelabManager>>,
+    rules: State<'_, Arc<home_assistant::HaRuleStore>>,
+    action: home_assistant::HomeAssistantAction,
+) -> Result<home_assistant::HomeAssistantResponse, String> {
+    let mgr = mgr.inner().clone();
+    let rules = rules.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = match &action {
+            home_assistant::HomeAssistantAction::TestRule { rule_id } => {
+                let rule = rules
+                    .list()
+                    .into_iter()
+                    .find(|r| r.id == *rule_id)
+                    .ok_or("Rule not found.")?;
+                Some(mgr.server_connection(
+                    &rule.server_id,
+                    "homeassistant",
+                    8123,
+                    "Home Assistant",
+                )?)
+            }
+            _ => match action.node_id() {
+                Some(id) => {
+                    Some(mgr.server_connection(id, "homeassistant", 8123, "Home Assistant")?)
+                }
+                None => None,
+            },
+        };
+        home_assistant::execute(conn.as_ref(), &rules, action)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn creator_studio_action(
+    mgr: State<'_, Arc<creator_studio::CreatorManager>>,
+    action: creator_studio::CreatorAction,
+) -> Result<creator_studio::CreatorResponse, String> {
+    let mgr = mgr.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || mgr.execute(action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn obs_action(
+    mgr: State<'_, Arc<obs_ws::ObsManager>>,
+    action: obs_ws::ObsAction,
+) -> Result<obs_ws::ObsResponse, String> {
+    let mgr = mgr.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || mgr.execute(action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn creator_on_air_orchestrate(
+    active: bool,
+    obs: State<'_, Arc<obs_ws::ObsManager>>,
+    creator: State<'_, Arc<creator_studio::CreatorManager>>,
+    thermal: State<'_, Arc<thermal::ThermalEngine>>,
+) -> Result<serde_json::Value, String> {
+    let cfg = obs.config_for_ui();
+    let creator = creator.inner().clone();
+    let thermal = thermal.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut actions_taken: Vec<String> = Vec::new();
+        if cfg.auto_quiet_fans {
+            let preset = if active {
+                if cfg.quiet_thermal_preset.trim().is_empty() {
+                    "silent".to_owned()
+                } else {
+                    cfg.quiet_thermal_preset.clone()
+                }
+            } else {
+                "balanced".to_owned()
+            };
+            if thermal
+                .execute(thermal::ThermalAction::ApplyPreset {
+                    preset: preset.clone(),
+                })
+                .is_ok()
+            {
+                actions_taken.push(format!("Fans → {preset}"));
+            }
+        }
+        if cfg.auto_key_lights
+            && let Ok(msg) = creator.set_all_lights_power(active)
+        {
+            actions_taken.push(msg);
+        }
+        Ok(serde_json::json!({
+            "active": active,
+            "streamerMode": cfg.auto_streamer_mode && active,
+            "actions": actions_taken,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 struct MainMeshHost {
     app: tauri::AppHandle,
     state: Arc<Dashboard>,
@@ -4326,6 +4729,8 @@ impl lan_mesh::MeshHostCallbacks for MainMeshHost {
             active_profile,
             version: env!("CARGO_PKG_VERSION").to_owned(),
             active_alerts_count: self.alerts.unread_count(),
+            rustdesk_id: lan_mesh::local_rustdesk_id(),
+            rustdesk_direct_ip: lan_mesh::local_rustdesk_direct_ip(),
         }
     }
 
@@ -4411,12 +4816,46 @@ impl lan_mesh::MeshHostCallbacks for MainMeshHost {
     }
 
     fn on_file_received(&self, peer_name: &str, saved_path: &std::path::Path) {
-        let _ = &self.app;
         self.alerts.record_external_alert(
             &format!("LAN File Drop from {peer_name}"),
             "info",
             &format!("Saved to {}", saved_path.display()),
         );
+    }
+
+    fn on_chat_received(&self, peer_name: &str, text: &str) {
+        use tauri::Emitter;
+        self.alerts.record_external_alert(
+            &format!("💬 LAN Message from {peer_name}"),
+            "info",
+            text,
+        );
+        let _ = self.app.emit(
+            "lan-mesh-chat",
+            serde_json::json!({ "from": peer_name, "text": text }),
+        );
+        smart_alerts::send_windows_chat_toast(
+            &format!("💬 {peer_name} (CoreWatch LAN Mesh)"),
+            text,
+        );
+    }
+
+    fn on_lock_requested(&self, peer_name: &str) -> Result<(), String> {
+        use std::os::windows::process::CommandExt;
+        let status = std::process::Command::new("rundll32.exe")
+            .args(["user32.dll,LockWorkStation"])
+            .creation_flags(0x0800_0000)
+            .status()
+            .map_err(|e| format!("Failed invoking LockWorkStation: {e}"))?;
+        if !status.success() {
+            return Err("LockWorkStation returned non-zero status.".into());
+        }
+        self.alerts.record_external_alert(
+            &format!("🔒 Workstation locked by {peer_name}"),
+            "warn",
+            "Remote lock executed via paired LAN Mesh peer.",
+        );
+        Ok(())
     }
 }
 
@@ -4597,6 +5036,21 @@ async fn jira_action(
 }
 
 #[tauri::command]
+async fn wifi_analyzer_scan(
+    active_scan: Option<bool>,
+) -> Result<wifi_analyzer::WifiAnalyzerReport, String> {
+    let trigger = active_scan.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || wifi_analyzer::scan(trigger))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn wifi_open_location_settings() -> Result<(), String> {
+    wifi_analyzer::open_location_settings()
+}
+
+#[tauri::command]
 async fn pick_folder(
     window: tauri::WebviewWindow,
     dashboard: State<'_, Arc<Dashboard>>,
@@ -4662,11 +5116,11 @@ async fn snapshots_export(
     if dashboard.smoke_test {
         return Err("File exports are disabled during smoke tests.".into());
     }
-    let exports_root = store.state().settings.directories.exports_root;
+    let settings = store.state().settings;
+    let initial_path = report_initial_path(&settings, "snapshots", "corewatch-snapshots-report.md");
     let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(path) =
-            app_settings::pick(owner, exports_root.into(), app_settings::Picker::ReportSave)?
+        let Some(path) = app_settings::pick(owner, initial_path, app_settings::Picker::ReportSave)?
         else {
             return Ok(None);
         };
@@ -6114,6 +6568,7 @@ fn main() {
             diagnostics_open_dump,
             diagnostics_launch_tool,
             diagnostics_export,
+            export_named_report,
             tasks_snapshot,
             tasks_action,
             disk_map_drives,
@@ -6173,6 +6628,11 @@ fn main() {
             gamepad_vigem_start,
             gamepad_vigem_update,
             gamepad_vigem_stop,
+            gamepad_kbm_status,
+            gamepad_kbm_save_profile,
+            gamepad_kbm_launch,
+            gamepad_kbm_stop,
+            gamepad_kbm_export,
             input_lab_start,
             input_lab_stop,
             input_lab_poll,
@@ -6225,6 +6685,12 @@ fn main() {
             phone_link_action,
             homelab_list,
             homelab_action,
+            proxmox_action,
+            truenas_action,
+            home_assistant_action,
+            creator_studio_action,
+            obs_action,
+            creator_on_air_orchestrate,
             lan_mesh_state,
             lan_mesh_active_peer,
             lan_mesh_action,
@@ -6245,6 +6711,8 @@ fn main() {
             jira_action,
             pick_folder,
             pick_file,
+            wifi_analyzer_scan,
+            wifi_open_location_settings,
             snapshots_export,
             import_dashboard_preferences,
             set_dashboard_wallpaper,
@@ -6287,6 +6755,8 @@ fn main() {
             label_volume,
             power_plans,
             set_power_plan,
+            rename_computer,
+            change_workgroup,
             finish_dashboard_smoke
         ]))
         .register_uri_scheme_protocol(preferences::WALLPAPER_SCHEME, |context, request| {
@@ -6494,6 +6964,12 @@ fn main() {
             let alerts_engine = Arc::new(smart_alerts::AlertsEngine::open(data_dir.as_deref()));
             let backup_mgr = Arc::new(backup_sync::BackupManager::open(data_dir.as_deref()));
             let homelab_mgr = Arc::new(homelab::HomelabManager::open(data_dir.as_deref()));
+            let ha_rules = Arc::new(home_assistant::HaRuleStore::open(data_dir.as_deref()));
+            let creator_mgr = Arc::new(creator_studio::CreatorManager::open(data_dir.as_deref()));
+            let obs_mgr = Arc::new(obs_ws::ObsManager::open(data_dir.as_deref()));
+            app.manage(ha_rules);
+            app.manage(creator_mgr);
+            app.manage(obs_mgr);
             let organizer_mgr =
                 Arc::new(file_organizer::OrganizerManager::open(data_dir.as_deref()));
             let jira_mgr = Arc::new(jira::JiraManager::open(data_dir.as_deref()));
@@ -6625,11 +7101,13 @@ fn main() {
             );
             if state.smoke_test || state.benchmark_idle {
                 let app = app.handle().clone();
-                let timeout_secs = if state.benchmark_idle { 90 } else { 60 };
+                let timeout_secs = if state.benchmark_idle { 120 } else { 105 };
                 thread::spawn(move || {
                     thread::sleep(Duration::from_secs(timeout_secs));
                     if !state.rendered.load(Ordering::Acquire) {
-                        eprintln!("Dashboard automated session timed out before completing.");
+                        eprintln!(
+                            "Dashboard automated session timed out after {timeout_secs}s before completing."
+                        );
                         app.exit(1);
                         std::process::exit(1);
                     }

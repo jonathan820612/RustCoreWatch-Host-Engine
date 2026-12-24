@@ -65,6 +65,22 @@ pub enum HomelabAction {
     },
 }
 
+#[derive(Debug, Clone)]
+pub struct ProxmoxConnection {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub token: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ServerConnection {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub token: String,
+}
+
 type ProbeOutcome = (String, bool, Option<u64>, String, Option<serde_json::Value>);
 
 pub struct HomelabManager {
@@ -94,6 +110,64 @@ impl HomelabManager {
         sanitize_for_ui(&self.lock())
     }
 
+    pub fn proxmox_connection(&self, id: &str) -> Result<ProxmoxConnection, String> {
+        let target = self
+            .lock()
+            .iter()
+            .find(|n| n.id == id)
+            .cloned()
+            .ok_or("Proxmox VE server entry not found.")?;
+        if target.protocol != "proxmox" {
+            return Err("Selected homelab node is not configured as a Proxmox VE server.".into());
+        }
+        let host = validate_host(&target.host)?.to_owned();
+        let port = if target.port > 0 { target.port } else { 8006 };
+        let raw_tok = decrypt_node_token(&target).ok_or(
+            "Add a Proxmox API Token (user@pam!tokenid=secret) to this Proxmox VE node to manage VMs & LXCs.",
+        )?;
+        Ok(ProxmoxConnection {
+            name: target.name,
+            host,
+            port,
+            token: normalize_pve_token(&raw_tok).to_owned(),
+        })
+    }
+
+    pub fn server_connection(
+        &self,
+        id: &str,
+        expected_protocol: &str,
+        default_port: u16,
+        label: &str,
+    ) -> Result<ServerConnection, String> {
+        let target = self
+            .lock()
+            .iter()
+            .find(|n| n.id == id)
+            .cloned()
+            .ok_or_else(|| format!("{label} server entry not found."))?;
+        if target.protocol != expected_protocol {
+            return Err(format!(
+                "Selected homelab node is not configured as a {label} server."
+            ));
+        }
+        let host = validate_host(&target.host)?.to_owned();
+        let port = if target.port > 0 {
+            target.port
+        } else {
+            default_port
+        };
+        let raw_tok = decrypt_node_token(&target).ok_or_else(|| {
+            format!("Add a {label} API Token/Key to this node before managing it.")
+        })?;
+        Ok(ServerConnection {
+            name: target.name,
+            host,
+            port,
+            token: raw_tok,
+        })
+    }
+
     fn persist(&self, list: &[HomelabNode]) {
         if let Some(path) = &self.file {
             secrets::write_json_atomic(path, list);
@@ -116,6 +190,8 @@ impl HomelabManager {
                     node.port = match node.protocol.as_str() {
                         "agent" => 9177,
                         "proxmox" => 8006,
+                        "truenas" => 443,
+                        "homeassistant" => 8123,
                         "http" => 80,
                         "https" => 443,
                         "rdp" => 3389,
@@ -304,6 +380,7 @@ impl HomelabManager {
                 let host = validate_host(&node.host)?;
                 let scheme = if node.protocol == "https"
                     || node.protocol == "proxmox"
+                    || (node.protocol == "truenas" && node.port != 80)
                     || node.port == 443
                     || node.port == 8443
                     || node.port == 8006
@@ -513,6 +590,67 @@ fn probe_node(node: &HomelabNode) -> (bool, Option<u64>, String, Option<serde_js
             }
         }
         "proxmox" => probe_proxmox(node),
+        "truenas" => {
+            let port = if node.port > 0 { node.port } else { 443 };
+            let Some(tok) = decrypt_node_token(node) else {
+                let scheme = if port == 80 { "http" } else { "https" };
+                let url = format!("{scheme}://{}:{port}/api/v2.0/core/ping", node.host);
+                return match secrets::http_request("GET", &url, &[], None, 3500, true, 16 * 1024) {
+                    Ok(resp) => (
+                        resp.status < 500,
+                        Some(resp.elapsed_ms),
+                        format!(
+                            "TrueNAS HTTP {} ({} ms) — add API Key for ZFS & App control",
+                            resp.status, resp.elapsed_ms
+                        ),
+                        None,
+                    ),
+                    Err(e) => (false, None, format!("TrueNAS unreachable ({e})"), None),
+                };
+            };
+            let conn = ServerConnection {
+                name: node.name.clone(),
+                host: node.host.clone(),
+                port,
+                token: tok,
+            };
+            crate::truenas::probe_summary(&conn)
+        }
+        "homeassistant" => {
+            let port = if node.port > 0 { node.port } else { 8123 };
+            let Some(tok) = decrypt_node_token(node) else {
+                let scheme = if port == 443 || port == 8443 {
+                    "https"
+                } else {
+                    "http"
+                };
+                let url = format!("{scheme}://{}:{port}/", node.host);
+                return match secrets::http_request("GET", &url, &[], None, 3500, true, 16 * 1024) {
+                    Ok(resp) => (
+                        resp.status < 500,
+                        Some(resp.elapsed_ms),
+                        format!(
+                            "Home Assistant HTTP {} ({} ms) — add Long-Lived Access Token",
+                            resp.status, resp.elapsed_ms
+                        ),
+                        None,
+                    ),
+                    Err(e) => (
+                        false,
+                        None,
+                        format!("Home Assistant unreachable ({e})"),
+                        None,
+                    ),
+                };
+            };
+            let conn = ServerConnection {
+                name: node.name.clone(),
+                host: node.host.clone(),
+                port,
+                token: tok,
+            };
+            crate::home_assistant::probe_summary(&conn)
+        }
         "http" | "https" => {
             let port = if node.port > 0 {
                 node.port

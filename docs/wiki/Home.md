@@ -1,6 +1,6 @@
 # RustCoreWatch Official Wiki
 
-Welcome to the official **RustCoreWatch** documentation & modding wiki (`v2.4.0-beta.3`).  
+Welcome to the official **RustCoreWatch** documentation & modding wiki (`v2.4.0-beta.4`).  
 This wiki mirrors the **exact navigation bar and module layout inside RustCoreWatch** so every button and dropdown menu item has its own dedicated guide.
 
 > [!NOTE]
@@ -72,7 +72,7 @@ This wiki mirrors the **exact navigation bar and module layout inside RustCoreWa
 
 ### Developer, Builds & Release Notes
 - **[🔨 Building, Signing & Verification](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Building-and-Verification)** — Prerequisites, `Build-Beta.ps1`, SHA-256 verification, CLI flags & Low-Memory Mode
-- **[📋 Release Notes](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Release-Notes)** — Full changelog for `v2.4.0-beta.3`, `v2.4.0-beta.2`, `v2.4.0-beta.1`, `v2.3.0-beta.9`, and `v2.2`
+- **[📋 Release Notes](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Release-Notes)** — Full changelog for `v2.4.0-beta.4`, `v2.4.0-beta.3`, `v2.4.0-beta.2`, `v2.4.0-beta.1`, `v2.3.0-beta.9`, and `v2.2`
 - **[🛠️ Modding, Customization & Plugin SDK Guide](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Modding-and-Plugin-SDK)** — Full `plugin.json` schema, `stdin`/`stdout` JSON protocol, PowerShell / Python / Node / Auto-compiled `.rs` / Cargo `.exe` tutorials, Theme & Layout Profiles
 
 ---
