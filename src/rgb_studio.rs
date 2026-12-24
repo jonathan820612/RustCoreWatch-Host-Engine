@@ -302,6 +302,7 @@ pub struct RgbStateSnapshot {
     pub openrgb_exe_path: Option<String>,
     pub win11_lamp_count: usize,
     pub win11_status: String,
+    pub win11_dynamic_lighting_enabled: bool,
     pub devices: Vec<RgbDeviceInfo>,
     pub config: RgbConfig,
     pub presets: Vec<RgbPreset>,
@@ -365,6 +366,9 @@ pub enum RgbAction {
     },
     LaunchOpenrgb,
     OpenDynamicLightingSettings,
+    SetWin11DynamicLighting {
+        enabled: bool,
+    },
     RetryDevice {
         device_id: String,
     },
@@ -1662,6 +1666,7 @@ impl RgbEngine {
             openrgb_exe_path: guard.openrgb_exe_path.clone(),
             win11_lamp_count: guard.win11_devices.len(),
             win11_status: guard.win11_status.clone(),
+            win11_dynamic_lighting_enabled: read_win11_dynamic_lighting_enabled(),
             devices,
             config: guard.config.clone(),
             presets,
@@ -1773,9 +1778,17 @@ impl RgbEngine {
                 let secondary = RgbColor::from_hex(&secondary_hex)
                     .ok_or("Secondary color must be a valid 6-digit hex color.")?;
                 let mut guard = self.lock_inner();
-                guard.config.effect = effect;
-                self.sync_thermal_flag(effect);
-                guard.config.primary_hex = primary.to_hex();
+                let primary_hex_norm = primary.to_hex();
+                let effective_effect = if effect == RgbEffect::ThemeSync
+                    && !primary_hex_norm.eq_ignore_ascii_case(&guard.config.theme_accent_hex)
+                {
+                    RgbEffect::Static
+                } else {
+                    effect
+                };
+                guard.config.effect = effective_effect;
+                self.sync_thermal_flag(effective_effect);
+                guard.config.primary_hex = primary_hex_norm;
                 guard.config.secondary_hex = secondary.to_hex();
                 guard.config.brightness = brightness.min(100);
                 guard.config.speed = speed.min(100);
@@ -1788,7 +1801,7 @@ impl RgbEngine {
                 }
                 guard.message = format!(
                     "Applied {:?} effect at {}% brightness ({}).",
-                    effect,
+                    effective_effect,
                     guard.config.brightness,
                     frame_color.to_hex()
                 );
@@ -2204,6 +2217,20 @@ impl RgbEngine {
                 guard.message = "Opened Windows 11 Dynamic Lighting settings.".into();
                 Ok(self.snapshot_locked(&guard))
             }
+            RgbAction::SetWin11DynamicLighting { enabled } => {
+                if !self.smoke_test {
+                    write_win11_dynamic_lighting_enabled(enabled)?;
+                }
+                let mut guard = self.lock_inner();
+                guard.message = if enabled {
+                    "Enabled Windows 11 Dynamic Lighting (HKCU\\Software\\Microsoft\\Lighting)."
+                        .into()
+                } else {
+                    "Disabled Windows 11 Dynamic Lighting — native USB HID RGB control restored."
+                        .into()
+                };
+                Ok(self.snapshot_locked(&guard))
+            }
             RgbAction::RetryDevice { device_id } => {
                 let apps = if self.smoke_test {
                     Vec::new()
@@ -2340,6 +2367,26 @@ fn smooth_breath_amp(phase: f32) -> f32 {
 fn smooth_pulse_t(phase: f32) -> f32 {
     let wave = ((phase * std::f32::consts::PI).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
     wave * wave * (3.0 - 2.0 * wave)
+}
+
+fn read_win11_dynamic_lighting_enabled() -> bool {
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Lighting")
+        .and_then(|k| k.get_value::<u32, _>("AmbientLightingEnabled"))
+        .map(|v| v != 0)
+        .unwrap_or(false)
+}
+
+fn write_win11_dynamic_lighting_enabled(enabled: bool) -> Result<(), String> {
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let (key, _) = hkcu
+        .create_subkey(r"Software\Microsoft\Lighting")
+        .map_err(|e| format!("Failed opening Windows 11 Lighting registry key: {e}"))?;
+    key.set_value("AmbientLightingEnabled", &u32::from(enabled))
+        .map_err(|e| format!("Failed updating AmbientLightingEnabled: {e}"))?;
+    Ok(())
 }
 
 fn compute_master_color(guard: &RgbInner) -> RgbColor {
@@ -2798,5 +2845,29 @@ mod tests {
         assert_eq!(snap.config.brightness, 0);
         assert_eq!(snap.live_color_hex, "#000000");
         assert!(snap.config.pinned_devices.is_empty());
+    }
+
+    #[test]
+    fn manual_color_change_leaves_theme_sync_mode() {
+        let eng = RgbEngine::open(None, true);
+        let synced = eng
+            .execute(RgbAction::SyncThemeAccent {
+                accent_hex: "#9f7aea".into(),
+            })
+            .unwrap();
+        assert_eq!(synced.config.effect, RgbEffect::ThemeSync);
+
+        let updated = eng
+            .execute(RgbAction::ApplyEffect {
+                effect: RgbEffect::ThemeSync,
+                primary_hex: "#10b981".into(),
+                secondary_hex: "#3182ce".into(),
+                brightness: 100,
+                speed: 50,
+            })
+            .unwrap();
+        assert_eq!(updated.config.effect, RgbEffect::Static);
+        assert_eq!(updated.config.primary_hex, "#10b981");
+        assert_eq!(updated.live_color_hex, "#10b981");
     }
 }

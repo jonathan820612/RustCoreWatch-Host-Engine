@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="dashboard.css">
     <link rel="stylesheet" href="dashboard-preferences.css">
+    <script src="streamer-privacy.js" defer></script>
     <script src="dashboard.js" defer></script>
     <script src="dashboard-network.js" defer></script>
     <script src="dashboard-controls.js" defer></script>
@@ -23,12 +24,12 @@
         <div class="header-left-group" data-tauri-drag-region>
             <button id="corewatch-project" class="icon-square-frame" type="button" aria-label="Open RustCoreWatch on GitHub" title="Open CoreWatch on GitHub (https://github.com/jonathan820612/CoreWatch-Host-Engine)"><img src="icon-64.png" class="header-corner-brand" alt="" draggable="false"></button>
             <span class="header-brand-title" data-tauri-drag-region>RUSTCOREWATCH</span>
-            <button id="header-version" class="rust-version rust-version-btn" type="button" title="Click to check for RustCoreWatch updates" aria-label="RustCoreWatch version — click to check for updates">v2.4.0-beta.3</button>
+            <button id="header-version" class="rust-version rust-version-btn" type="button" title="Click to check for RustCoreWatch updates" aria-label="RustCoreWatch version — click to check for updates">v2.4.0-beta.4</button>
             <button id="btnSidebarToggle" class="tab-btn header-icon-btn" type="button" title="Toggle Navigation Sidebar (Ctrl+B)" aria-label="Toggle Navigation Sidebar" aria-expanded="true">☰</button>
             <button id="btnNavBack" class="tab-btn header-icon-btn cw-hdr-nav-btn" type="button" title="Back (Mouse4 / Alt+←)" aria-label="Navigate Back" disabled>←</button>
             <button id="btnNavForward" class="tab-btn header-icon-btn cw-hdr-nav-btn" type="button" title="Forward (Mouse5 / Alt+→)" aria-label="Navigate Forward" disabled>→</button>
             <span id="hdrBreadcrumb" class="cw-hdr-breadcrumb" data-tauri-drag-region>📟 Dashboard</span>
-            <button id="cmd-palette-toggle" class="tab-btn nav-cmdk-btn header-icon-btn" type="button" title="Quick Command Palette (Ctrl+K)" aria-label="Quick Command Palette">⌘<span class="nav-btn-label"> Ctrl+K</span></button>
+            <button id="cmd-palette-toggle" class="tab-btn nav-cmdk-btn header-icon-btn header-search-pill" type="button" title="Search tools, modules, actions &amp; settings (Ctrl+K)" aria-label="Search tools and settings (Ctrl+K)">🔍 <span class="nav-cmdk-placeholder">Search…</span><kbd class="nav-cmdk-kbd">Ctrl+K</kbd></button>
             <button id="lock-window" class="tab-btn nav-lock-btn header-icon-btn" type="button" aria-label="Cycle window lock mode" aria-pressed="false" title="Window Unlocked — Click to lock position"><span id="lock-window-icon">🔓</span></button>
             <button id="pin" class="tab-btn nav-pin-btn header-icon-btn" type="button" aria-label="Keep CoreWatch on top" aria-pressed="false" title="Keep CoreWatch on top">📌</button>
         </div>
@@ -45,7 +46,7 @@
         <div class="header-right-group">
             <button id="status" type="button" role="status" title="Left-click: Cycle Telemetry (Live → Paused → Off) · Right-click: Choose mode directly">Starting telemetry…</button>
             <button id="btnHeaderAntiCheatSafe" class="tab-btn nav-anticheat-pill" type="button" hidden title="Anti-Cheat Safe Mode active">🛡️<span class="nav-btn-label"> AC Safe</span></button>
-            <button id="hdrMeshPeerPill" class="tab-btn nav-anticheat-pill" type="button" hidden title="Active LAN Mesh Peer interaction">🔗<span class="nav-btn-label"> Peer</span></button>
+            <button id="hdrMeshPeerPill" class="tab-btn nav-anticheat-pill" type="button" hidden data-sensitive="true" title="Active LAN Mesh Peer interaction">🔗<span class="nav-btn-label"> Peer</span></button>
             <button id="btnHeaderModuleHub" class="tab-btn nav-util-btn" type="button" title="Module Hub — Smart Recommendations, Role Bundles, Quick Run &amp; Stack Codes">🧩<span class="nav-btn-label"> Modules</span></button>
             <button id="btnHeaderAlertsBell" class="tab-btn nav-alert-btn" type="button" aria-label="Smart Alerts &amp; Watchdog Rules" title="Smart Alerts &amp; Watchdog Rules">🔔<span id="lblHeaderAlertsCount" class="nav-alert-count" hidden>0</span></button>
             <span class="header-sep" aria-hidden="true"></span>
@@ -812,8 +813,7 @@
                         <div class="mod-card-head">
                             <strong>🎞️ FFmpeg Media Prep Pipeline</strong>
                             <div class="panel-actions">
-                                <span id="cs-ffmpeg-badge" class="diag-pill diag-neutral">Checking…</span>
-                                <button id="cs-ffmpeg-install-btn" class="console-clear-btn btn-accent-action" type="button" hidden>📦 Install FFmpeg</button>
+                                <button id="cs-ffmpeg-install-btn" class="diag-pill diag-neutral appmgr-pill-btn" type="button">FFmpeg: …</button>
                             </div>
                         </div>
                         <form id="cs-ffmpeg-form" class="mod-form">
@@ -1570,6 +1570,19 @@
         <p id="battery-status" class="mod-status" role="status">Ready.</p>
         <div class="mod-scroll">
             <div id="battery-cards" class="mod-grid"></div>
+            <div class="mod-card" style="margin-top:8px;">
+                <div class="mod-card-head">
+                    <strong>⚡ In-App Power Timeouts (Minutes, 0 = Never)</strong>
+                    <button id="battery-apply-timeouts" class="console-clear-btn btn-accent-action" type="button">Apply Timeouts</button>
+                </div>
+                <div class="panel-actions" style="margin-top:6px;">
+                    <label>AC Screen <input id="bat-ac-disp" type="number" min="0" max="600" value="15" class="tab-search-input" style="width:68px;"></label>
+                    <label>AC Sleep <input id="bat-ac-sleep" type="number" min="0" max="600" value="0" class="tab-search-input" style="width:68px;"></label>
+                    <label>Battery Screen <input id="bat-dc-disp" type="number" min="0" max="600" value="5" class="tab-search-input" style="width:68px;"></label>
+                    <label>Battery Sleep <input id="bat-dc-sleep" type="number" min="0" max="600" value="15" class="tab-search-input" style="width:68px;"></label>
+                </div>
+                <pre id="battery-report-pre" class="mod-pre" style="margin-top:6px;" hidden></pre>
+            </div>
             <h3 class="mod-subhead">WIRELESS &amp; BLUETOOTH PERIPHERALS</h3>
             <div id="battery-peripherals" class="mod-grid"></div>
         </div>
@@ -1921,19 +1934,38 @@
                     <div class="mod-card-head">
                         <div>
                             <strong>🕸️ CoreWatch LAN Mesh (Opt-In Peer Discovery &amp; Room Control)</strong>
-                            <div id="mesh-identity" class="mod-card-sub mod-mono">LAN Mesh is OFF (zero listening ports).</div>
+                            <div id="mesh-identity" class="mod-card-sub mod-mono" data-censor-kind="rustdesk">LAN Mesh is OFF (zero listening ports).</div>
+                            <div id="mesh-local-rustdesk-bar" class="mod-card-sub mod-mono" data-censor-kind="rustdesk" hidden></div>
                         </div>
                         <div class="panel-actions">
                             <button id="mesh-toggle-btn" class="console-clear-btn" type="button">Enable LAN Mesh</button>
                             <button id="mesh-refresh-btn" class="console-clear-btn" type="button">↻ Poll Peers</button>
                             <button id="mesh-pair-ip-btn" class="console-clear-btn" type="button">🔗 Pair by IP</button>
                             <button id="mesh-room-sync-btn" class="console-clear-btn btn-accent-action" type="button">🌈 Room Sync</button>
+                            <label id="mesh-rustdesk-direct-wrap" class="settings-check" title="Enable RustDesk Direct IP Access (TCP 21118) in RustDesk2.toml so LAN peers can connect by IP" hidden><input type="checkbox" id="mesh-rustdesk-direct-ip"> RustDesk Direct IP</label>
+                            <button id="mesh-refresh-rustdesk-btn" class="console-clear-btn" type="button" title="Generate &amp; apply a fresh RustDesk password for THIS PC (requires Administrator)" hidden>🔄 Refresh RustDesk</button>
                         </div>
                     </div>
                     <div id="mesh-pending-box" class="mesh-pending-box" hidden></div>
-                    <div id="mesh-discovered-grid" class="mod-grid"></div>
-                    <div id="mesh-peers-grid" class="mod-grid"></div>
+                    <div id="mesh-discovered-grid" class="mod-grid" data-censor-kind="rustdesk"></div>
+                    <div id="mesh-peers-grid" class="mod-grid" data-censor-kind="rustdesk"></div>
                     <pre id="mesh-diagx-pre" class="mod-pre" hidden></pre>
+                    <div id="mesh-chat-box" class="mesh-chat-box">
+                        <div class="mod-card-head">
+                            <div class="panel-actions">
+                                <strong>💬 LAN Mesh Messenger</strong>
+                                <select id="mesh-chat-peer" class="tab-sort-select" aria-label="Messenger recipient peer"></select>
+                            </div>
+                            <div class="panel-actions">
+                                <button id="mesh-chat-clear" class="console-clear-btn" type="button">Clear</button>
+                            </div>
+                        </div>
+                        <div id="mesh-chat-log" class="mesh-chat-log" role="log" aria-live="polite"></div>
+                        <div class="panel-actions">
+                            <input id="mesh-chat-input" class="tab-search-input flex-fill" type="text" maxlength="2000" placeholder="Send an encrypted message to the selected paired PC…">
+                            <button id="mesh-chat-send" class="console-clear-btn btn-accent-action" type="button">Send</button>
+                        </div>
+                    </div>
                     <div id="mesh-console-box" class="mesh-console-box">
                         <div class="mod-card-head">
                             <div class="panel-actions">
@@ -2693,8 +2725,8 @@
         <div class="mod-scroll" id="org-scroll">
             <div id="org-pane-sort">
                 <div class="mod-form">
-                    <label>Source Folder<span class="panel-actions"><input id="org-source-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Downloads"><button id="org-browse-src" class="console-clear-btn" type="button" aria-label="Browse source folder">…</button></span></label>
-                    <label>Destination Root (blank = sort inside source)<span class="panel-actions"><input id="org-dest-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Organized"><button id="org-browse-dst" class="console-clear-btn" type="button" aria-label="Browse destination folder">…</button></span></label>
+                    <label>Source Folder<span class="panel-actions"><input id="org-source-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Downloads"><button id="org-browse-src" class="console-clear-btn" type="button" aria-label="Browse source folder" title="Choose source folder">…</button><button id="org-open-src" class="console-clear-btn" type="button" aria-label="Open source folder in Explorer" title="Open source folder in Explorer">📂</button></span></label>
+                    <label>Destination Root (blank = sort inside source)<span class="panel-actions"><input id="org-dest-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Organized"><button id="org-browse-dst" class="console-clear-btn" type="button" aria-label="Browse destination folder" title="Choose destination folder">…</button><button id="org-open-dst" class="console-clear-btn" type="button" aria-label="Open destination folder in Explorer" title="Open destination folder in Explorer">📂</button></span></label>
                     <div class="mod-form-actions">
                         <label class="settings-check"><input id="org-recursive" type="checkbox"> Include Subfolders</label>
                         <label class="settings-check"><input id="org-skip-dupes" type="checkbox"> Skip Duplicates</label>
@@ -2720,7 +2752,7 @@
             </div>
             <div id="org-pane-dupes" hidden>
                 <div class="mod-form">
-                    <label>Directory to Scan for Duplicates<span class="panel-actions"><input id="org-dupe-dir" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Downloads"><button id="org-dupe-browse" class="console-clear-btn" type="button" aria-label="Browse duplicate scan folder">…</button></span></label>
+                    <label>Directory to Scan for Duplicates<span class="panel-actions"><input id="org-dupe-dir" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Downloads"><button id="org-dupe-browse" class="console-clear-btn" type="button" aria-label="Browse duplicate scan folder" title="Choose scan folder">…</button><button id="org-open-dupe" class="console-clear-btn" type="button" aria-label="Open scan folder in Explorer" title="Open scan folder in Explorer">📂</button></span></label>
                     <label>Minimum File Size
                         <select id="org-dupe-min-size" class="tab-sort-select">
                             <option value="1" selected>Any (&gt; 0 B)</option>
@@ -2856,8 +2888,8 @@
             <details id="jira-conn-details" class="dashboard-option-group mod-collapsible" open>
                 <summary>🔗 Jira Connection &amp; JQL Settings</summary>
                 <form id="jira-config-form" class="mod-form">
-                    <label>Jira Site URL<input name="baseUrl" class="tab-search-input" placeholder="https://yourteam.atlassian.net" required></label>
-                    <label>Email (leave blank for DC PAT)<input name="email" class="tab-search-input" placeholder="you@company.com"></label>
+                    <label>Jira Site URL<input name="baseUrl" class="tab-search-input cw-sensitive" placeholder="https://yourteam.atlassian.net" required></label>
+                    <label>Email (leave blank for DC PAT)<input name="email" class="tab-search-input cw-sensitive" placeholder="you@company.com"></label>
                     <label>API Token / PAT<input name="apiToken" type="password" class="tab-search-input" placeholder="Atlassian API Token"></label>
                     <label>JQL Query<input name="jql" class="tab-search-input" value="assignee = currentUser() ORDER BY updated DESC"></label>
                     <div class="mod-form-actions">
@@ -3195,7 +3227,7 @@
                     <div class="mod-card-head">
                         <strong>🛠️ Software Calibration, Drift/Trigger Repair &amp; Virtual Controller Bridge</strong>
                         <div class="il-head-actions">
-                            <span id="gp-vigem-badge" class="diag-pill diag-neutral">Checking ViGEmBus…</span>
+                            <button id="gp-vigem-install" class="diag-pill diag-neutral appmgr-pill-btn" type="button">ViGEmBus: …</button>
                         </div>
                     </div>
                     <div class="mod-card-sub">Fix weak triggers (e.g. 58% max → 100%), resting stick drift, and switch chatter via native Windows DirectInput Calibration or the optional 250 Hz ViGEmBus Virtual Xbox 360 Bridge.</div>
@@ -3248,7 +3280,6 @@
                             <button id="gp-vigem-start" class="console-clear-btn btn-accent-action" type="button">▶ Start Virtual Bridge (250 Hz)</button>
                             <button id="gp-vigem-update" class="console-clear-btn" type="button" disabled>↻ Apply Live</button>
                             <button id="gp-vigem-stop" class="console-clear-btn btn-danger" type="button" disabled>■ Stop Bridge</button>
-                            <button id="gp-vigem-install" class="console-clear-btn" type="button" hidden>⬇ Install ViGEmBus Driver</button>
                         </div>
                     </div>
                     <div class="gp-tools-row">
@@ -3260,6 +3291,68 @@
                         <button id="gp-usb-power-fix" class="console-clear-btn" type="button" title="Disable USB Selective Suspend on active power plan (Admin)">⚡ Disable USB Power Saving</button>
                         <button id="gp-open-steam" class="console-clear-btn" type="button">🎮 Steam Controller</button>
                         <button id="gp-open-xbox" class="console-clear-btn" type="button">❎ Xbox Accessories</button>
+                    </div>
+                </div>
+
+                <div class="mod-card" data-il-collapse="gp-remapper">
+                    <div class="mod-card-head">
+                        <strong>🎛️ Controller Remapper &amp; Keyboard/Mouse Bindings (Anti-Cheat Safe)</strong>
+                        <div class="il-head-actions">
+                            <button id="gp-kbm-install" class="diag-pill diag-neutral appmgr-pill-btn" type="button">AntiMicroX: …</button>
+                        </div>
+                    </div>
+                    <div class="mod-card-sub">Remap Xbox controller buttons/sticks via ViGEmBus, or bind your controller to Keyboard &amp; Mouse for games without controller support (e.g. Minecraft Java) using open-source AntiMicroX so RustCoreWatch stays 100% zero-injection.</div>
+
+                    <div class="gp-remap-section">
+                        <div class="gp-remap-subhead">
+                            <strong>🎮 Controller → Controller Remap (ViGEmBus Virtual Xbox 360)</strong>
+                            <button id="gp-remap-reset" class="console-clear-btn" type="button">↺ Reset Remap</button>
+                        </div>
+                        <div class="gp-remap-toggles">
+                            <label><input type="checkbox" id="gp-remap-swap-sticks"> Swap Sticks (Southpaw)</label>
+                            <label><input type="checkbox" id="gp-remap-swap-triggers"> Swap LT / RT</label>
+                            <label><input type="checkbox" id="gp-remap-inv-ly"> Invert Left Y</label>
+                            <label><input type="checkbox" id="gp-remap-inv-ry"> Invert Right Y</label>
+                        </div>
+                        <div id="gp-remap-grid" class="gp-remap-grid"></div>
+                    </div>
+
+                    <div class="gp-remap-section">
+                        <div class="gp-remap-subhead">
+                            <strong>⌨️ Controller → Keyboard &amp; Mouse (Minecraft &amp; Non-Controller Games)</strong>
+                            <div class="panel-actions">
+                                <button id="gp-kbm-launch" class="console-clear-btn btn-accent-action" type="button">🚀 Launch in AntiMicroX</button>
+                                <button id="gp-kbm-stop" class="console-clear-btn btn-danger" type="button" disabled>■ Stop AntiMicroX</button>
+                                <button id="gp-kbm-save" class="console-clear-btn" type="button">💾 Save Profile</button>
+                                <button id="gp-kbm-export" class="console-clear-btn" type="button">📄 Export .amgp</button>
+                            </div>
+                        </div>
+                        <div class="gp-kbm-controls">
+                            <label>Preset / Profile
+                                <select id="gp-kbm-preset" class="tab-sort-select"></select>
+                            </label>
+                            <label>Left Stick
+                                <select id="gp-kbm-ls-mode" class="tab-sort-select">
+                                    <option value="wasd">WASD Movement</option>
+                                    <option value="arrows">Arrow Keys</option>
+                                    <option value="mouse">Mouse Cursor</option>
+                                    <option value="none">Disabled</option>
+                                </select>
+                            </label>
+                            <label>Right Stick
+                                <select id="gp-kbm-rs-mode" class="tab-sort-select">
+                                    <option value="mouse">Mouse Look</option>
+                                    <option value="arrows">Arrow Keys</option>
+                                    <option value="wasd">WASD</option>
+                                    <option value="none">Disabled</option>
+                                </select>
+                            </label>
+                            <label>Mouse Speed <strong id="gp-kbm-speed-val">55</strong>
+                                <input id="gp-kbm-mouse-speed" type="range" min="10" max="150" value="55">
+                            </label>
+                        </div>
+                        <div id="gp-kbm-grid" class="gp-kbm-grid"></div>
+                        <div id="gp-kbm-msg" class="mod-card-sub">Select a preset (such as Minecraft Java Edition) or customize bindings above.</div>
                     </div>
                 </div>
 
@@ -4006,6 +4099,7 @@
             <button id="settings-tab-directories" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-directories" data-settings-tab="directories">📁 Directories</button>
             <button id="settings-tab-telemetry" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-telemetry" data-settings-tab="telemetry">⚡ Telemetry</button>
             <button id="settings-tab-privacy" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-privacy" data-settings-tab="privacy">🔒 Privacy</button>
+            <button id="settings-tab-reports" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-reports" data-settings-tab="reports">📄 Reports</button>
         </nav>
         <div class="dashboard-panel-body" id="settings-pane-general" role="tabpanel" aria-labelledby="settings-tab-general">
             <fieldset class="dashboard-option-group">
@@ -4094,6 +4188,13 @@
                     <button id="settings-clear-history" class="console-clear-btn btn-danger" type="button">Clear history</button>
                     <button id="settings-privacy-data" class="console-clear-btn" type="button">Open local data folder</button>
                 </div>
+            </fieldset>
+        </div>
+        <div class="dashboard-panel-body" id="settings-pane-reports" role="tabpanel" aria-labelledby="settings-tab-reports" hidden>
+            <fieldset class="dashboard-option-group">
+                <legend>Diagnostic &amp; System Reports</legend>
+                <p class="dashboard-hint">Customize default export filenames (saved as <code>.md</code> in your Exports folder) or generate a quick report right here.</p>
+                <div id="settings-reports-list" class="settings-reports-list"></div>
             </fieldset>
         </div>
         <footer class="dashboard-panel-footer">

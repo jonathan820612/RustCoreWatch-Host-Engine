@@ -103,6 +103,9 @@ pub enum OrganizerAction {
     OpenFile {
         path: String,
     },
+    OpenFolder {
+        path: String,
+    },
 }
 
 fn default_true() -> bool {
@@ -644,6 +647,21 @@ impl OrganizerManager {
                     duplicates: None,
                     file_preview: None,
                     message: format!("Opened {}.", p.display()),
+                })
+            }
+            OrganizerAction::OpenFolder { path } => {
+                let p = Path::new(path.trim());
+                if !p.is_dir() {
+                    return Err(format!("Folder does not exist: {}", p.display()));
+                }
+                let s = p.to_string_lossy().into_owned();
+                dashboard_actions::shell_open(&s, None, false)?;
+                Ok(OrganizerResult {
+                    state: self.snapshot(),
+                    moves: Vec::new(),
+                    duplicates: None,
+                    file_preview: None,
+                    message: format!("Opened {} in Explorer.", p.display()),
                 })
             }
         }

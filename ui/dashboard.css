@@ -1661,14 +1661,15 @@ html[data-color-scheme="light"] .streamer-mode-btn.is-streamer-on {
     color: #15803d !important;
     border-color: rgba(22, 163, 74, 0.5) !important;
 }
-/* Streamer Mode: censor sensitive inline & console fields on the Dashboard only.
-   Sensitive module tabs remain readable and are guarded by a 🔒 badge + confirmation dialog. */
-html[data-streamer-mode="on"] #viewDashboardGrid [data-sensitive="true"],
-html[data-streamer-mode="on"] #dashboard-dock [data-sensitive="true"],
-html[data-streamer-mode="on"] #dashboard-attention-bar [data-sensitive="true"],
-html[data-streamer-mode="on"] #tabViewHost [data-sensitive="true"],
+/* Streamer Mode: censor sensitive fields globally across all views & dialogs.
+   Text nodes with IPs/MACs/paths/emails/hostnames are redacted inline by streamer-privacy.js. */
+html[data-streamer-mode="on"] [data-sensitive="true"],
+html[data-streamer-mode="on"] .cw-sensitive,
 html[data-streamer-mode="on"] #dashboard-dns-ipv4,
-html[data-streamer-mode="on"] #dashboard-dns-ipv6 {
+html[data-streamer-mode="on"] #dashboard-dns-ipv6,
+html[data-streamer-mode="on"] #settings-directories input[data-directory],
+html[data-streamer-mode="on"] #hdrMeshPeerPill,
+html[data-streamer-mode="on"] #mesh-local-rustdesk-id {
     color: transparent !important;
     text-shadow: 0 0 9px rgba(183, 148, 244, 0.85) !important;
     background: repeating-linear-gradient(
@@ -1682,40 +1683,10 @@ html[data-streamer-mode="on"] #dashboard-dns-ipv6 {
     user-select: none !important;
     filter: blur(4px);
 }
-html[data-streamer-mode="on"] #viewDashboardGrid #console-box,
-html[data-streamer-mode="on"] #dashboard-dock #console-box {
-    filter: blur(6px);
-    user-select: none !important;
-}
-html[data-streamer-mode="on"] #viewDashboardGrid [data-sensitive="true"]::selection,
-html[data-streamer-mode="on"] #dashboard-dock [data-sensitive="true"]::selection {
+html[data-streamer-mode="on"] [data-sensitive="true"]::selection,
+html[data-streamer-mode="on"] .cw-sensitive::selection {
     background: transparent;
     color: transparent;
-}
-/* Lock icon indicator next to sensitive tabs, sidebar items & menu items while Streamer Mode is active */
-html[data-streamer-mode="on"] .cw-sb-item[data-streamer-sensitive="true"]::after {
-    content: "🔒";
-    margin-left: auto;
-    font-size: 0.85em;
-    opacity: 0.88;
-}
-html[data-streamer-mode="on"] .modular-tabs > .tab-btn[data-streamer-sensitive="true"]::after {
-    content: " 🔒";
-    font-size: 0.88em;
-    opacity: 0.9;
-}
-html[data-streamer-mode="on"] .nav-dropdown-trigger[data-streamer-sensitive="true"] .nav-caret::before {
-    content: "🔒 ";
-    font-size: 0.88em;
-    opacity: 0.85;
-}
-html[data-streamer-mode="on"] .nav-menu-item[data-streamer-sensitive="true"]::after {
-    content: "🔒";
-    margin-left: auto;
-    padding-left: 8px;
-    font-size: 0.92em;
-    opacity: 0.88;
-    flex-shrink: 0;
 }
 /* Per-metric visualization styles (Bar, Line Graph, Area Graph, Segmented LED, Minimal) */
 .pagefile-dialog {

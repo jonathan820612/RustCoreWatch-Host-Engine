@@ -534,8 +534,8 @@ pub fn execute(action: PhoneLinkAction) -> Result<String, String> {
                 .unwrap_or(0);
             let dest = pics.join(format!("CoreWatch-Phone-{ts}.png"));
             fs::write(&dest, &out.stdout).map_err(|e| format!("Failed saving screenshot: {e}"))?;
-            let _ = dashboard_actions::shell_open(&dest.to_string_lossy(), None, false);
-            Ok(format!("Saved & opened screenshot: {}", dest.display()))
+            let b64 = crate::secrets::base64_encode(&out.stdout);
+            Ok(format!("SCREENSHOT_READY|{}|{b64}", dest.display()))
         }
         PhoneLinkAction::PushFile { serial, local_path } => {
             if !valid_adb_target(&serial) {

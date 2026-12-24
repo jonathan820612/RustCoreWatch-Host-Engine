@@ -727,16 +727,24 @@ function createCreatorStudio(invoke, helpers = {}) {
 
     async function checkFfmpeg(silent = false) {
         const resp = await callCreator({ kind: "check_ffmpeg" }, null, silent);
-        const badge = byId("cs-ffmpeg-badge");
         const installBtn = byId("cs-ffmpeg-install-btn");
         if (!resp?.data) return;
         const ok = Boolean(resp.data.available);
-        if (badge) {
-            const encs = (resp.data.hwEncoders || []).join(", ") || "CPU x264";
-            badge.textContent = ok ? `FFmpeg Ready (${encs})` : "FFmpeg Not Installed";
-            badge.className = `diag-pill diag-${ok ? "ok" : "warn"}`;
+        const encs = (resp.data.hwEncoders || []).join(", ") || "CPU x264";
+        if (installBtn) {
+            installBtn.hidden = false;
+            if (ok) {
+                installBtn.className = "diag-pill diag-ok appmgr-pill-btn";
+                installBtn.textContent = `✓ FFmpeg: ON (${encs})`;
+                installBtn.title = `FFmpeg installed (${encs})`;
+                installBtn.disabled = true;
+            } else {
+                installBtn.className = "diag-pill diag-crit appmgr-pill-btn is-installable";
+                installBtn.textContent = "⬇ FFmpeg: OFF";
+                installBtn.title = "Click to install FFmpeg in App Center";
+                installBtn.disabled = false;
+            }
         }
-        if (installBtn) installBtn.hidden = ok;
     }
 
     // ---- Event Bindings ----
@@ -919,9 +927,23 @@ function createCreatorStudio(invoke, helpers = {}) {
         const inp = byId("cs-ffmpeg-input");
         if (file && inp) inp.value = file;
     });
-    byId("cs-ffmpeg-install-btn")?.addEventListener("click", () => {
-        if (openView) openView("appstore");
-        notify("Search 'FFmpeg' (Gyan.FFmpeg) in App Center → Installer.", "info");
+    byId("cs-ffmpeg-install-btn")?.addEventListener("click", async () => {
+        const btn = byId("cs-ffmpeg-install-btn");
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "⏳ FFmpeg…";
+        }
+        notify("Installing FFmpeg via App Center (WinGet / Choco / Scoop)…", "info");
+        try {
+            await invoke("app_installer_action", {
+                action: { kind: "install_batch", ids: ["Gyan.FFmpeg"], manager: null }
+            });
+            await checkFfmpeg(true);
+            notify("FFmpeg installed and ready.", "ok");
+        } catch (err) {
+            notify(String(err), "crit");
+            await checkFfmpeg(true);
+        }
     });
     byId("cs-ffmpeg-form")?.addEventListener("submit", async (ev) => {
         ev.preventDefault();

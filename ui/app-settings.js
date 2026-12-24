@@ -116,6 +116,7 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
     });
     const generalInputs = new Map();
     const pathInputs = new Map();
+    const reportNameInputs = new Map();
     const tabs = [...byId("settings-tabs").querySelectorAll("button")];
     let settings;
     let catalog;
@@ -326,6 +327,58 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
         pathInputs.set(key, input);
     }
 
+    const REPORT_CATALOG = [
+        ["ultimadiagx", "UltimaDiagX Full Diagnostics", "corewatch-ultimadiagx-report.md", "System event logs, crash dumps, driver health, and diagnostic findings."],
+        ["snapshots", "System Snapshot & Diff", "corewatch-snapshots-report.md", "Point-in-time hardware, process, and configuration baseline exports."],
+        ["battery", "Battery & Power Health", "corewatch-battery-report.md", "Battery capacity, cycle count, chemistry, and Windows power report summary."],
+        ["security_audit", "Security & Defender Audit", "corewatch-security-audit.md", "TPM, Secure Boot, HVCI, Defender exclusions, threats, and anti-cheat readiness."],
+        ["diagnostic_brief", "Quick Diagnostic Brief", "corewatch-diagnostic-brief.md", "Compact combined security posture and UltimaDiagX overview."]
+    ];
+    const reportsList = byId("settings-reports-list");
+    if (reportsList) {
+        for (const [kind, title, defaultName, desc] of REPORT_CATALOG) {
+            const row = element("div", "settings-report-row");
+            const meta = element("div", "settings-report-meta");
+            meta.append(element("strong", "", title), element("small", "settings-check-hint", desc));
+            const controls = element("div", "settings-report-controls");
+            const input = element("input", "tab-search-input");
+            input.type = "text";
+            input.dataset.reportKind = kind;
+            input.placeholder = defaultName;
+            input.setAttribute("aria-label", `${title} filename`);
+            input.addEventListener("change", () => {
+                const raw = input.value.trim().replace(/[\\/:*?"<>|]/g, "") || defaultName;
+                const clean = raw.endsWith(".md") ? raw : `${raw}.md`;
+                input.value = clean;
+                void change((current) => ({
+                    reportNames: { ...(current.reportNames || {}), [kind]: clean }
+                }));
+            });
+            const exportBtn = action("📄 Export", async () => {
+                exportBtn.disabled = true;
+                status.textContent = `Generating ${title}…`;
+                try {
+                    await pending;
+                    const saved = await core.invoke("export_named_report", { kind, redacted: false });
+                    if (saved) {
+                        status.textContent = `Exported to ${saved}`;
+                        window.showToast?.(`Exported ${title}: ${saved}`, "ok", 3200);
+                    } else {
+                        status.textContent = "Export cancelled";
+                    }
+                } catch (error) {
+                    report(error);
+                } finally {
+                    exportBtn.disabled = false;
+                }
+            });
+            controls.append(input, exportBtn);
+            row.append(meta, controls);
+            reportsList.append(row);
+            reportNameInputs.set(kind, { input, defaultName });
+        }
+    }
+
     async function checkUpdates(interactive, opts = {}) {
         const button = byId("settings-check-update");
         const hdrVer = byId("header-version");
@@ -511,6 +564,11 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
         }
         for (const [key, item] of generalInputs) item.input.checked = key === "startWithWindows" && startupStatus ? startupStatus.enabled : next.general[key];
         for (const [key, input] of pathInputs) if (document.activeElement !== input) input.value = next.directories[key];
+        for (const [kind, item] of reportNameInputs) {
+            if (document.activeElement !== item.input) {
+                item.input.value = (next.reportNames && next.reportNames[kind]) || item.defaultName;
+            }
+        }
         syncPrivilegeUi();
         for (const [key, input] of privacyInputs) {
             input.disabled = false;

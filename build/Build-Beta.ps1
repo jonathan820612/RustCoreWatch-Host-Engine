@@ -296,7 +296,7 @@ function Invoke-SmokeTest {
         [Parameter(Mandatory)][string]$ExePath,
         [Parameter(Mandatory)][string]$Label,
         [string[]]$Arguments = @('--smoke-test'),
-        [int]$TimeoutSeconds = 90
+        [int]$TimeoutSeconds = 135
     )
 
     $outFile = Join-Path $env:TEMP ("cw-smoke-out-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".log")

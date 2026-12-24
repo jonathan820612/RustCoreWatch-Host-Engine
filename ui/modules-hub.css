@@ -871,7 +871,8 @@
     background: rgba(245, 101, 101, 0.14) !important;
     color: #feb2b2 !important;
 }
-.mesh-console-box {
+.mesh-console-box,
+.mesh-chat-box {
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -879,6 +880,29 @@
     border-radius: 6px;
     border: 1px solid var(--cw-border);
     background: rgba(var(--cw-bg-app-rgb, 15, 23, 42), 0.55);
+}
+.mesh-chat-log {
+    max-height: 150px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px 2px;
+    font-size: 12px;
+}
+.mesh-chat-msg {
+    padding: 4px 8px;
+    border-radius: 4px;
+    background: rgba(var(--cw-bg-surface-rgb), 0.65);
+    border-left: 2px solid var(--cw-accent);
+    word-break: break-word;
+}
+.mesh-chat-msg.is-out {
+    border-left-color: #22c55e;
+}
+.mesh-chat-meta {
+    opacity: 0.78;
+    font-weight: 600;
 }
 .mesh-console-log {
     max-height: 190px;

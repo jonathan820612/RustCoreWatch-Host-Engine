@@ -2,6 +2,15 @@
 
 All notable changes to **RustCoreWatch** are documented in this file.
 
+## [v2.4.0-beta.4] — 2026-12-23 (`dev-beta`)
+
+### Added & Improved
+- **CoreWatch LAN Mesh & RustDesk Workflow (`src/lan_mesh.rs`, `ui/modules-hub.js`):** Broadcast local RustDesk ID (`PeerTelemetrySnapshot.rustdesk_id`) and Direct IP status over encrypted peer telemetry, added in-app **RustDesk Direct IP** toggle (`RustDesk2.toml` + firewall rule), added **🔄 Refresh RustDesk** session-rotated local password (`rustdesk.exe --password`) with copy buttons, made RustDesk ID the primary connection default, and fixed multi-MB Quick-Drop file transfers by forcing accepted Windows `TcpStream` sockets back to blocking mode with a 15-second transfer timeout.
+- **Lock-Free Global Streamer Mode (`ui/streamer-privacy.js`, `ui/dashboard.js`, `ui/dashboard.css`):** Removed full-page tab locks in favor of live reversible inline redaction (`WeakMap` + `MutationObserver`) for user paths, UNC shares, non-loopback IPs, MAC/BSSIDs, emails, webhooks, Steam64 IDs, PC hostnames, and RustDesk IDs across all pages, dialogs, and `#console-box`.
+- **Standalone In-App Upgrades (1–7):** Added native XML Battery Report + `powercfg` display/sleep timeout controls, in-app Windows 11 Dynamic Lighting toggle in RGB Studio, native CoreWatch routing in Input & HID Lab, in-app `pnputil` device Restart/Enable/Disable in Devices & Drivers, Defender Exclusions & Recent Threats in Security & Repair, in-app Android screenshot lightbox in Phone Link, and an in-app `.wslconfig` editor in WSL Manager.
+- **Unique Report Filenames & Settings `📄 Reports` Tab (`src/app_settings.rs`, `src/preferences.rs`, `src/main.rs`, `ui/app-settings.js`):** Replaced the shared `corewatch-diagnostics.md` default with per-report filenames (`ultimadiagx`, `snapshots`, `battery`, `security_audit`, `diagnostic_brief`) customizable and exportable directly from Settings.
+- **UI, Layout & Module Polish:** Added right-click sidebar layout controls (Collapse/Expand, Density, Width, Reset), **📂** Open-in-Explorer buttons next to File Organizer folder pickers, drag-and-drop Dashboard card reordering with size rollover preview, auto-detected Laptop Mode, AntiMicroX gamepad-to-KB/M support, RGB Theme Sync unlock fix, and App Center multi-manager (`WinGet` / `Chocolatey` / `Scoop`) + version selector improvements.
+
 ## [v2.4.0-beta.3] — 2026-12-21 (`dev-beta`)
 
 ### Added

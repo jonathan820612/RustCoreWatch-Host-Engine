@@ -741,11 +741,36 @@ function createModulesHub(invoke, helpers) {
     }
 
     byId("battery-refresh-btn")?.addEventListener("click", () => void loadBattery());
+    byId("battery-report-btn")?.addEventListener("click", (ev) => void withBusy("battery-action", ev.currentTarget, async () => {
+        try {
+            const summary = await invoke("battery_action", { action: { kind: "native_battery_report" } });
+            const pre = byId("battery-report-pre");
+            if (pre) {
+                pre.hidden = false;
+                pre.textContent = summary;
+            }
+            show("battery-status", "Loaded native battery report in-app.");
+        } catch (err) { show("battery-status", String(err)); }
+    }));
+    byId("battery-apply-timeouts")?.addEventListener("click", (ev) => void withBusy("battery-action", ev.currentTarget, async () => {
+        try {
+            const msg = await invoke("battery_action", {
+                action: {
+                    kind: "set_timeouts",
+                    ac_display_min: Number(byId("bat-ac-disp")?.value || 0),
+                    dc_display_min: Number(byId("bat-dc-disp")?.value || 0),
+                    ac_sleep_min: Number(byId("bat-ac-sleep")?.value || 0),
+                    dc_sleep_min: Number(byId("bat-dc-sleep")?.value || 0)
+                }
+            });
+            show("battery-status", msg);
+            toast(msg, "ok");
+        } catch (err) { show("battery-status", String(err)); }
+    }));
+    byId("battery-bt-btn")?.addEventListener("click", () => void window.cwApp?.selectView?.("gamingdevices"));
     for (const [id, kind] of [
-        ["battery-report-btn", "battery_report"],
         ["battery-sleep-btn", "sleep_study"],
-        ["battery-power-btn", "open_power_settings"],
-        ["battery-bt-btn", "open_bluetooth_settings"]
+        ["battery-power-btn", "open_power_settings"]
     ]) {
         byId(id)?.addEventListener("click", (ev) => void withBusy("battery-action", ev.currentTarget, async () => {
             try {
@@ -1296,8 +1321,16 @@ function createModulesHub(invoke, helpers) {
                     const flags = [!p.exists ? "[MISSING]" : null, p.duplicate ? "[DUPLICATE]" : null].filter(Boolean).join(" ");
                     return `  ${flags ? flags + " " : ""}${p.path}`;
                 });
+                const defExcl = Array.isArray(data.defenderExclusions) ? data.defenderExclusions : [];
+                const defThreats = Array.isArray(data.defenderThreats) ? data.defenderThreats : [];
                 byId("security-audit-pre").textContent = [
                     `Proxy: ${data.proxyEnabled ? data.proxyServer : "Disabled"}`,
+                    `\nDefender Exclusions (${defExcl.length}):`,
+                    ...(defExcl.length ? defExcl.slice(0, 25).map((e) => "  " + e) : ["  (none configured)"]),
+                    `\nRecent Defender Threat Detections (${defThreats.length}):`,
+                    ...(defThreats.length
+                        ? defThreats.map((t) => `  [${t.actionSuccess ? "Resolved" : "Active"}] ${t.time || "—"} · ${t.name}${t.process ? " (" + t.process + ")" : ""}`)
+                        : ["  (no recent threat detections)"]),
                     `\nActive hosts entries (${data.hostsEntries.length}):`,
                     ...(data.hostsEntries.length ? data.hostsEntries.map((l) => "  " + l) : ["  (default clean hosts)"]),
                     `\nPATH directories (${data.pathEntries.length} total · ${missingPath} missing · ${dupPath} duplicate):`,
@@ -1649,6 +1682,7 @@ function createModulesHub(invoke, helpers) {
                 acts.append(upBtn);
 
                 const termBtn = actionButton(">_", (ev) => void runInteractiveUpgrade(up, "apps-status", ev.currentTarget));
+                termBtn.className = "console-clear-btn btn-tool-ok";
                 termBtn.title = `Run interactive WinGet upgrade in terminal for ${up.id}`;
                 acts.append(termBtn);
             }
@@ -1698,6 +1732,24 @@ function createModulesHub(invoke, helpers) {
                             const msg = String(e);
                             appCenterLog.finish(`Uninstall failed: ${a.name}`, msg, false);
                             show("apps-status", msg);
+                            const looksMissing = /cannot find|os error 2|os error 3|not found/i.test(msg);
+                            if (looksMissing && /^(Machine|Current User)\|/.test(a.id)) {
+                                if (await confirmDashboardAction(
+                                    `Remove Stale Entry for ${a.name}?`,
+                                    `The uninstaller for ${a.name} could not be found on disk.\n\nRemove the orphaned Windows Uninstall registry entry (${a.id})?`,
+                                    "Remove Entry"
+                                )) {
+                                    try {
+                                        const rmOut = await invoke("installed_apps_action", { action: { kind: "remove_stale_entry", id: a.id } });
+                                        appCenterLog.finish(`Removed stale entry: ${a.name}`, String(rmOut), true);
+                                        show("apps-status", String(rmOut));
+                                        await loadInstalledApps();
+                                    } catch (rmErr) {
+                                        appCenterLog.finish(`Remove stale entry failed: ${a.name}`, String(rmErr), false);
+                                        show("apps-status", String(rmErr));
+                                    }
+                                }
+                            }
                         }
                     });
                 });
@@ -1715,12 +1767,35 @@ function createModulesHub(invoke, helpers) {
                         show("apps-status", msg);
                     }
                 });
-                termUn.className = "console-clear-btn";
+                termUn.className = "console-clear-btn btn-danger";
                 termUn.title = `Open interactive ${a.source} fallback uninstall terminal`;
                 acts.append(termUn);
+                if (a.uninstallerMissing && /^(Machine|Current User)\|/.test(a.id)) {
+                    const cleanBtn = actionButton("🧹 Remove Orphaned Entry", async () => {
+                        if (!(await confirmDashboardAction(
+                            `Remove Orphaned Entry for ${a.name}?`,
+                            `The uninstaller and install folder for ${a.name} are missing on disk.\n\nDelete orphaned registry key '${a.id}'?`,
+                            "Remove Orphaned Entry"
+                        ))) return;
+                        appCenterLog.start(`Removing orphaned registry entry for ${a.name}…`);
+                        try {
+                            const out = await invoke("installed_apps_action", { action: { kind: "remove_stale_entry", id: a.id } });
+                            appCenterLog.finish(`Removed orphaned entry: ${a.name}`, String(out), true);
+                            show("apps-status", String(out));
+                            await loadInstalledApps();
+                        } catch (e) {
+                            appCenterLog.finish(`Remove orphaned entry failed: ${a.name}`, String(e), false);
+                            show("apps-status", String(e));
+                        }
+                    });
+                    cleanBtn.className = "console-clear-btn btn-danger";
+                    cleanBtn.title = "Uninstaller and install folder are missing on disk — remove orphaned Windows Uninstall registry entry";
+                    acts.append(cleanBtn);
+                }
             }
             const nameTd = document.createElement("td");
             nameTd.append(document.createTextNode(a.name + " "));
+            if (a.uninstallerMissing) nameTd.append(pill("👻 Orphaned", "crit"));
             if (hasUpdate) nameTd.append(pill(`⬆ v${up.available}`, "warn"));
             else if (isMismatch) {
                 const misPill = pill("⚠ Track Mismatch", "neutral");
@@ -2158,6 +2233,7 @@ function createModulesHub(invoke, helpers) {
                 acts.append(up);
 
                 const termBtn = actionButton(">_", (ev) => void runInteractiveUpgrade(u, "updates-status", ev.currentTarget));
+                termBtn.className = "console-clear-btn btn-tool-ok";
                 termBtn.title = `Run interactive WinGet upgrade in terminal for ${u.id}`;
                 acts.append(termBtn);
 
@@ -2722,6 +2798,12 @@ function createModulesHub(invoke, helpers) {
         const auditRows = byId("mesh-audit-rows");
         if (!idEl || !togBtn || !discGrid || !peersGrid) return;
 
+        const formatRustdeskId = (raw) => {
+            const d = String(raw || "").replace(/\D/g, "");
+            if (d.length === 10) return `${d.slice(0, 1)} ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7)}`;
+            if (d.length === 9) return `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`;
+            return d || String(raw || "");
+        };
         if (state.enabled) {
             idEl.textContent = `ONLINE · ${state.deviceName} · Port ${state.tcpPort} · MAC ${state.macAddress || "—"}`;
             togBtn.textContent = "Disable LAN Mesh";
@@ -2730,6 +2812,51 @@ function createModulesHub(invoke, helpers) {
             idEl.textContent = "LAN Mesh is OFF (zero listening ports, strict opt-in).";
             togBtn.textContent = "Enable LAN Mesh";
             togBtn.className = "console-clear-btn btn-accent-action";
+        }
+        const directWrap = byId("mesh-rustdesk-direct-wrap");
+        const directCb = byId("mesh-rustdesk-direct-ip");
+        if (directWrap && directCb) {
+            directWrap.hidden = !state.installedTools?.rustdesk;
+            directCb.checked = Boolean(state.installedTools?.rustdeskDirectIp);
+        }
+        const refreshRdBtn = byId("mesh-refresh-rustdesk-btn");
+        if (refreshRdBtn) {
+            refreshRdBtn.hidden = !state.installedTools?.rustdesk;
+        }
+        const localRdBar = byId("mesh-local-rustdesk-bar");
+        if (localRdBar) {
+            localRdBar.replaceChildren();
+            if (state.installedTools?.rustdesk) {
+                localRdBar.hidden = false;
+                const rdId = state.installedTools?.rustdeskId || "";
+                const rdPw = state.installedTools?.rustdeskPassword || "";
+                localRdBar.append(element("span", "", `Local RustDesk ID: ${rdId ? formatRustdeskId(rdId) : "Unavailable"}`));
+                if (rdId) {
+                    const copyIdBtn = actionButton("📋 Copy ID", () => {
+                        void navigator.clipboard?.writeText(rdId);
+                        toast(`Copied local RustDesk ID (${formatRustdeskId(rdId)})`, "ok");
+                    });
+                    copyIdBtn.className = "console-clear-btn";
+                    copyIdBtn.style.marginLeft = "6px";
+                    localRdBar.append(copyIdBtn);
+                }
+                localRdBar.append(element("span", "", " · Local Password: "));
+                if (rdPw) {
+                    const pwSpan = element("span", "cw-sensitive", rdPw);
+                    pwSpan.dataset.sensitive = "true";
+                    const copyPwBtn = actionButton("📋 Copy PW", () => {
+                        void navigator.clipboard?.writeText(rdPw);
+                        toast("Copied local RustDesk password", "ok");
+                    });
+                    copyPwBtn.className = "console-clear-btn";
+                    copyPwBtn.style.marginLeft = "6px";
+                    localRdBar.append(pwSpan, copyPwBtn);
+                } else {
+                    localRdBar.append(element("span", "", "Hidden by RustDesk (click 🔄 Refresh RustDesk to set a session password)"));
+                }
+            } else {
+                localRdBar.hidden = true;
+            }
         }
 
         if (pendingBox) {
@@ -2796,6 +2923,18 @@ function createModulesHub(invoke, helpers) {
                     if (tel.minDriveFreePct) chips.append(pill(`${tel.minDriveFreePct[0]} ${Math.round(tel.minDriveFreePct[1])}% free`, tel.minDriveFreePct[1] <= 10 ? "warn" : "neutral"));
                     if (tel.uptimeHours != null) chips.append(pill(`Up ${tel.uptimeHours.toFixed(1)}h`, "neutral"));
                     if (tel.activeProfile) chips.append(pill(tel.activeProfile, "neutral"));
+                    if (tel.rustdeskId) {
+                        const rdBadge = actionButton(`🖥️ ID ${formatRustdeskId(tel.rustdeskId)}`, () => {
+                            void navigator.clipboard?.writeText(tel.rustdeskId);
+                            toast(`Copied ${p.name}'s RustDesk ID (${formatRustdeskId(tel.rustdeskId)})`, "ok");
+                        });
+                        rdBadge.className = "diag-pill task-proto-tcp appmgr-pill-btn";
+                        rdBadge.title = `Click to copy ${p.name}'s RustDesk ID (${tel.rustdeskId})`;
+                        chips.append(rdBadge);
+                    }
+                    if (tel.rustdeskDirectIp) {
+                        chips.append(pill("Direct IP Ready", "ok"));
+                    }
                     card.append(chips);
                 } else {
                     const peerErr = state.peerErrors?.[p.nodeId];
@@ -2858,7 +2997,34 @@ function createModulesHub(invoke, helpers) {
                 addToolAct("🖥️ RDP", "rdp", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "rdp" }, b));
                 addToolAct("⌨️ SSH", "ssh", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "ssh" }, b));
                 addToolAct("🖱️ Deskflow", "deskflow", (b) => runCompanionTool("Deskflow", "deskflow", b));
-                addToolAct("🖥️ RustDesk", "rustdesk", (b) => runCompanionTool("RustDesk", "rustdesk", b));
+                addToolAct("🖥️ RustDesk", "rustdesk", async (b) => {
+                    if (!tools.rustdesk) {
+                        await runCompanionTool("RustDesk", "rustdesk", b);
+                        return;
+                    }
+                    const autoId = tel?.rustdeskId || "";
+                    const defaultTarget = autoId || "";
+                    const hint = autoId
+                        ? `Auto-detected ${p.name}'s RustDesk ID (${formatRustdeskId(autoId)}). Fallback LAN IP (${p.host}) can be entered manually if Direct IP is enabled:`
+                        : `Enter ${p.name}'s RustDesk ID (or LAN IP ${p.host} as fallback if Direct IP is enabled on the remote PC):`;
+                    const target = await askDashboard(
+                        `Connect to ${p.name} via RustDesk`,
+                        hint,
+                        { label: "RustDesk ID (primary) or LAN IP (fallback)", value: defaultTarget }
+                    );
+                    if (!target) return;
+                    const password = await askDashboard(
+                        `RustDesk Password for ${p.name}`,
+                        "Enter remote RustDesk password (leave blank to use RustDesk's built-in password prompt):",
+                        { label: "Password (optional)" }
+                    );
+                    if (password === null) return;
+                    await runMeshAction(
+                        { kind: "launch_tool", node_id: p.nodeId, tool: "rustdesk", target: target.trim(), password: password || null },
+                        b,
+                        { startMsg: `Connecting RustDesk to ${target.trim()} (${p.name})…` }
+                    );
+                });
                 addToolAct("🎮 Moonlight", "moonlight", (b) => runCompanionTool("Moonlight", "moonlight", b));
                 addAct("📋 Clipboard", async (b) => {
                     const text = await askDashboard(`Send Clipboard to ${p.name}`, "Text to copy to peer clipboard:", { label: "Clipboard Text" });
@@ -2868,6 +3034,23 @@ function createModulesHub(invoke, helpers) {
                     const fp = await invoke("pick_file", { initial: null }).catch(() => null);
                     if (fp) await runMeshAction({ kind: "send_file", node_id: p.nodeId, file_path: fp }, b, { startMsg: `Encrypting & sending '${fp.split(/[\\/]/).pop()}' to ${p.name}…` });
                 });
+                addAct("💬 Message", () => {
+                    const sel = byId("mesh-chat-peer");
+                    const inp = byId("mesh-chat-input");
+                    if (sel) sel.value = p.nodeId;
+                    if (inp) {
+                        inp.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                        inp.focus();
+                    }
+                });
+                addAct("🔒 Lock", async (b) => {
+                    if (!(await confirmDashboardAction(
+                        `Lock ${p.name}?`,
+                        `This will immediately lock ${p.name} and return it to the Windows sign-in screen (requires Workspace permission enabled on ${p.name}).`,
+                        "Lock PC"
+                    ))) return;
+                    await runMeshAction({ kind: "lock_peer", node_id: p.nodeId }, b, { startMsg: `Sending lock request to ${p.name}…` });
+                }, "console-clear-btn btn-danger");
                 addAct("🩺 DiagX", async (b) => {
                     const pre = byId("mesh-diagx-pre");
                     const res = await runMeshAction({ kind: "pull_diagx", node_id: p.nodeId }, b, { startMsg: `Pulling UltimaDiagX crash & health brief from ${p.name}…` });
@@ -2882,6 +3065,54 @@ function createModulesHub(invoke, helpers) {
                 }, "console-clear-btn btn-danger");
                 card.append(acts);
                 peersGrid.append(card);
+            }
+        }
+
+        const chatPeerSel = byId("mesh-chat-peer");
+        if (chatPeerSel) {
+            const prevPeer = chatPeerSel.value;
+            chatPeerSel.replaceChildren();
+            if (!state.peers?.length) {
+                const opt = document.createElement("option");
+                opt.value = "";
+                opt.textContent = "No paired peers";
+                chatPeerSel.append(opt);
+                chatPeerSel.disabled = true;
+            } else {
+                chatPeerSel.disabled = false;
+                for (const p of state.peers) {
+                    const opt = document.createElement("option");
+                    opt.value = p.nodeId;
+                    opt.textContent = `${p.name} (${p.host})`;
+                    chatPeerSel.append(opt);
+                }
+                if (prevPeer && state.peers.some((p) => p.nodeId === prevPeer)) {
+                    chatPeerSel.value = prevPeer;
+                }
+            }
+        }
+        const chatLog = byId("mesh-chat-log");
+        if (chatLog) {
+            const prevCount = Number(chatLog.dataset.msgCount || "0");
+            const msgs = state.chatMessages || [];
+            chatLog.replaceChildren();
+            if (!msgs.length) {
+                chatLog.append(element("div", "mod-card-sub", "No messages yet. Select a paired PC and send a message below."));
+            } else {
+                for (const m of msgs) {
+                    const row = element("div", `mesh-chat-msg${m.outgoing ? " is-out" : ""}`);
+                    const ts = new Date(m.timestampMs || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                    const dir = m.outgoing ? `You → ${m.toName}` : `${m.fromName} → You`;
+                    row.append(
+                        element("span", "mesh-chat-meta", `[${ts}] ${dir}: `),
+                        element("span", "mesh-chat-text", m.text)
+                    );
+                    chatLog.append(row);
+                }
+            }
+            chatLog.dataset.msgCount = String(msgs.length);
+            if (msgs.length > prevCount) {
+                chatLog.scrollTop = chatLog.scrollHeight;
             }
         }
 
@@ -3014,6 +3245,16 @@ function createModulesHub(invoke, helpers) {
         await runMeshAction({ kind: "set_enabled", enabled: !meshData?.enabled }, ev.currentTarget);
         syncMeshPollTimer();
     });
+    byId("mesh-rustdesk-direct-ip")?.addEventListener("change", (ev) => {
+        void runMeshAction({ kind: "set_rustdesk_direct_ip", enabled: Boolean(ev.currentTarget.checked) });
+    });
+    byId("mesh-refresh-rustdesk-btn")?.addEventListener("click", (ev) => {
+        void runMeshAction(
+            { kind: "refresh_rustdesk_password" },
+            ev.currentTarget,
+            { startMsg: "Rotating local RustDesk password via CLI…" }
+        );
+    });
     byId("mesh-refresh-btn")?.addEventListener("click", (ev) => void runMeshAction({ kind: "refresh_peers" }, ev.currentTarget));
     byId("mesh-pair-ip-btn")?.addEventListener("click", async (ev) => {
         const host = await askDashboard("Pair LAN PC by IP", "Enter private LAN IP address (e.g. 192.168.1.50):", { label: "Peer IP" });
@@ -3026,6 +3267,35 @@ function createModulesHub(invoke, helpers) {
         await runMeshAction({ kind: "sync_room", node_id: null, rgb_preset: null, profile_id: profile.trim() || null }, ev.currentTarget);
     });
     byId("mesh-clear-audit-btn")?.addEventListener("click", (ev) => void runMeshAction({ kind: "clear_audit_log" }, ev.currentTarget));
+
+    const sendChatMessage = async () => {
+        const sel = byId("mesh-chat-peer");
+        const inp = byId("mesh-chat-input");
+        const sendBtn = byId("mesh-chat-send");
+        const nodeId = sel?.value || "";
+        const text = inp?.value?.trim() || "";
+        if (!nodeId) {
+            appendMeshConsole("WARN", "Pair with a PC first before sending a message.");
+            return;
+        }
+        if (!text) return;
+        const ok = await runMeshAction({ kind: "send_chat", node_id: nodeId, text }, sendBtn, { startMsg: `Sending message…` });
+        if (ok && inp) inp.value = "";
+    };
+    byId("mesh-chat-send")?.addEventListener("click", () => void sendChatMessage());
+    byId("mesh-chat-input")?.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" && !ev.shiftKey) {
+            ev.preventDefault();
+            void sendChatMessage();
+        }
+    });
+    byId("mesh-chat-clear")?.addEventListener("click", (ev) => void runMeshAction({ kind: "clear_chat" }, ev.currentTarget));
+    void window.__TAURI__?.event?.listen?.("lan-mesh-chat", (ev) => {
+        const p = ev?.payload;
+        if (p?.from && p?.text && meshData?.enabled) {
+            void invoke("lan_mesh_state").then((st) => st && renderLanMesh(st)).catch(() => {});
+        }
+    });
 
     let meshPollTimer = null;
     let meshPollTick = 0;

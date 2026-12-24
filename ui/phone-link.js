@@ -19,9 +19,46 @@ function createPhoneLink(invoke) {
     let snap = null;
     let loading = false;
 
+    let screenshotModal = null;
+    function openScreenshotLightbox(savedPath, b64) {
+        if (!screenshotModal) {
+            screenshotModal = document.createElement("dialog");
+            screenshotModal.className = "mhub-detail-dialog";
+            screenshotModal.addEventListener("click", (ev) => {
+                if (ev.target === screenshotModal) screenshotModal.close();
+            });
+            document.body.append(screenshotModal);
+        }
+        const shell = el("div", "mhub-detail-shell");
+        const head = el("div", "mhub-detail-head");
+        const closeBtn = el("button", "console-clear-btn", "✕");
+        closeBtn.type = "button";
+        closeBtn.addEventListener("click", () => screenshotModal.close());
+        head.append(el("strong", "", "📸 Android Screenshot"), closeBtn);
+        const img = document.createElement("img");
+        img.src = `data:image/png;base64,${b64}`;
+        img.alt = "Android Screenshot";
+        img.style.cssText = "max-width:100%; max-height:70vh; border-radius:6px; border:1px solid var(--cw-border); align-self:center;";
+        const pathNote = el("div", "mod-card-sub mod-mono", `Saved to: ${savedPath}`);
+        shell.append(head, img, pathNote);
+        screenshotModal.replaceChildren(shell);
+        if (!screenshotModal.open) screenshotModal.showModal();
+    }
+
     async function runAction(action, refreshAfter = false) {
         try {
             const msg = await invoke("phone_link_action", { action });
+            if (typeof msg === "string" && msg.startsWith("SCREENSHOT_READY|")) {
+                const rest = msg.slice("SCREENSHOT_READY|".length);
+                const sep = rest.indexOf("|");
+                const savedPath = sep >= 0 ? rest.slice(0, sep) : "";
+                const b64 = sep >= 0 ? rest.slice(sep + 1) : "";
+                if (b64) openScreenshotLightbox(savedPath, b64);
+                const niceMsg = `Saved screenshot: ${savedPath}`;
+                show("pl-status", niceMsg);
+                toast(niceMsg, "ok");
+                return niceMsg;
+            }
             show("pl-status", msg);
             toast(msg, "ok");
             if (refreshAfter) await loadSnapshot();

@@ -133,9 +133,16 @@ function createGamepadLab(invoke) {
         rtMinPct: 0,
         rtMaxPct: 100,
         antiDeadzonePct: 0,
-        debounceMs: 30
+        debounceMs: 30,
+        buttonMap: {},
+        swapSticks: false,
+        swapTriggers: false,
+        invertLeftY: false,
+        invertRightY: false
     };
     let vigemStatus = null;
+    let kbmStatus = null;
+    let kbmProfile = null;
 
     function confirmAction(title, message, label = "Confirm") {
         if (typeof confirmDashboardAction === "function") {
@@ -181,7 +188,12 @@ function createGamepadLab(invoke) {
             rtMinPct: cal.rtMinPct,
             rtMaxPct: cal.rtMaxPct,
             debounceMs: cal.debounceMs,
-            antiDeadzonePct: cal.antiDeadzonePct
+            antiDeadzonePct: cal.antiDeadzonePct,
+            buttonMap: { ...cal.buttonMap },
+            swapSticks: Boolean(cal.swapSticks),
+            swapTriggers: Boolean(cal.swapTriggers),
+            invertLeftY: Boolean(cal.invertLeftY),
+            invertRightY: Boolean(cal.invertRightY)
         };
     }
 
@@ -217,19 +229,6 @@ function createGamepadLab(invoke) {
 
     function renderVigemStatus(st) {
         vigemStatus = st;
-        const badge = byId("gp-vigem-badge");
-        if (badge) {
-            if (st?.active) {
-                badge.className = "diag-pill diag-ok";
-                badge.textContent = `ACTIVE · Virtual Slot ${(st.virtualSlot ?? 1) + 1}`;
-            } else if (st?.vigemInstalled) {
-                badge.className = "diag-pill task-proto-tcp";
-                badge.textContent = "ViGEmBus Ready";
-            } else {
-                badge.className = "diag-pill diag-warn";
-                badge.textContent = "ViGEmBus Not Installed";
-            }
-        }
         show("gp-vigem-msg", st?.message || "System-wide virtual Xbox 360 bridge standby.");
         const startBtn = byId("gp-vigem-start");
         const updBtn = byId("gp-vigem-update");
@@ -238,7 +237,25 @@ function createGamepadLab(invoke) {
         if (startBtn) startBtn.disabled = !st?.vigemInstalled;
         if (updBtn) updBtn.disabled = !st?.active;
         if (stopBtn) stopBtn.disabled = !st?.active;
-        if (instBtn) instBtn.hidden = Boolean(st?.vigemInstalled);
+        if (instBtn) {
+            instBtn.hidden = false;
+            if (st?.active) {
+                instBtn.className = "diag-pill diag-ok appmgr-pill-btn";
+                instBtn.textContent = `● ViGEmBus: Slot ${(st.virtualSlot ?? 1) + 1}`;
+                instBtn.title = "Virtual Xbox 360 bridge active";
+                instBtn.disabled = true;
+            } else if (st?.vigemInstalled) {
+                instBtn.className = "diag-pill diag-ok appmgr-pill-btn";
+                instBtn.textContent = "✓ ViGEmBus: ON";
+                instBtn.title = "ViGEmBus virtual controller driver installed";
+                instBtn.disabled = true;
+            } else {
+                instBtn.className = "diag-pill diag-crit appmgr-pill-btn is-installable";
+                instBtn.textContent = "⬇ ViGEmBus: OFF";
+                instBtn.title = "Click to install ViGEmBus virtual controller driver";
+                instBtn.disabled = false;
+            }
+        }
     }
 
     async function refreshVigemStatus() {
@@ -835,6 +852,7 @@ function createGamepadLab(invoke) {
         if (activeGamepadView && !document.hidden) {
             void pollXInputBackend(true);
             void refreshVigemStatus();
+            void refreshKbmStatus();
             xinputTimer = setInterval(() => { if (activeGamepadView && !document.hidden) void pollXInputBackend(false); }, 50);
             rafId = requestAnimationFrame(updateFrame);
         }
@@ -891,7 +909,7 @@ function createGamepadLab(invoke) {
     });
     byId("gp-rumble-stop")?.addEventListener("click", () => void runGpAction({ kind: "stop_all_rumble" }));
     byId("gp-open-joycpl")?.addEventListener("click", () => void runGpAction({ kind: "open_joy_cpl" }));
-    byId("gp-open-bt")?.addEventListener("click", () => void runGpAction({ kind: "open_bluetooth_settings" }));
+    byId("gp-open-bt")?.addEventListener("click", () => void window.cwApp?.selectView?.("gamingdevices"));
     byId("gp-restart-bt")?.addEventListener("click", () => void runGpAction({ kind: "restart_bluetooth_service" }));
 
     // Wire Software Calibration & ViGEmBus Bridge controls
@@ -1012,6 +1030,292 @@ function createGamepadLab(invoke) {
         }
     });
     byId("gp-vigem-install")?.addEventListener("click", () => void runGpAction({ kind: "open_vigem_install" }));
+
+    // Controller -> Controller Remapper & AntiMicroX KBM Profile Builder
+    const XINPUT_REMAP_BUTTONS = [
+        ["A", "A"], ["B", "B"], ["X", "X"], ["Y", "Y"],
+        ["LB", "LB"], ["RB", "RB"], ["Back", "Back"], ["Start", "Start"],
+        ["LS", "LS (Click)"], ["RS", "RS (Click)"],
+        ["DUp", "D-Up"], ["DDown", "D-Down"], ["DLeft", "D-Left"], ["DRight", "D-Right"]
+    ];
+    const KBM_INPUT_LABELS = [
+        ["RT", "RT (Right Trigger)"], ["LT", "LT (Left Trigger)"],
+        ["RB", "RB"], ["LB", "LB"],
+        ["A", "A"], ["B", "B"], ["X", "X"], ["Y", "Y"],
+        ["LS", "LS (Click)"], ["RS", "RS (Click)"],
+        ["Start", "Start"], ["Back", "Back"],
+        ["DUp", "D-Up"], ["DDown", "D-Down"], ["DLeft", "D-Left"], ["DRight", "D-Right"]
+    ];
+    const KBM_ACTION_OPTIONS = [
+        ["None", "None"],
+        ["LeftClick", "Mouse Left"], ["RightClick", "Mouse Right"], ["MiddleClick", "Mouse Middle"],
+        ["WheelUp", "Wheel Up"], ["WheelDown", "Wheel Down"],
+        ["Space", "Space"], ["Shift", "Shift"], ["Ctrl", "Ctrl"], ["Alt", "Alt"],
+        ["Tab", "Tab"], ["Esc", "Esc"], ["Enter", "Enter"], ["Back", "Backspace"],
+        ["E", "E"], ["Q", "Q"], ["F", "F"], ["R", "R"],
+        ["W", "W"], ["A", "A"], ["S", "S"], ["D", "D"],
+        ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5"], ["6", "6"], ["7", "7"], ["8", "8"], ["9", "9"],
+        ["F1", "F1"], ["F2", "F2"], ["F3", "F3"], ["F4", "F4"], ["F5", "F5"],
+        ["Up", "Arrow Up"], ["Down", "Arrow Down"], ["Left", "Arrow Left"], ["Right", "Arrow Right"]
+    ];
+
+    async function pushLiveRemapIfActive() {
+        if (!vigemStatus?.active) return;
+        try {
+            const st = await invoke("gamepad_vigem_update", { profile: buildCorrectionProfile() });
+            renderVigemStatus(st);
+        } catch (err) {
+            toast(String(err), "warn");
+        }
+    }
+
+    function renderRemapGrid() {
+        const grid = byId("gp-remap-grid");
+        if (!grid) return;
+        grid.replaceChildren(...XINPUT_REMAP_BUTTONS.map(([id, label]) => {
+            const cell = el("label", "gp-remap-cell");
+            cell.append(el("span", "", label));
+            const sel = document.createElement("select");
+            sel.className = "tab-sort-select";
+            sel.setAttribute("aria-label", `Remap ${label}`);
+            const defOpt = document.createElement("option");
+            defOpt.value = id;
+            defOpt.textContent = `${label} (Default)`;
+            sel.append(defOpt);
+            for (const [tId, tLabel] of XINPUT_REMAP_BUTTONS) {
+                if (tId === id) continue;
+                const opt = document.createElement("option");
+                opt.value = tId;
+                opt.textContent = `→ ${tLabel}`;
+                sel.append(opt);
+            }
+            const noneOpt = document.createElement("option");
+            noneOpt.value = "None";
+            noneOpt.textContent = "Disabled";
+            sel.append(noneOpt);
+            sel.value = cal.buttonMap[id] || id;
+            sel.addEventListener("change", () => {
+                if (sel.value === id) delete cal.buttonMap[id];
+                else cal.buttonMap[id] = sel.value;
+                void pushLiveRemapIfActive();
+            });
+            cell.append(sel);
+            return cell;
+        }));
+    }
+
+    for (const [cbId, key] of [
+        ["gp-remap-swap-sticks", "swapSticks"],
+        ["gp-remap-swap-triggers", "swapTriggers"],
+        ["gp-remap-inv-ly", "invertLeftY"],
+        ["gp-remap-inv-ry", "invertRightY"]
+    ]) {
+        byId(cbId)?.addEventListener("change", (ev) => {
+            cal[key] = Boolean(ev.currentTarget.checked);
+            void pushLiveRemapIfActive();
+        });
+    }
+
+    byId("gp-remap-reset")?.addEventListener("click", () => {
+        cal.buttonMap = {};
+        cal.swapSticks = false;
+        cal.swapTriggers = false;
+        cal.invertLeftY = false;
+        cal.invertRightY = false;
+        for (const cbId of ["gp-remap-swap-sticks", "gp-remap-swap-triggers", "gp-remap-inv-ly", "gp-remap-inv-ry"]) {
+            const node = byId(cbId);
+            if (node) node.checked = false;
+        }
+        renderRemapGrid();
+        void pushLiveRemapIfActive();
+        toast("Controller button & stick remap reset to defaults.", "info");
+    });
+
+    function renderKbmGrid() {
+        const grid = byId("gp-kbm-grid");
+        if (!grid || !kbmProfile) return;
+        const ls = byId("gp-kbm-ls-mode");
+        const rs = byId("gp-kbm-rs-mode");
+        const spd = byId("gp-kbm-mouse-speed");
+        if (ls) ls.value = kbmProfile.leftStickMode || "wasd";
+        if (rs) rs.value = kbmProfile.rightStickMode || "mouse";
+        if (spd) spd.value = String(kbmProfile.mouseSpeed ?? 55);
+        show("gp-kbm-speed-val", String(kbmProfile.mouseSpeed ?? 55));
+
+        grid.replaceChildren(...KBM_INPUT_LABELS.map(([id, label]) => {
+            const cell = el("label", "gp-remap-cell");
+            cell.append(el("span", "", label));
+            const sel = document.createElement("select");
+            sel.className = "tab-sort-select";
+            sel.setAttribute("aria-label", `Bind ${label}`);
+            for (const [val, text] of KBM_ACTION_OPTIONS) {
+                const opt = document.createElement("option");
+                opt.value = val;
+                opt.textContent = text;
+                sel.append(opt);
+            }
+            const cur = kbmProfile.bindings?.[id] || "None";
+            sel.value = KBM_ACTION_OPTIONS.some(([v]) => v === cur) ? cur : "None";
+            sel.addEventListener("change", () => {
+                if (!kbmProfile.bindings) kbmProfile.bindings = {};
+                if (sel.value === "None") delete kbmProfile.bindings[id];
+                else kbmProfile.bindings[id] = sel.value;
+            });
+            cell.append(sel);
+            return cell;
+        }));
+    }
+
+    function renderKbmStatus(st) {
+        kbmStatus = st;
+        const instBtn = byId("gp-kbm-install");
+        const launchBtn = byId("gp-kbm-launch");
+        const stopBtn = byId("gp-kbm-stop");
+        if (instBtn) {
+            instBtn.hidden = false;
+            if (st?.anticheatActive) {
+                instBtn.className = "diag-pill diag-crit appmgr-pill-btn";
+                instBtn.textContent = `🛡️ AC Safe (${st.anticheatActive})`;
+                instBtn.title = `Blocked while ${st.anticheatActive} is active`;
+                instBtn.disabled = true;
+            } else if (st?.antimicroxRunning) {
+                instBtn.className = "diag-pill diag-ok appmgr-pill-btn";
+                instBtn.textContent = "● AntiMicroX: Running";
+                instBtn.title = st.antimicroxPath || "AntiMicroX running";
+                instBtn.disabled = true;
+            } else if (st?.antimicroxInstalled) {
+                instBtn.className = "diag-pill diag-ok appmgr-pill-btn";
+                instBtn.textContent = "✓ AntiMicroX: ON";
+                instBtn.title = st.antimicroxPath || "AntiMicroX installed";
+                instBtn.disabled = true;
+            } else {
+                instBtn.className = "diag-pill diag-crit appmgr-pill-btn is-installable";
+                instBtn.textContent = "⬇ AntiMicroX: OFF";
+                instBtn.title = "Click to install AntiMicroX via App Center";
+                instBtn.disabled = false;
+            }
+        }
+        if (launchBtn) launchBtn.disabled = Boolean(st?.anticheatActive);
+        if (stopBtn) stopBtn.disabled = !st?.antimicroxRunning;
+
+        const presetSel = byId("gp-kbm-preset");
+        if (presetSel && Array.isArray(st?.profiles)) {
+            const prevId = kbmProfile?.id || presetSel.value || st.profiles[0]?.id;
+            presetSel.replaceChildren(...st.profiles.map((p) => {
+                const opt = document.createElement("option");
+                opt.value = p.id;
+                opt.textContent = p.name;
+                return opt;
+            }));
+            const chosen = st.profiles.find((p) => p.id === prevId) || st.profiles[0];
+            if (chosen) {
+                presetSel.value = chosen.id;
+                kbmProfile = structuredClone(chosen);
+                renderKbmGrid();
+                show("gp-kbm-msg", chosen.description || `Profile '${chosen.name}' loaded.`);
+            }
+        }
+    }
+
+    async function refreshKbmStatus() {
+        try {
+            const st = await invoke("gamepad_kbm_status");
+            renderKbmStatus(st);
+        } catch (err) {
+            show("gp-kbm-msg", String(err));
+        }
+    }
+
+    byId("gp-kbm-preset")?.addEventListener("change", (ev) => {
+        const id = ev.currentTarget.value;
+        const found = kbmStatus?.profiles?.find((p) => p.id === id);
+        if (found) {
+            kbmProfile = structuredClone(found);
+            renderKbmGrid();
+            show("gp-kbm-msg", found.description || `Loaded '${found.name}'.`);
+        }
+    });
+    byId("gp-kbm-ls-mode")?.addEventListener("change", (ev) => {
+        if (kbmProfile) kbmProfile.leftStickMode = ev.currentTarget.value;
+    });
+    byId("gp-kbm-rs-mode")?.addEventListener("change", (ev) => {
+        if (kbmProfile) kbmProfile.rightStickMode = ev.currentTarget.value;
+    });
+    byId("gp-kbm-mouse-speed")?.addEventListener("input", (ev) => {
+        const v = Number(ev.currentTarget.value) || 55;
+        if (kbmProfile) kbmProfile.mouseSpeed = v;
+        show("gp-kbm-speed-val", String(v));
+    });
+
+    byId("gp-kbm-install")?.addEventListener("click", async () => {
+        const btn = byId("gp-kbm-install");
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = "⏳ AntiMicroX…";
+        }
+        show("gp-kbm-msg", "Installing AntiMicroX via App Center (WinGet / Choco / Scoop)…");
+        toast("Installing AntiMicroX via App Center…", "info");
+        try {
+            await invoke("app_installer_action", {
+                action: { kind: "install_batch", ids: ["AntiMicroX.antimicrox"], manager: null }
+            });
+            await refreshKbmStatus();
+            toast("AntiMicroX installed and ready.", "ok");
+        } catch (err) {
+            show("gp-kbm-msg", String(err));
+            toast(String(err), "crit");
+            await refreshKbmStatus();
+        }
+    });
+
+    byId("gp-kbm-save")?.addEventListener("click", async () => {
+        if (!kbmProfile) return;
+        try {
+            const st = await invoke("gamepad_kbm_save_profile", { profile: kbmProfile });
+            renderKbmStatus(st);
+            show("gp-kbm-msg", `Saved profile '${kbmProfile.name}'.`);
+            toast(`Saved '${kbmProfile.name}' KBM profile.`, "ok");
+        } catch (err) {
+            toast(String(err), "crit");
+        }
+    });
+
+    byId("gp-kbm-export")?.addEventListener("click", async () => {
+        if (!kbmProfile) return;
+        try {
+            const path = await invoke("gamepad_kbm_export", { profile: kbmProfile });
+            show("gp-kbm-msg", `Exported AntiMicroX profile: ${path}`);
+            toast(`Exported .amgp profile to ${path}`, "ok");
+        } catch (err) {
+            toast(String(err), "crit");
+        }
+    });
+
+    byId("gp-kbm-launch")?.addEventListener("click", async () => {
+        if (!kbmProfile) return;
+        try {
+            const msg = await invoke("gamepad_kbm_launch", { profile: kbmProfile });
+            show("gp-kbm-msg", msg);
+            toast(msg, "ok");
+            setTimeout(() => void refreshKbmStatus(), 600);
+        } catch (err) {
+            show("gp-kbm-msg", String(err));
+            toast(String(err), "crit");
+        }
+    });
+
+    byId("gp-kbm-stop")?.addEventListener("click", async () => {
+        try {
+            const msg = await invoke("gamepad_kbm_stop");
+            show("gp-kbm-msg", msg);
+            toast(msg, "info");
+            setTimeout(() => void refreshKbmStatus(), 400);
+        } catch (err) {
+            toast(String(err), "crit");
+        }
+    });
+
+    renderRemapGrid();
 
     byId("gp-win-cal-write")?.addEventListener("click", () => {
         const vidPid = byId("gp-cal-vidpid")?.value || "";
@@ -1362,8 +1666,8 @@ function createGamepadLab(invoke) {
     }
     byId("gd-open-bt")?.addEventListener("click", () => void runGdAction({ kind: "open_bluetooth_settings" }));
     byId("gd-open-sound")?.addEventListener("click", () => void runGdAction({ kind: "open_sound_settings" }));
-    byId("gd-open-phonelink")?.addEventListener("click", () => void runGdAction({ kind: "open_phone_link" }));
-    byId("gd-open-devmgmt")?.addEventListener("click", () => void runGdAction({ kind: "open_device_manager" }));
+    byId("gd-open-phonelink")?.addEventListener("click", () => void window.cwApp?.selectView?.("phonelink"));
+    byId("gd-open-devmgmt")?.addEventListener("click", () => void window.cwApp?.selectView?.("devices"));
     byId("gd-restart-bt")?.addEventListener("click", () => void runGdAction({ kind: "restart_bluetooth_service" }, true));
 
     return {

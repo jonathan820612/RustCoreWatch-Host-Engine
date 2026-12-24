@@ -7,15 +7,18 @@ use std::{
     hash::{BuildHasher, Hasher},
     io::{Read, Write},
     net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const MESH_FILE: &str = "lan-mesh.json";
 const DEFAULT_TCP_PORT: u16 = 9179;
@@ -127,6 +130,10 @@ pub struct PeerTelemetrySnapshot {
     pub active_profile: String,
     pub version: String,
     pub active_alerts_count: usize,
+    #[serde(default)]
+    pub rustdesk_id: Option<String>,
+    #[serde(default)]
+    pub rustdesk_direct_ip: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -184,7 +191,23 @@ pub struct InstalledRemoteTools {
     pub ssh: bool,
     pub deskflow: bool,
     pub rustdesk: bool,
+    pub rustdesk_direct_ip: bool,
+    pub rustdesk_id: Option<String>,
+    pub rustdesk_password: Option<String>,
     pub moonlight: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeshChatMessage {
+    pub id: String,
+    pub from_node_id: String,
+    pub from_name: String,
+    pub to_node_id: String,
+    pub to_name: String,
+    pub text: String,
+    pub timestamp_ms: u64,
+    pub outgoing: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -202,6 +225,7 @@ pub struct LanMeshState {
     pub peer_errors: HashMap<String, String>,
     pub installed_tools: InstalledRemoteTools,
     pub audit_log: Vec<MeshAuditEntry>,
+    pub chat_messages: Vec<MeshChatMessage>,
     pub active_peer: Option<ActivePeerNotice>,
 }
 
@@ -242,7 +266,15 @@ pub enum LanMeshAction {
     LaunchTool {
         node_id: String,
         tool: String,
+        #[serde(default)]
+        target: Option<String>,
+        #[serde(default)]
+        password: Option<String>,
     },
+    SetRustdeskDirectIp {
+        enabled: bool,
+    },
+    RefreshRustdeskPassword,
     SendClipboard {
         node_id: String,
         text: String,
@@ -250,6 +282,14 @@ pub enum LanMeshAction {
     SendFile {
         node_id: String,
         file_path: String,
+    },
+    SendChat {
+        node_id: String,
+        text: String,
+    },
+    ClearChat,
+    LockPeer {
+        node_id: String,
     },
     PullDiagx {
         node_id: String,
@@ -274,6 +314,10 @@ pub trait MeshHostCallbacks: Send + Sync {
     ) -> Result<String, String>;
     fn on_clipboard_received(&self, peer_name: &str, text: &str) -> Result<(), String>;
     fn on_file_received(&self, peer_name: &str, saved_path: &Path);
+    fn on_chat_received(&self, _peer_name: &str, _text: &str) {}
+    fn on_lock_requested(&self, _peer_name: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 struct RuntimeState {
@@ -283,6 +327,7 @@ struct RuntimeState {
     outbound_nonces: HashMap<String, String>,
     peer_telemetry: HashMap<String, PeerTelemetrySnapshot>,
     peer_errors: HashMap<String, String>,
+    chat_messages: Vec<MeshChatMessage>,
     active_peer: Option<ActivePeerNotice>,
     pair_rate: HashMap<String, Instant>,
 }
@@ -350,6 +395,7 @@ impl LanMeshEngine {
                 outbound_nonces: HashMap::new(),
                 peer_telemetry: HashMap::new(),
                 peer_errors: HashMap::new(),
+                chat_messages: Vec::new(),
                 active_peer: None,
                 pair_rate: HashMap::new(),
             }),
@@ -426,6 +472,7 @@ impl LanMeshEngine {
             peer_errors: rt.peer_errors.clone(),
             installed_tools: detect_installed_tools(),
             audit_log: rt.config.audit_log.clone(),
+            chat_messages: rt.chat_messages.clone(),
             active_peer: rt.active_peer.clone(),
         }
     }
@@ -649,10 +696,17 @@ impl LanMeshEngine {
                 };
                 send_wol_magic_packet(&mac)?
             }
-            LanMeshAction::LaunchTool { node_id, tool } => {
+            LanMeshAction::LaunchTool {
+                node_id,
+                tool,
+                target,
+                password,
+            } => {
                 let (name, host) = self.peer_host(&node_id)?;
-                launch_external_tool(&name, &host, &tool)?
+                launch_external_tool(&name, &host, &tool, target.as_deref(), password.as_deref())?
             }
+            LanMeshAction::SetRustdeskDirectIp { enabled } => set_rustdesk_direct_ip(enabled)?,
+            LanMeshAction::RefreshRustdeskPassword => refresh_rustdesk_password()?,
             LanMeshAction::SendClipboard { node_id, text } => {
                 if text.trim().is_empty() {
                     return Err("Clipboard text is empty.".into());
@@ -675,6 +729,13 @@ impl LanMeshEngine {
                     .unwrap_or("drop.bin");
                 self.send_quick_drop(&node_id, "file", fname, &bytes)?
             }
+            LanMeshAction::SendChat { node_id, text } => self.send_chat(&node_id, &text)?,
+            LanMeshAction::ClearChat => {
+                let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+                rt.chat_messages.clear();
+                "Cleared LAN Mesh messenger history.".into()
+            }
+            LanMeshAction::LockPeer { node_id } => self.lock_peer(&node_id)?,
             LanMeshAction::PullDiagx { node_id } => self.pull_remote_diagx(&node_id)?,
             LanMeshAction::SyncRoom {
                 node_id,
@@ -972,6 +1033,101 @@ impl LanMeshEngine {
         ))
     }
 
+    fn push_chat_message(&self, msg: MeshChatMessage) {
+        let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        rt.chat_messages.push(msg);
+        if rt.chat_messages.len() > 100 {
+            let excess = rt.chat_messages.len() - 100;
+            rt.chat_messages.drain(..excess);
+        }
+    }
+
+    fn send_chat(&self, node_id: &str, raw_text: &str) -> Result<String, String> {
+        let text = raw_text.trim();
+        if text.is_empty() {
+            return Err("Message cannot be empty.".into());
+        }
+        let text: String = text.chars().take(2000).collect();
+        let (my_id, my_name, peer) = {
+            let rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+            let peer = rt
+                .config
+                .peers
+                .iter()
+                .find(|p| p.node_id == node_id)
+                .cloned()
+                .ok_or_else(|| "Paired peer not found.".to_owned())?;
+            (
+                rt.config.node_id.clone(),
+                rt.config.device_name.clone(),
+                peer,
+            )
+        };
+        let key = peer_key(&peer)?;
+        let encrypted = encrypt_payload(&key, text.as_bytes());
+        let body = serde_json::json!({
+            "blobB64": secrets::base64_encode(&encrypted),
+        })
+        .to_string();
+        let (status, resp) = signed_peer_request(
+            &peer.host,
+            peer.port,
+            "POST",
+            "/mesh/chat",
+            &my_id,
+            &key,
+            body.as_bytes(),
+        )?;
+        if status >= 400 {
+            return Err(format!(
+                "Message rejected by '{}' (HTTP {status}): {}",
+                peer.name,
+                String::from_utf8_lossy(&resp)
+            ));
+        }
+        self.push_chat_message(MeshChatMessage {
+            id: random_hex(8),
+            from_node_id: my_id,
+            from_name: my_name,
+            to_node_id: peer.node_id.clone(),
+            to_name: peer.name.clone(),
+            text: text.clone(),
+            timestamp_ms: now_ms(),
+            outgoing: true,
+        });
+        self.record_audit(&peer.name, "LAN Chat", &text, true, false);
+        Ok(format!("Sent message to '{}'.", peer.name))
+    }
+
+    fn lock_peer(&self, node_id: &str) -> Result<String, String> {
+        let (my_id, peer) = self.peer_with_id(node_id)?;
+        let key = peer_key(&peer)?;
+        let (status, resp) = signed_peer_request(
+            &peer.host,
+            peer.port,
+            "POST",
+            "/mesh/lock",
+            &my_id,
+            &key,
+            b"{}",
+        )?;
+        if status >= 400 {
+            return Err(format!(
+                "Remote lock rejected by '{}' (HTTP {status}): {}",
+                peer.name,
+                String::from_utf8_lossy(&resp)
+            ));
+        }
+        self.record_audit(
+            &peer.name,
+            "Remote Lock",
+            "Locked remote workstation",
+            true,
+            false,
+        );
+        Ok(format!("Locked '{}' workstation.", peer.name))
+    }
+
     fn pull_remote_diagx(&self, node_id: &str) -> Result<String, String> {
         let (my_id, peer) = self.peer_with_id(node_id)?;
         let key = peer_key(&peer)?;
@@ -1093,8 +1249,10 @@ impl LanMeshEngine {
             write_http(&mut stream, "403 Forbidden", b"{\"error\":\"LAN only\"}");
             return;
         }
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+        // Windows TcpListener::accept() inherits non-blocking mode from the listener.
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
         let Some((method, path, headers, body)) = read_http_request(&mut stream) else {
             return;
         };
@@ -1331,6 +1489,84 @@ impl LanMeshEngine {
                             "500 Internal Server Error",
                             b"Failed writing drop file.",
                         );
+                    }
+                }
+            }
+            ("POST", "/mesh/chat") => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct ChatReq {
+                    blob_b64: String,
+                }
+                let Ok(req) = serde_json::from_slice::<ChatReq>(&body) else {
+                    write_http(&mut stream, "400 Bad Request", b"Invalid chat payload.");
+                    return;
+                };
+                let Some(blob) = secrets::base64_decode(&req.blob_b64) else {
+                    write_http(&mut stream, "400 Bad Request", b"Invalid base64 blob.");
+                    return;
+                };
+                let Ok(plain) = decrypt_payload(&key, &blob) else {
+                    write_http(&mut stream, "403 Forbidden", b"Chat decryption failed.");
+                    return;
+                };
+                let text: String = String::from_utf8_lossy(&plain)
+                    .trim()
+                    .chars()
+                    .take(2000)
+                    .collect();
+                if text.is_empty() {
+                    write_http(&mut stream, "400 Bad Request", b"Empty message.");
+                    return;
+                }
+                let (my_id, my_name) = {
+                    let rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+                    (rt.config.node_id.clone(), rt.config.device_name.clone())
+                };
+                self.push_chat_message(MeshChatMessage {
+                    id: random_hex(8),
+                    from_node_id: peer.node_id.clone(),
+                    from_name: peer.name.clone(),
+                    to_node_id: my_id,
+                    to_name: my_name,
+                    text: text.clone(),
+                    timestamp_ms: now_ms(),
+                    outgoing: false,
+                });
+                self.callbacks.on_chat_received(&peer.name, &text);
+                self.record_audit(&peer.name, "LAN Chat", &text, true, true);
+                write_http(&mut stream, "200 OK", b"{\"ok\":true}");
+            }
+            ("POST", "/mesh/lock") => {
+                if !peer.allow_workspace {
+                    self.record_audit(
+                        &peer.name,
+                        "Remote Lock",
+                        "Denied (Workspace permission off)",
+                        false,
+                        true,
+                    );
+                    write_http(
+                        &mut stream,
+                        "403 Forbidden",
+                        b"Workspace permission disabled on peer.",
+                    );
+                    return;
+                }
+                match self.callbacks.on_lock_requested(&peer.name) {
+                    Ok(()) => {
+                        self.record_audit(
+                            &peer.name,
+                            "Remote Lock",
+                            "Workstation locked by peer",
+                            true,
+                            true,
+                        );
+                        write_http(&mut stream, "200 OK", b"{\"ok\":true}");
+                    }
+                    Err(e) => {
+                        self.record_audit(&peer.name, "Remote Lock", &e, false, true);
+                        write_http(&mut stream, "500 Internal Server Error", e.as_bytes());
                     }
                 }
             }
@@ -1797,8 +2033,13 @@ fn signed_peer_request(
     let sig = hex_encode(&compute_request_sig(key, method, path, &ts, body));
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))
         .map_err(|e| format!("Could not reach {addr}: {e}"))?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let timeout = if path == "/mesh/quickdrop" {
+        Duration::from_secs(15)
+    } else {
+        Duration::from_secs(5)
+    };
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
     let req = format!(
         "{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nX-Cw-Node: {my_node_id}\r\nX-Cw-Ts: {ts}\r\nX-Cw-Sig: {sig}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
@@ -1807,6 +2048,7 @@ fn signed_peer_request(
         .write_all(req.as_bytes())
         .map_err(|e| e.to_string())?;
     stream.write_all(body).map_err(|e| e.to_string())?;
+    let _ = stream.flush();
     read_http_response(&mut stream)
 }
 
@@ -1817,7 +2059,11 @@ fn read_http_request(stream: &mut TcpStream) -> Option<HttpRequestParts> {
     let mut chunk = [0u8; 4096];
     let mut header_end = None;
     while header_end.is_none() && buf.len() < 32 * 1024 {
-        let n = stream.read(&mut chunk).ok()?;
+        let n = match stream.read(&mut chunk) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        };
         if n == 0 {
             break;
         }
@@ -1845,7 +2091,11 @@ fn read_http_request(stream: &mut TcpStream) -> Option<HttpRequestParts> {
     }
     let mut body = buf[end + 4..].to_vec();
     while body.len() < content_len {
-        let n = stream.read(&mut chunk).ok()?;
+        let n = match stream.read(&mut chunk) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        };
         if n == 0 {
             break;
         }
@@ -1868,10 +2118,14 @@ fn read_http_response(stream: &mut TcpStream) -> Result<(u16, Vec<u8>), String> 
                 }
                 buf.extend_from_slice(&chunk[..n]);
             }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(format!("Read error: {e}")),
         }
     }
     let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+        if buf.is_empty() {
+            return Err("Peer closed the connection before responding (make sure both PCs are running the latest RustCoreWatch build).".into());
+        }
         return Err("Malformed HTTP response.".into());
     };
     let head = String::from_utf8_lossy(&buf[..end]);
@@ -1919,7 +2173,13 @@ fn send_wol_magic_packet(mac: &str) -> Result<String, String> {
     Ok(format!("Sent Wake-on-LAN magic packet to {mac}."))
 }
 
-fn launch_external_tool(name: &str, host: &str, tool: &str) -> Result<String, String> {
+fn launch_external_tool(
+    name: &str,
+    host: &str,
+    tool: &str,
+    target: Option<&str>,
+    password: Option<&str>,
+) -> Result<String, String> {
     match tool {
         "rdp" => {
             Command::new("mstsc.exe")
@@ -1951,13 +2211,28 @@ fn launch_external_tool(name: &str, host: &str, tool: &str) -> Result<String, St
             "Deskflow / Input Leap",
             "Deskflow.Deskflow",
         ),
-        "rustdesk" => launch_installed_companion(
-            &[r"RustDesk\rustdesk.exe"],
-            &["rustdesk.exe"],
-            &["--connect", host],
-            "RustDesk",
-            "RustDesk.RustDesk",
-        ),
+        "rustdesk" => {
+            let connect_target = target
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(host);
+            let mut args = vec!["--connect", connect_target];
+            let pw_clean = password.map(str::trim).filter(|s| !s.is_empty());
+            if let Some(pw) = pw_clean {
+                args.push("--password");
+                args.push(pw);
+            }
+            if let Some(candidate) = find_rustdesk_binary() {
+                Command::new(&candidate)
+                    .args(&args)
+                    .spawn()
+                    .map_err(|e| format!("Failed launching RustDesk: {e}"))?;
+                return Ok(format!(
+                    "Launched RustDesk connecting to '{connect_target}' ({name})."
+                ));
+            }
+            crate::app_installer::install_curated_app_smart("RustDesk.RustDesk")
+        }
         "moonlight" => launch_installed_companion(
             &[
                 r"Moonlight Game Streaming\Moonlight.exe",
@@ -1970,6 +2245,184 @@ fn launch_external_tool(name: &str, host: &str, tool: &str) -> Result<String, St
         ),
         _ => Err(format!("Unsupported remote tool '{tool}'.")),
     }
+}
+
+fn find_rustdesk_binary() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(p) = std::env::var_os(var) {
+            candidates.push(PathBuf::from(p).join("RustDesk").join("rustdesk.exe"));
+        }
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(
+            PathBuf::from(local)
+                .join("Programs")
+                .join("RustDesk")
+                .join("rustdesk.exe"),
+        );
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            candidates.push(dir.join("rustdesk.exe"));
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 65_536))
+}
+
+fn rustdesk_config_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        paths.push(
+            PathBuf::from(appdata)
+                .join("RustDesk")
+                .join("config")
+                .join("RustDesk2.toml"),
+        );
+    }
+    let svc_cfg = PathBuf::from(
+        r"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk2.toml",
+    );
+    if svc_cfg.is_file() {
+        paths.push(svc_cfg);
+    }
+    paths
+}
+
+fn read_rustdesk_direct_ip_from_str(raw: &str) -> bool {
+    let mut in_options = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_options = trimmed.eq_ignore_ascii_case("[options]");
+            continue;
+        }
+        if (in_options || !raw.contains("[options]"))
+            && let Some((k, v)) = trimmed.split_once('=')
+            && k.trim() == "direct-server"
+        {
+            let val = v.trim().trim_matches(|c| c == '\'' || c == '"');
+            return val.eq_ignore_ascii_case("Y") || val.eq_ignore_ascii_case("true") || val == "1";
+        }
+    }
+    false
+}
+
+fn patch_rustdesk_direct_server(raw: &str, enabled: bool) -> String {
+    let target_line = if enabled {
+        "direct-server = 'Y'"
+    } else {
+        "direct-server = ''"
+    };
+    let mut out = Vec::new();
+    let mut in_options = false;
+    let mut saw_options = false;
+    let mut replaced = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if in_options && !replaced {
+                out.push(target_line.to_owned());
+                replaced = true;
+            }
+            in_options = trimmed.eq_ignore_ascii_case("[options]");
+            if in_options {
+                saw_options = true;
+            }
+            out.push(line.to_owned());
+            continue;
+        }
+        if in_options
+            && let Some((k, _)) = trimmed.split_once('=')
+            && k.trim() == "direct-server"
+        {
+            if !replaced {
+                out.push(target_line.to_owned());
+                replaced = true;
+            }
+            continue;
+        }
+        out.push(line.to_owned());
+    }
+    if !replaced {
+        if !saw_options {
+            if !out.is_empty() && !out.last().is_some_and(String::is_empty) {
+                out.push(String::new());
+            }
+            out.push("[options]".into());
+        }
+        out.push(target_line.into());
+    }
+    let mut joined = out.join("\n");
+    if !joined.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined
+}
+
+pub fn local_rustdesk_direct_ip() -> bool {
+    find_rustdesk_binary().is_some() && read_rustdesk_direct_ip()
+}
+
+fn read_rustdesk_direct_ip() -> bool {
+    rustdesk_config_paths().into_iter().any(|p| {
+        fs::read_to_string(&p)
+            .ok()
+            .is_some_and(|raw| read_rustdesk_direct_ip_from_str(&raw))
+    })
+}
+
+fn set_rustdesk_direct_ip(enabled: bool) -> Result<String, String> {
+    let paths = rustdesk_config_paths();
+    if paths.is_empty() {
+        return Err(
+            "Could not locate RustDesk config folder (%APPDATA%\\RustDesk\\config).".into(),
+        );
+    }
+    let mut updated = 0usize;
+    for (idx, p) in paths.iter().enumerate() {
+        if idx > 0 && !p.is_file() {
+            continue;
+        }
+        if let Some(parent) = p.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let existing = fs::read_to_string(p).unwrap_or_default();
+        let next = patch_rustdesk_direct_server(&existing, enabled);
+        if fs::write(p, next).is_ok() {
+            updated += 1;
+        }
+    }
+    if updated == 0 {
+        return Err(
+            "Failed updating RustDesk2.toml (try running as Administrator if using the system service config)."
+                .into(),
+        );
+    }
+    if enabled && crate::native::elevated() {
+        let _ = Command::new("netsh")
+            .args([
+                "advfirewall",
+                "firewall",
+                "add",
+                "rule",
+                "name=CoreWatch RustDesk Direct IP",
+                "dir=in",
+                "action=allow",
+                "protocol=TCP",
+                "localport=21118",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+    Ok(if enabled {
+        "Enabled RustDesk Direct IP Access (direct-server = 'Y', TCP 21118). Restart RustDesk if open so it reloads."
+            .into()
+    } else {
+        "Disabled RustDesk Direct IP Access (direct-server = '').".into()
+    })
 }
 
 fn find_installed_companion(rel_paths: &[&str], path_bins: &[&str]) -> Option<PathBuf> {
@@ -2005,6 +2458,92 @@ fn find_installed_companion(rel_paths: &[&str], path_bins: &[&str]) -> Option<Pa
     None
 }
 
+pub fn parse_rustdesk_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let digits: String = trimmed.chars().filter(|c| c.is_ascii_digit()).collect();
+    if (6..=15).contains(&digits.len()) && digits.len() == trimmed.replace(' ', "").len() {
+        Some(digits)
+    } else {
+        None
+    }
+}
+
+pub fn local_rustdesk_id() -> Option<String> {
+    type IdCache = Mutex<Option<(Instant, Option<String>)>>;
+    static CACHE: OnceLock<IdCache> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock()
+        && let Some((ts, ref cached)) = *guard
+        && ts.elapsed() < Duration::from_secs(60)
+    {
+        return cached.clone();
+    }
+    let resolved = find_rustdesk_binary().and_then(|exe| {
+        Command::new(exe)
+            .arg("--get-id")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| parse_rustdesk_id(&String::from_utf8_lossy(&o.stdout)))
+    });
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some((Instant::now(), resolved.clone()));
+    }
+    resolved
+}
+
+static LOCAL_RUSTDESK_PASSWORD: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn local_rustdesk_password() -> Option<String> {
+    LOCAL_RUSTDESK_PASSWORD
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+}
+
+fn generate_rustdesk_password() -> String {
+    const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+    let hex = random_hex(8);
+    let bytes = hex.as_bytes();
+    let mut out = String::with_capacity(8);
+    for i in 0..8 {
+        let a = bytes.get(i * 2).copied().unwrap_or(b'0') as usize;
+        let b = bytes.get(i * 2 + 1).copied().unwrap_or(b'1') as usize;
+        let idx = (a.wrapping_mul(31).wrapping_add(b)) % ALPHABET.len();
+        out.push(ALPHABET[idx] as char);
+    }
+    out
+}
+
+fn refresh_rustdesk_password() -> Result<String, String> {
+    let exe = find_rustdesk_binary()
+        .ok_or_else(|| "RustDesk is not installed on this PC.".to_string())?;
+    let pw = generate_rustdesk_password();
+    let out = Command::new(&exe)
+        .args(["--password", &pw])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Failed running rustdesk.exe --password: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let detail = if !err.is_empty() { err } else { msg };
+        return Err(format!(
+            "Failed updating RustDesk password (RustDesk's --password CLI requires Administrator privileges — restart RustCoreWatch as Admin in Settings → General). {detail}"
+        ));
+    }
+    if let Ok(mut guard) = LOCAL_RUSTDESK_PASSWORD
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+    {
+        *guard = Some(pw);
+    }
+    let _ = local_rustdesk_id();
+    Ok("Rotated local RustDesk password via CLI (kept in memory for this session only).".into())
+}
+
 fn detect_installed_tools() -> InstalledRemoteTools {
     let sys_root = std::env::var_os("SystemRoot").map(PathBuf::from);
     let rdp = sys_root
@@ -2024,8 +2563,14 @@ fn detect_installed_tools() -> InstalledRemoteTools {
         &["deskflow.exe", "input-leap.exe", "barrier.exe"],
     )
     .is_some();
-    let rustdesk =
-        find_installed_companion(&[r"RustDesk\rustdesk.exe"], &["rustdesk.exe"]).is_some();
+    let rustdesk = find_rustdesk_binary().is_some();
+    let rustdesk_direct_ip = rustdesk && read_rustdesk_direct_ip();
+    let rustdesk_id = if rustdesk { local_rustdesk_id() } else { None };
+    let rustdesk_password = if rustdesk {
+        local_rustdesk_password()
+    } else {
+        None
+    };
     let moonlight = find_installed_companion(
         &[
             r"Moonlight Game Streaming\Moonlight.exe",
@@ -2039,6 +2584,9 @@ fn detect_installed_tools() -> InstalledRemoteTools {
         ssh,
         deskflow,
         rustdesk,
+        rustdesk_direct_ip,
+        rustdesk_id,
+        rustdesk_password,
         moonlight,
     }
 }
@@ -2245,7 +2793,7 @@ mod tests {
                 gpu_temp_c: Some(46.0),
                 ram_pct: Some(42.0),
                 active_profile: "Normal".into(),
-                version: "2.4.0-beta.3".into(),
+                version: "2.4.0-beta.4".into(),
                 ..Default::default()
             }
         }
@@ -2365,6 +2913,261 @@ mod tests {
             })
             .unwrap();
         assert!(diagx.contains("Score: 96"));
+
+        node_a.stop();
+        node_b.stop();
+    }
+
+    #[test]
+    fn toggles_rustdesk_direct_server_toml_cleanly() {
+        let initial = "rendezvous_server = 'rs-ny.rustdesk.com'\n[options]\nallow-remote-config-modification = 'Y'\n";
+        let enabled = patch_rustdesk_direct_server(initial, true);
+        assert!(read_rustdesk_direct_ip_from_str(&enabled));
+        assert!(enabled.contains("allow-remote-config-modification = 'Y'"));
+        assert!(enabled.contains("direct-server = 'Y'"));
+
+        let disabled = patch_rustdesk_direct_server(&enabled, false);
+        assert!(!read_rustdesk_direct_ip_from_str(&disabled));
+        assert!(disabled.contains("direct-server = ''"));
+    }
+
+    #[test]
+    fn parses_rustdesk_id_cleanly() {
+        assert_eq!(
+            parse_rustdesk_id("1674449141").as_deref(),
+            Some("1674449141")
+        );
+        assert_eq!(
+            parse_rustdesk_id(" 1 674 449 141\n").as_deref(),
+            Some("1674449141")
+        );
+        assert_eq!(parse_rustdesk_id("error: failed"), None);
+        assert_eq!(parse_rustdesk_id("123"), None);
+    }
+
+    #[test]
+    fn generates_valid_rustdesk_password() {
+        let p1 = generate_rustdesk_password();
+        let p2 = generate_rustdesk_password();
+        assert_eq!(p1.len(), 8);
+        assert!(p1.bytes().all(|b| b.is_ascii_alphanumeric()));
+        assert_ne!(p1, p2);
+    }
+
+    #[test]
+    fn quick_drop_transfers_multi_megabyte_file_over_loopback() {
+        struct DropCapture {
+            saved: Mutex<Option<PathBuf>>,
+        }
+        impl MeshHostCallbacks for DropCapture {
+            fn local_telemetry(&self) -> PeerTelemetrySnapshot {
+                PeerTelemetrySnapshot::default()
+            }
+            fn local_diagx_brief(&self) -> RemoteDiagxBrief {
+                RemoteDiagxBrief::default()
+            }
+            fn on_clipboard_received(&self, _from: &str, _text: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn on_file_received(&self, _from: &str, path: &Path) {
+                *self.saved.lock().unwrap() = Some(path.to_path_buf());
+            }
+            fn on_forwarded_alert(
+                &self,
+                _peer_name: &str,
+                _rule_name: &str,
+                _severity: &str,
+                _message: &str,
+            ) {
+            }
+            fn on_sync_request(
+                &self,
+                _peer_name: &str,
+                _rgb_preset: Option<&str>,
+                _profile_id: Option<&str>,
+            ) -> Result<String, String> {
+                Ok("ok".into())
+            }
+        }
+
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let cap_b = Arc::new(DropCapture {
+            saved: Mutex::new(None),
+        });
+        let node_a = LanMeshEngine::open_with_ports(
+            Some(dir_a.path()),
+            0,
+            0,
+            Arc::new(DropCapture {
+                saved: Mutex::new(None),
+            }),
+        );
+        let node_b = LanMeshEngine::open_with_ports(Some(dir_b.path()), 0, 0, cap_b.clone());
+
+        let (state_b, _) = node_b
+            .execute(LanMeshAction::SetEnabled { enabled: true })
+            .unwrap();
+        let (state_a, _) = node_a
+            .execute(LanMeshAction::SetEnabled { enabled: true })
+            .unwrap();
+        node_a
+            .execute(LanMeshAction::RequestPair {
+                host: "127.0.0.1".into(),
+                port: state_b.tcp_port,
+            })
+            .unwrap();
+        let pin = node_b.snapshot().pending_requests[0].pin.clone();
+        node_a
+            .execute(LanMeshAction::ConfirmPair {
+                host: "127.0.0.1".into(),
+                port: state_b.tcp_port,
+                pin,
+            })
+            .unwrap();
+        node_b
+            .execute(LanMeshAction::UpdatePermissions {
+                node_id: state_a.node_id,
+                allow_telemetry: true,
+                allow_workspace: true,
+                allow_alert_forwarding: false,
+            })
+            .unwrap();
+
+        let src_path = dir_a.path().join("payload_2mb.bin");
+        let payload: Vec<u8> = (0..(2 * 1024 * 1024)).map(|i| (i % 251) as u8).collect();
+        fs::write(&src_path, &payload).unwrap();
+
+        let (_, msg) = node_a
+            .execute(LanMeshAction::SendFile {
+                node_id: state_b.node_id,
+                file_path: src_path.to_string_lossy().into_owned(),
+            })
+            .unwrap();
+        assert!(msg.contains("payload_2mb.bin"), "unexpected msg: {msg}");
+
+        let recv_path = cap_b.saved.lock().unwrap().clone().expect("saved path");
+        let recv_bytes = fs::read(&recv_path).unwrap();
+        let _ = fs::remove_file(&recv_path);
+        assert_eq!(recv_bytes.len(), payload.len());
+        assert_eq!(recv_bytes, payload);
+
+        node_a.stop();
+        node_b.stop();
+    }
+
+    #[test]
+    fn chat_messenger_and_remote_lock_enforce_permissions() {
+        struct ChatLockCapture {
+            chats: Mutex<Vec<(String, String)>>,
+            locked: AtomicBool,
+        }
+        impl MeshHostCallbacks for ChatLockCapture {
+            fn local_telemetry(&self) -> PeerTelemetrySnapshot {
+                PeerTelemetrySnapshot::default()
+            }
+            fn local_diagx_brief(&self) -> RemoteDiagxBrief {
+                RemoteDiagxBrief::default()
+            }
+            fn on_forwarded_alert(&self, _: &str, _: &str, _: &str, _: &str) {}
+            fn on_sync_request(
+                &self,
+                _: &str,
+                _: Option<&str>,
+                _: Option<&str>,
+            ) -> Result<String, String> {
+                Ok("ok".into())
+            }
+            fn on_clipboard_received(&self, _: &str, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn on_file_received(&self, _: &str, _: &Path) {}
+            fn on_chat_received(&self, peer_name: &str, text: &str) {
+                self.chats
+                    .lock()
+                    .unwrap()
+                    .push((peer_name.to_owned(), text.to_owned()));
+            }
+            fn on_lock_requested(&self, _peer_name: &str) -> Result<(), String> {
+                self.locked.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let cap_b = Arc::new(ChatLockCapture {
+            chats: Mutex::new(Vec::new()),
+            locked: AtomicBool::new(false),
+        });
+        let node_a = LanMeshEngine::open_with_ports(
+            Some(dir_a.path()),
+            0,
+            0,
+            Arc::new(ChatLockCapture {
+                chats: Mutex::new(Vec::new()),
+                locked: AtomicBool::new(false),
+            }),
+        );
+        let node_b = LanMeshEngine::open_with_ports(Some(dir_b.path()), 0, 0, cap_b.clone());
+
+        let (state_b, _) = node_b
+            .execute(LanMeshAction::SetEnabled { enabled: true })
+            .unwrap();
+        let (state_a, _) = node_a
+            .execute(LanMeshAction::SetEnabled { enabled: true })
+            .unwrap();
+        node_a
+            .execute(LanMeshAction::RequestPair {
+                host: "127.0.0.1".into(),
+                port: state_b.tcp_port,
+            })
+            .unwrap();
+        let pin = node_b.snapshot().pending_requests[0].pin.clone();
+        node_a
+            .execute(LanMeshAction::ConfirmPair {
+                host: "127.0.0.1".into(),
+                port: state_b.tcp_port,
+                pin,
+            })
+            .unwrap();
+
+        // Chat works for paired peers
+        let (snap_a, _) = node_a
+            .execute(LanMeshAction::SendChat {
+                node_id: state_b.node_id.clone(),
+                text: "Dinner is ready!".into(),
+            })
+            .unwrap();
+        assert_eq!(snap_a.chat_messages.len(), 1);
+        assert!(snap_a.chat_messages[0].outgoing);
+        assert_eq!(cap_b.chats.lock().unwrap().len(), 1);
+        assert_eq!(cap_b.chats.lock().unwrap()[0].1, "Dinner is ready!");
+        assert_eq!(node_b.snapshot().chat_messages.len(), 1);
+        assert!(!node_b.snapshot().chat_messages[0].outgoing);
+
+        // Remote lock is denied when Workspace permission is off
+        let denied = node_a.execute(LanMeshAction::LockPeer {
+            node_id: state_b.node_id.clone(),
+        });
+        assert!(denied.is_err());
+        assert!(!cap_b.locked.load(Ordering::SeqCst));
+
+        // Remote lock succeeds once Workspace permission is enabled
+        node_b
+            .execute(LanMeshAction::UpdatePermissions {
+                node_id: state_a.node_id,
+                allow_telemetry: true,
+                allow_workspace: true,
+                allow_alert_forwarding: false,
+            })
+            .unwrap();
+        node_a
+            .execute(LanMeshAction::LockPeer {
+                node_id: state_b.node_id,
+            })
+            .unwrap();
+        assert!(cap_b.locked.load(Ordering::SeqCst));
 
         node_a.stop();
         node_b.stop();

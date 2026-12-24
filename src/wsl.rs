@@ -87,6 +87,8 @@ pub enum WslAction {
     Install { name: String },
     OnlineList,
     OpenConfig,
+    ReadRawConfig,
+    WriteRawConfig { content: String },
     SaveConfig { config: WslConfig },
 }
 
@@ -635,6 +637,24 @@ pub fn execute(action: WslAction) -> Result<String, String> {
             }
             dashboard_actions::shell_open("notepad.exe", Some(&path.to_string_lossy()), false)?;
             Ok(format!("Opened {} in Notepad.", path.display()))
+        }
+        WslAction::ReadRawConfig => {
+            let path = wslconfig_path();
+            if !path.exists() {
+                return Ok("[wsl2]\n".into());
+            }
+            fs::read_to_string(&path).map_err(|e| format!("Failed reading .wslconfig: {e}"))
+        }
+        WslAction::WriteRawConfig { content } => {
+            if content.len() > 256 * 1024 {
+                return Err(".wslconfig content exceeds 256 KiB safety limit.".into());
+            }
+            let path = wslconfig_path();
+            crate::secrets::write_bytes_atomic(&path, content.as_bytes());
+            Ok(format!(
+                "Saved {} in-app. Run 'Shutdown All' to apply.",
+                path.display()
+            ))
         }
         WslAction::SaveConfig { config } => {
             let path = wslconfig_path();

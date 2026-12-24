@@ -71,7 +71,7 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 
 ---
 
-## What's New in `v2.4.0-beta.3`
+## What's New in `v2.4.0-beta.4`
 
 - **🗺️ Interactive Motherboard Blueprint (Optional Module)**: Customizable, drag-and-snap SVG PCB layout mapper (`%LOCALAPPDATA%\CoreWatch\board-layouts\`) with drag-to-resize components, right-click vertical text rotation, color coding, structured Connector Spec dropdowns, live SuperIO Fan / AIO Pump binding, and custom CPU/GPU/RAM/NVMe Telemetry Source binding.
 - **🕸️ CoreWatch LAN Mesh (Phase 1 & 2)**: Opt-in private-LAN peer discovery (`OFF` by default), 6-digit PIN pairing (`HMAC-SHA256` + DPAPI keys), per-peer permissions, Room-Wide RGB & Profile Sync, encrypted LAN Quick-Drop, remote UltimaDiagX pulls, external KVM/remote launchers (**RDP / SSH / Deskflow / RustDesk / Moonlight**), Activity Console, and Windows Prerequisites guide.
@@ -89,7 +89,7 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 > [!NOTE]
 > **🛡️ Anti-Cheat Safe by Design:** RustCoreWatch uses zero DLL injection, zero game memory hooks, and ETW-based Micro-HUD FPS (`Microsoft-Windows-DXGI`). See the **[Anti-Cheat Safety & Guardrails Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** for PawnIO vs. legacy WinRing0 and ViGEmBus guidance.
 
-For full changelogs (`v2.4.0-beta.3` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Release-Notes)**.
+For full changelogs (`v2.4.0-beta.4` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Release-Notes)**.
 
 ---
 

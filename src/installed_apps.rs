@@ -10,7 +10,7 @@ use std::{
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 use winreg::{
     RegKey,
-    enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ},
+    enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE},
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -28,6 +28,7 @@ pub struct InstalledApp {
     pub source: String,
     pub is_system: bool,
     pub launch_target: Option<String>,
+    pub uninstaller_missing: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -36,6 +37,7 @@ pub enum AppAction {
     OpenFolder { path: String },
     Uninstall { id: String },
     UninstallTerminal { id: String },
+    RemoveStaleEntry { id: String },
     Launch { target: String },
 }
 
@@ -318,6 +320,12 @@ pub fn list() -> Vec<InstalledApp> {
             } else {
                 infer_launch_exe(&display_icon, &install_location, &name)
             };
+            let uninstaller_missing = is_uninstaller_missing(
+                &uninstall_string,
+                &install_location,
+                &display_icon,
+                launch_target.as_deref(),
+            );
 
             apps.push(InstalledApp {
                 id: format!("{scope}|{key_name}"),
@@ -332,6 +340,7 @@ pub fn list() -> Vec<InstalledApp> {
                 source: "Windows".into(),
                 is_system,
                 launch_target,
+                uninstaller_missing,
             });
         }
     }
@@ -390,6 +399,7 @@ fn append_scoop_apps(apps: &mut Vec<InstalledApp>, seen: &mut HashSet<String>) {
             source: "Scoop".into(),
             is_system: false,
             launch_target,
+            uninstaller_missing: false,
         });
     }
 }
@@ -449,6 +459,7 @@ fn append_choco_apps(apps: &mut Vec<InstalledApp>, seen: &mut HashSet<String>) {
             source: "Chocolatey".into(),
             is_system: false,
             launch_target: None,
+            uninstaller_missing: false,
         });
     }
 }
@@ -666,8 +677,185 @@ pub fn execute(action: AppAction) -> Result<String, String> {
                 app.source, app.name
             ))
         }
+        AppAction::RemoveStaleEntry { id } => remove_stale_uninstall_entry(&id),
         AppAction::Launch { target } => crate::app_installer::launch_app(&target),
     }
+}
+
+fn expand_env_vars(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        if let Some(end) = after.find('%') {
+            let var_name = &after[..end];
+            if !var_name.is_empty()
+                && !var_name.contains(' ')
+                && let Ok(val) = std::env::var(var_name)
+            {
+                out.push_str(&val);
+            } else {
+                out.push('%');
+                out.push_str(var_name);
+                out.push('%');
+            }
+            rest = &after[end + 1..];
+        } else {
+            out.push('%');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn resolve_command_exe(cmd: &str) -> Option<String> {
+    let expanded = expand_env_vars(cmd);
+    let trimmed = expanded.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let end = rest.find('"')?;
+        let exe = rest[..end].trim();
+        return (!exe.is_empty()).then(|| exe.to_owned());
+    }
+    // For unquoted commands (e.g. `C:\Program Files (x86)\Steam\uninstall.exe /S`),
+    // check progressively longer space-delimited prefixes or `.exe`/`.bat`/`.cmd`/`.msi` boundaries.
+    let lower = trimmed.to_ascii_lowercase();
+    for ext in [".exe", ".bat", ".cmd", ".msi", ".com"] {
+        let mut search_from = 0usize;
+        while let Some(pos) = lower[search_from..].find(ext) {
+            let end = search_from + pos + ext.len();
+            let next_ch = trimmed.as_bytes().get(end).copied();
+            if next_ch.is_none() || next_ch == Some(b' ') || next_ch == Some(b'\t') {
+                return Some(trimmed[..end].trim().to_owned());
+            }
+            search_from = end;
+        }
+    }
+    split_windows_command(trimmed).map(|(exe, _)| exe)
+}
+
+fn display_icon_exists(display_icon: &str) -> bool {
+    let expanded = expand_env_vars(display_icon);
+    let mut s = expanded.trim();
+    if s.is_empty() {
+        return false;
+    }
+    if let Some(rest) = s.strip_prefix('"') {
+        if let Some(end) = rest.find('"') {
+            s = rest[..end].trim();
+        }
+    } else if let Some((head, tail)) = s.rsplit_once(',')
+        && tail
+            .trim()
+            .trim_start_matches('-')
+            .chars()
+            .all(|c| c.is_ascii_digit())
+    {
+        s = head.trim();
+    }
+    !s.is_empty() && Path::new(s).exists()
+}
+
+pub fn is_uninstaller_missing(
+    uninstall_string: &str,
+    install_location: &str,
+    display_icon: &str,
+    launch_target: Option<&str>,
+) -> bool {
+    if launch_target.is_some_and(|t| !t.trim().is_empty() && Path::new(t.trim()).exists()) {
+        return false;
+    }
+    let loc = expand_env_vars(install_location);
+    let loc = loc.trim().trim_matches('"');
+    if !loc.is_empty() && Path::new(loc).exists() {
+        return false;
+    }
+    if display_icon_exists(display_icon) {
+        return false;
+    }
+    let Some(exe) = resolve_command_exe(uninstall_string) else {
+        return false;
+    };
+    let exe_name = Path::new(&exe)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&exe)
+        .to_ascii_lowercase();
+    if matches!(
+        exe_name.as_str(),
+        "msiexec.exe"
+            | "msiexec"
+            | "rundll32.exe"
+            | "rundll32"
+            | "cmd.exe"
+            | "cmd"
+            | "powershell.exe"
+            | "powershell"
+    ) {
+        return !loc.is_empty() && !Path::new(loc).exists();
+    }
+    let is_abs_path = (exe.len() >= 3 && exe.as_bytes()[1] == b':') || exe.starts_with(r"\\");
+    if is_abs_path && (exe.contains('\\') || exe.contains('/')) {
+        return !Path::new(&exe).is_file();
+    }
+    false
+}
+
+fn parse_stale_uninstall_key(id: &str) -> Result<(winreg::HKEY, &'static str, String), String> {
+    let (scope, key_name) = id
+        .split_once('|')
+        .ok_or("Invalid installed application registry identifier.")?;
+    let key = key_name.trim();
+    if key.is_empty() || key.contains('\\') || key.contains('/') || key.contains("..") {
+        return Err("Refusing to remove invalid registry key name.".into());
+    }
+    let (hive, root_path) = match scope {
+        "Machine (64-bit)" => (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        "Machine (32-bit)" => (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        "Current User" => (
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        _ => {
+            return Err("Only Windows Uninstall registry entries can be removed as stale.".into());
+        }
+    };
+    Ok((hive, root_path, key.to_owned()))
+}
+
+fn remove_stale_uninstall_entry(id: &str) -> Result<String, String> {
+    let (hive, root_path, key_name) = parse_stale_uninstall_key(id)?;
+    let root = RegKey::predef(hive)
+        .open_subkey_with_flags(root_path, KEY_WRITE)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                "Administrator privileges required to remove a Machine (HKLM) uninstall entry. Restart CoreWatch as Administrator."
+                    .to_owned()
+            } else {
+                format!("Failed opening uninstall registry key: {e}")
+            }
+        })?;
+    root.delete_subkey_all(&key_name).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            "Administrator privileges required to delete this registry entry. Restart CoreWatch as Administrator."
+                .to_owned()
+        } else {
+            format!("Failed removing stale registry entry '{key_name}': {e}")
+        }
+    })?;
+    Ok(format!(
+        "Removed stale Windows Uninstall entry '{key_name}'."
+    ))
 }
 
 fn split_windows_command(raw: &str) -> Option<(String, Vec<String>)> {
@@ -757,5 +945,41 @@ mod tests {
             extract_msi_guid(log).as_deref(),
             Some("{1954B9E4-C410-4545-8D2C-24D931CC6472}")
         );
+    }
+
+    #[test]
+    fn detects_missing_uninstaller_and_validates_stale_key() {
+        assert!(is_uninstaller_missing(
+            r#""C:\NonExistentFolder_999\unins000.exe" /SILENT"#,
+            "",
+            "",
+            None
+        ));
+        assert!(!is_uninstaller_missing(
+            "MsiExec.exe /X{2E334F2C-291A-46DA-9D05-1697F697E04D}",
+            "",
+            "",
+            None
+        ));
+        // Unquoted path with spaces must resolve to the full `.exe`, not split at `C:\Program`
+        let tmp = tempfile::tempdir().unwrap();
+        let spaced_dir = tmp.path().join("Program Files (x86)").join("My Launcher");
+        std::fs::create_dir_all(&spaced_dir).unwrap();
+        let uninst = spaced_dir.join("Uninstall.exe");
+        std::fs::write(&uninst, b"stub").unwrap();
+        let unquoted = format!("{} /S", uninst.display());
+        assert!(!is_uninstaller_missing(&unquoted, "", "", None));
+        // Existing install_location prevents false positive even if uninstaller string is weird
+        assert!(!is_uninstaller_missing(
+            r#""C:\NonExistentFolder_999\unins000.exe""#,
+            &spaced_dir.to_string_lossy(),
+            "",
+            None
+        ));
+        assert!(parse_stale_uninstall_key(r"Machine (64-bit)|Bad\Key").is_err());
+        assert!(parse_stale_uninstall_key("Scoop|pwsh").is_err());
+        let (_, path, key) = parse_stale_uninstall_key("Current User|MyOldApp").unwrap();
+        assert!(path.ends_with("Uninstall"));
+        assert_eq!(key, "MyOldApp");
     }
 }

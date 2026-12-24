@@ -628,6 +628,8 @@ pub struct Settings {
     pub card_styles: BTreeMap<String, CardStyle>,
     pub layout_profiles: Vec<LayoutProfile>,
     pub diagx_dismissed: Vec<crate::event_log::Key>,
+    #[serde(default)]
+    pub report_names: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -648,6 +650,7 @@ impl Default for Settings {
             card_styles: BTreeMap::new(),
             layout_profiles: Vec::new(),
             diagx_dismissed: Vec::new(),
+            report_names: BTreeMap::new(),
         }
     }
 }
@@ -841,6 +844,7 @@ pub struct Changes {
     pub hud: Option<HudConfig>,
     pub card_styles: Option<BTreeMap<String, CardStyle>>,
     pub layout_profiles: Option<Vec<LayoutProfile>>,
+    pub report_names: Option<BTreeMap<String, String>>,
     #[serde(skip)]
     pub diagnostic_mark: Option<(crate::event_log::Key, bool)>,
     #[serde(skip)]
@@ -910,6 +914,9 @@ impl Changes {
         }
         if let Some(layout_profiles) = self.layout_profiles {
             settings.layout_profiles = layout_profiles;
+        }
+        if let Some(report_names) = self.report_names {
+            settings.report_names = report_names;
         }
         if let Some((mut key, solved)) = self.diagnostic_mark {
             settings.diagx_dismissed.retain(|current| *current != key);

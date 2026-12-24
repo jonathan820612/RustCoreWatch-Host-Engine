@@ -2,12 +2,17 @@ use crate::{dashboard_actions, pnp_bus};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
+    os::windows::process::CommandExt,
+    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceEntry {
+    pub instance_id: String,
     pub name: String,
     pub class: String,
     pub manufacturer: String,
@@ -37,6 +42,9 @@ pub struct DevicesReport {
 pub enum DeviceAction {
     OpenDeviceManager,
     OpenVendor { vendor: String },
+    RestartDevice { instance_id: String },
+    EnableDevice { instance_id: String },
+    DisableDevice { instance_id: String },
 }
 
 pub fn cm_error_description(code: u64) -> &'static str {
@@ -143,6 +151,7 @@ pub fn scan() -> DevicesReport {
         };
 
         devices.push(DeviceEntry {
+            instance_id: ent.device_id.clone(),
             name: ent.name.clone(),
             class,
             manufacturer,
@@ -203,6 +212,43 @@ pub fn execute(action: DeviceAction) -> Result<String, String> {
             dashboard_actions::shell_open(url, None, false)?;
             Ok(format!("Opened {vendor} official driver portal."))
         }
+        DeviceAction::RestartDevice { instance_id } => {
+            run_pnputil_device("/restart-device", &instance_id, "Restarted")
+        }
+        DeviceAction::EnableDevice { instance_id } => {
+            run_pnputil_device("/enable-device", &instance_id, "Enabled")
+        }
+        DeviceAction::DisableDevice { instance_id } => {
+            run_pnputil_device("/disable-device", &instance_id, "Disabled")
+        }
+    }
+}
+
+fn run_pnputil_device(flag: &str, instance_id: &str, verb: &str) -> Result<String, String> {
+    let clean = instance_id.trim();
+    if clean.is_empty() || clean.len() > 260 || clean.chars().any(char::is_control) {
+        return Err("Invalid PnP device instance ID.".into());
+    }
+    let pnputil = crate::network::system_directory()?.join("pnputil.exe");
+    let out = Command::new(pnputil)
+        .args([flag, clean])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Failed running pnputil: {e}"))?;
+    let msg = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if out.status.success() {
+        Ok(format!("{verb} device '{clean}'."))
+    } else {
+        let detail = msg
+            .lines()
+            .map(str::trim)
+            .rfind(|l| !l.is_empty())
+            .unwrap_or("pnputil failed (may require Administrator)");
+        Err(format!("Device action failed: {detail}"))
     }
 }
 

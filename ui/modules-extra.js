@@ -166,10 +166,47 @@ function createExtraModules(invoke) {
     }
 
     byId("wsl-refresh-btn")?.addEventListener("click", () => void loadWsl());
-    byId("wsl-open-config-btn")?.addEventListener("click", () => {
-        invoke("wsl_action", { action: { kind: "open_config" } })
-            .then((m) => show("wsl-status", m))
-            .catch((e) => show("wsl-status", String(e)));
+    let wslEditorModal = null;
+    byId("wsl-open-config-btn")?.addEventListener("click", async () => {
+        try {
+            const raw = await invoke("wsl_action", { action: { kind: "read_raw_config" } });
+            if (!wslEditorModal) {
+                wslEditorModal = document.createElement("dialog");
+                wslEditorModal.className = "mhub-detail-dialog";
+                wslEditorModal.addEventListener("click", (ev) => {
+                    if (ev.target === wslEditorModal) wslEditorModal.close();
+                });
+                document.body.append(wslEditorModal);
+            }
+            const shell = element("div", "mhub-detail-shell");
+            const head = element("div", "mhub-detail-head");
+            const closeBtn = actionButton("✕", () => wslEditorModal.close());
+            head.append(element("strong", "", "📝 In-App .wslconfig Editor"), closeBtn);
+            const ta = document.createElement("textarea");
+            ta.className = "mod-pre";
+            ta.rows = 14;
+            ta.style.cssText = "width:100%; resize:vertical; font-family:Consolas,monospace;";
+            ta.value = String(raw || "[wsl2]\n");
+            const foot = element("div", "panel-actions");
+            const saveBtn = actionButton("💾 Save .wslconfig", async () => {
+                try {
+                    const msg = await invoke("wsl_action", { action: { kind: "write_raw_config", content: ta.value } });
+                    show("wsl-status", msg);
+                    toast(msg, "ok");
+                    wslEditorModal.close();
+                    await loadWsl();
+                } catch (e) {
+                    toast(String(e), "crit");
+                }
+            });
+            saveBtn.className = "console-clear-btn btn-accent-action";
+            foot.append(saveBtn, actionButton("Cancel", () => wslEditorModal.close()));
+            shell.append(head, ta, foot);
+            wslEditorModal.replaceChildren(shell);
+            if (!wslEditorModal.open) wslEditorModal.showModal();
+        } catch (e) {
+            show("wsl-status", String(e));
+        }
     });
     byId("wsl-shutdown-btn")?.addEventListener("click", async (ev) => {
         const btn = ev.currentTarget;
@@ -504,6 +541,31 @@ function createExtraModules(invoke) {
                     .then(() => { show("devices-status", `Copied ${d.name}`); toast(`Copied ${d.name}`, "ok"); })
                     .catch(() => show("devices-status", "Clipboard access is unavailable."));
             }));
+            if (d.instanceId) {
+                acts.append(actionButton("🔄 Restart", async () => {
+                    try {
+                        const m = await invoke("devices_action", { action: { kind: "restart_device", instance_id: d.instanceId } });
+                        show("devices-status", m);
+                        toast(m, "ok");
+                        await loadDevices();
+                    } catch (e) {
+                        show("devices-status", String(e));
+                        toast(String(e), "crit");
+                    }
+                }));
+                acts.append(actionButton(d.disabled ? "▶ Enable" : "⏸ Disable", async () => {
+                    try {
+                        const kind = d.disabled ? "enable_device" : "disable_device";
+                        const m = await invoke("devices_action", { action: { kind, instance_id: d.instanceId } });
+                        show("devices-status", m);
+                        toast(m, "ok");
+                        await loadDevices();
+                    } catch (e) {
+                        show("devices-status", String(e));
+                        toast(String(e), "crit");
+                    }
+                }));
+            }
             if (d.errorCode !== 0 && !d.disabled) {
                 acts.append(actionButton("🩺 DiagX", () => {
                     void window.cwApp?.selectView?.("diagx");
@@ -698,6 +760,20 @@ function createExtraModules(invoke) {
             const cur = byId(inputId)?.value || "";
             const picked = await invoke("pick_folder", { initial: cur }).catch(() => null);
             if (picked) byId(inputId).value = picked;
+        }));
+    }
+    for (const [btnId, inputId] of [["org-open-src", "org-source-input"], ["org-open-dst", "org-dest-input"], ["org-open-dupe", "org-dupe-dir"]]) {
+        byId(btnId)?.addEventListener("click", (ev) => void withBusy("org-open", ev.currentTarget, async () => {
+            let folder = byId(inputId)?.value?.trim() || "";
+            if (!folder && inputId === "org-dest-input") {
+                folder = byId("org-source-input")?.value?.trim() || "";
+            }
+            if (!folder) {
+                show("org-status", "Enter or pick a folder first.");
+                return;
+            }
+            const res = await invoke("organizer_action", { action: { kind: "open_folder", path: folder } });
+            if (res?.message) show("org-status", res.message);
         }));
     }
     byId("org-add-rule-form")?.addEventListener("submit", async (ev) => {
@@ -1022,121 +1098,168 @@ function createExtraModules(invoke) {
         const installedCount = appCatalog.filter((a) => a.installed).length;
         grid.replaceChildren();
         for (const app of matches) {
-            const card = element("label", "mod-card appstore-card" + (selectedPkgIds.has(app.id) ? " is-active" : ""));
-            card.style.cursor = "pointer";
+            const versions = Array.isArray(app.versions) && app.versions.length > 1 ? app.versions : null;
+            let activeVer = versions
+                ? (versions.find((v) => v.installed) || versions[0])
+                : {
+                    id: app.id,
+                    label: "",
+                    installed: app.installed,
+                    installedVersion: app.installedVersion,
+                    installedAppId: app.installedAppId,
+                    launchTarget: app.launchTarget,
+                };
+
+            const card = element("div", "mod-card appstore-card" + (selectedPkgIds.has(activeVer.id) ? " is-active" : ""));
             const head = element("div", "mod-card-head appstore-card-head");
             const cb = document.createElement("input");
             cb.type = "checkbox";
-            cb.checked = selectedPkgIds.has(app.id);
+            cb.checked = selectedPkgIds.has(activeVer.id);
             cb.addEventListener("change", () => {
-                if (cb.checked) selectedPkgIds.add(app.id);
-                else selectedPkgIds.delete(app.id);
+                if (cb.checked) selectedPkgIds.add(activeVer.id);
+                else selectedPkgIds.delete(activeVer.id);
                 card.classList.toggle("is-active", cb.checked);
                 updateBatchBtn();
             });
             const right = element("span", "panel-actions appstore-card-badges");
-            if (app.installed) {
-                const instPill = pill("✓ Installed", "ok");
-                if (app.installedVersion) instPill.title = `Installed version: ${app.installedVersion}`;
-                right.append(instPill);
-            } else if (app.essential) {
-                right.append(pill("★", "ok"));
-            }
-            right.append(pill(app.category, "neutral"), cb);
             head.append(element("strong", "appstore-card-title", app.name), right);
             card.append(head, element("div", "mod-card-sub", app.description));
+
+            let verSel = null;
+            if (versions) {
+                const verRow = element("div", "appstore-ver-row");
+                const verLbl = element("span", "mod-card-sub", "Version:");
+                verSel = document.createElement("select");
+                verSel.className = "tab-sort-select appstore-ver-select";
+                verSel.setAttribute("aria-label", `${app.name} version`);
+                for (const v of versions) {
+                    const opt = document.createElement("option");
+                    opt.value = v.id;
+                    opt.textContent = v.installed ? `✓ ${v.label}` : v.label;
+                    verSel.append(opt);
+                }
+                verSel.value = activeVer.id;
+                verRow.append(verLbl, verSel);
+                card.append(verRow);
+            }
+
             const foot = element("div", "mod-card-head appstore-card-foot");
-            const pkgText = app.installedVersion ? `${app.id} · v${app.installedVersion}` : app.id;
-            const pkgLabel = element("div", "mod-card-sub mod-mono appstore-pkg-id", pkgText);
-            pkgLabel.title = pkgText;
-            foot.append(pkgLabel);
-            if (app.launchTarget) {
-                const launchBtn = actionButton("▶ Launch", (ev) => {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    invoke("app_installer_action", { action: { kind: "launch", target: app.launchTarget } })
-                        .then((msg) => {
-                            show("appstore-status", String(msg));
-                            toast(String(msg), "ok");
-                        })
-                        .catch((err) => {
-                            show("appstore-status", String(err));
-                            toast(String(err), "crit");
+            const renderCardState = () => {
+                right.replaceChildren();
+                if (activeVer.installed) {
+                    const instPill = pill("✓ Installed", "ok");
+                    if (activeVer.installedVersion) instPill.title = `Installed version: ${activeVer.installedVersion}`;
+                    right.append(instPill);
+                } else if (app.essential) {
+                    right.append(pill("★", "ok"));
+                }
+                right.append(pill(app.category, "neutral"), cb);
+                cb.checked = selectedPkgIds.has(activeVer.id);
+                card.classList.toggle("is-active", cb.checked);
+
+                foot.replaceChildren();
+                const pkgText = activeVer.installedVersion ? `${activeVer.id} · v${activeVer.installedVersion}` : activeVer.id;
+                const pkgLabel = element("div", "mod-card-sub mod-mono appstore-pkg-id", pkgText);
+                pkgLabel.title = pkgText;
+                foot.append(pkgLabel);
+                if (activeVer.launchTarget) {
+                    const launchBtn = actionButton("▶ Launch", (ev) => {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        invoke("app_installer_action", { action: { kind: "launch", target: activeVer.launchTarget } })
+                            .then((msg) => {
+                                show("appstore-status", String(msg));
+                                toast(String(msg), "ok");
+                            })
+                            .catch((err) => {
+                                show("appstore-status", String(err));
+                                toast(String(err), "crit");
+                            });
+                    });
+                    launchBtn.className = "console-clear-btn btn-accent-action appstore-launch-btn";
+                    launchBtn.title = `Launch ${app.name} (${activeVer.launchTarget})`;
+                    foot.append(launchBtn);
+                }
+                if (activeVer.installed) {
+                    const unBtn = actionButton("🗑 Uninstall", async (ev) => {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        if (busyKeys.has("appstore-install")) {
+                            toast("Another package operation is currently running — please wait.", "info");
+                            return;
+                        }
+                        if (!(await confirmDashboardAction(`Uninstall ${app.name}?`, `Uninstall ${app.name} (${activeVer.id}) via WinGet / Windows uninstaller?`, "Uninstall"))) return;
+                        await withBusy("appstore-install", unBtn, async () => {
+                            show("appstore-status", `Uninstalling ${app.name} (${activeVer.id})…`);
+                            window.cwAppCenterLog?.start(`Uninstalling ${app.name} (${activeVer.id})…`);
+                            try {
+                                const out = await invoke("app_installer_action", {
+                                    action: {
+                                        kind: "uninstall",
+                                        id: activeVer.id,
+                                        installed_app_id: activeVer.installedAppId || null,
+                                    },
+                                });
+                                window.cwAppCenterLog?.finish(`Uninstalled ${app.name}`, String(out), true);
+                                await loadAppStore(true);
+                                window.dispatchEvent(new CustomEvent("cw-apps-changed"));
+                                show("appstore-status", String(out));
+                                toast(`Uninstalled ${app.name}`, "ok");
+                            } catch (err) {
+                                const msg = String(err);
+                                window.cwAppCenterLog?.finish(`Uninstall failed: ${app.name}`, msg, false);
+                                show("appstore-status", msg);
+                                toast(msg, "crit", 4500);
+                            }
                         });
-                });
-                launchBtn.className = "console-clear-btn btn-accent-action appstore-launch-btn";
-                launchBtn.title = `Launch ${app.name} (${app.launchTarget})`;
-                foot.append(launchBtn);
-            }
-            if (app.installed) {
-                const unBtn = actionButton("🗑 Uninstall", async (ev) => {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    if (busyKeys.has("appstore-install")) {
-                        toast("Another package operation is currently running — please wait.", "info");
-                        return;
-                    }
-                    if (!(await confirmDashboardAction(`Uninstall ${app.name}?`, `Uninstall ${app.name} (${app.id}) via WinGet / Windows uninstaller?`, "Uninstall"))) return;
-                    await withBusy("appstore-install", unBtn, async () => {
-                        show("appstore-status", `Uninstalling ${app.name} (${app.id})…`);
-                        window.cwAppCenterLog?.start(`Uninstalling ${app.name} (${app.id})…`);
-                        try {
-                            const out = await invoke("app_installer_action", {
-                                action: {
-                                    kind: "uninstall",
-                                    id: app.id,
-                                    installed_app_id: app.installedAppId || null,
-                                },
-                            });
-                            window.cwAppCenterLog?.finish(`Uninstalled ${app.name}`, String(out), true);
-                            await loadAppStore(true);
-                            window.dispatchEvent(new CustomEvent("cw-apps-changed"));
-                            show("appstore-status", String(out));
-                            toast(`Uninstalled ${app.name}`, "ok");
-                        } catch (err) {
-                            const msg = String(err);
-                            window.cwAppCenterLog?.finish(`Uninstall failed: ${app.name}`, msg, false);
-                            show("appstore-status", msg);
-                            toast(msg, "crit", 4500);
-                        }
                     });
-                });
-                unBtn.className = "console-clear-btn btn-danger appstore-launch-btn";
-                unBtn.title = `Uninstall ${app.name}`;
-                foot.append(unBtn);
-            } else {
-                const instBtn = actionButton("⬇ Install", async (ev) => {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    if (busyKeys.has("appstore-install")) {
-                        toast("Another package operation is currently running — please wait.", "info");
-                        return;
-                    }
-                    await withBusy("appstore-install", instBtn, async () => {
-                        show("appstore-status", `Installing ${app.name} (${app.id}) via WinGet / Choco / Scoop…`);
-                        window.cwAppCenterLog?.start(`Installing ${app.name} (${app.id}) via App Center smart installer…`);
-                        try {
-                            const logOut = await invoke("app_installer_action", {
-                                action: { kind: "install_batch", ids: [app.id], manager: "auto" },
-                            });
-                            window.cwAppCenterLog?.finish(`Installed ${app.name}`, String(logOut), true);
-                            selectedPkgIds.delete(app.id);
-                            await loadAppStore(true);
-                            window.dispatchEvent(new CustomEvent("cw-apps-changed"));
-                            show("appstore-status", String(logOut));
-                            toast(`Installed ${app.name}`, "ok");
-                        } catch (err) {
-                            const msg = String(err);
-                            window.cwAppCenterLog?.finish(`Install failed: ${app.name}`, msg, false);
-                            show("appstore-status", msg);
-                            toast(msg, "crit", 4500);
+                    unBtn.className = "console-clear-btn btn-danger appstore-launch-btn";
+                    unBtn.title = `Uninstall ${app.name}`;
+                    foot.append(unBtn);
+                } else {
+                    const instBtn = actionButton("⬇ Install", async (ev) => {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        if (busyKeys.has("appstore-install")) {
+                            toast("Another package operation is currently running — please wait.", "info");
+                            return;
                         }
+                        await withBusy("appstore-install", instBtn, async () => {
+                            show("appstore-status", `Installing ${app.name} (${activeVer.id}) via WinGet / Choco / Scoop…`);
+                            window.cwAppCenterLog?.start(`Installing ${app.name} (${activeVer.id}) via App Center smart installer…`);
+                            try {
+                                const logOut = await invoke("app_installer_action", {
+                                    action: { kind: "install_batch", ids: [activeVer.id], manager: "auto" },
+                                });
+                                window.cwAppCenterLog?.finish(`Installed ${app.name}`, String(logOut), true);
+                                selectedPkgIds.delete(activeVer.id);
+                                await loadAppStore(true);
+                                window.dispatchEvent(new CustomEvent("cw-apps-changed"));
+                                show("appstore-status", String(logOut));
+                                toast(`Installed ${app.name}`, "ok");
+                            } catch (err) {
+                                const msg = String(err);
+                                window.cwAppCenterLog?.finish(`Install failed: ${app.name}`, msg, false);
+                                show("appstore-status", msg);
+                                toast(msg, "crit", 4500);
+                            }
+                        });
                     });
+                    instBtn.className = "console-clear-btn btn-accent-action appstore-launch-btn";
+                    instBtn.title = `Install ${app.name} (${activeVer.id}) using the newest available package (WinGet / Choco / Scoop)`;
+                    foot.append(instBtn);
+                }
+            };
+            if (verSel) {
+                verSel.addEventListener("change", () => {
+                    const next = versions.find((v) => v.id === verSel.value);
+                    if (next) {
+                        activeVer = next;
+                        renderCardState();
+                    }
                 });
-                instBtn.className = "console-clear-btn btn-accent-action appstore-launch-btn";
-                instBtn.title = `Install ${app.name} using the newest available package (WinGet / Choco / Scoop)`;
-                foot.append(instBtn);
             }
+            renderCardState();
             card.append(foot);
             grid.append(card);
         }

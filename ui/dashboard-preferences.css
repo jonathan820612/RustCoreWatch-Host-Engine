@@ -95,8 +95,26 @@ button:focus-visible, summary:focus-visible, select:focus-visible, input:focus-v
 .layout-metric-group { display: grid; min-width: 0; margin: 0; border: 0; padding: 5px; gap: 3px; }
 .layout-metric-group legend { padding: 0 2px; font-size: calc(10px * var(--cw-font-scale, 1)); }
 .dashboard-grid > .card-collapsed { align-self: start; }
-.dashboard-card.drag-before { box-shadow: inset 0 3px var(--cw-accent-soft); }
-.dashboard-card.drag-after { box-shadow: inset 0 -3px var(--cw-accent-soft); }
+.dashboard-card.drag-before { box-shadow: inset 0 3px var(--cw-accent-soft), 0 -2px 10px rgba(var(--cw-accent-rgb), 0.32); }
+.dashboard-card.drag-after { box-shadow: inset 0 -3px var(--cw-accent-soft), 0 2px 10px rgba(var(--cw-accent-rgb), 0.32); }
+.card-drag-ghost {
+    position: fixed;
+    z-index: 9999;
+    pointer-events: none;
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--cw-accent-soft);
+    background: rgba(var(--cw-bg-surface-rgb), 0.95);
+    color: var(--cw-text-primary);
+    font-size: calc(11px * var(--cw-font-scale, 1));
+    font-weight: 600;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+body.cw-card-dragging,
+body.cw-card-dragging * {
+    cursor: grabbing !important;
+    user-select: none !important;
+}
 .dashboard-empty { grid-column: 1 / -1; border: 1px dashed var(--cw-border-strong); padding: 16px; color: var(--cw-text-secondary); }
 .dashboard-empty p { margin-top: 0; }
 
@@ -160,8 +178,8 @@ html[data-card-blur="on"] #dashboard-dock { backdrop-filter: blur(10px); }
 #dock-cards .dock-card-controls { display: inline-flex; }
 #dock-cards .dock-card-controls .card-ctrl-btn { display: inline-flex !important; }
 #dock-cards .card-edit-controls { display: none !important; }
-.layout-edit-mode .card-header-bar,
-.layout-edit-mode .console-header-row { cursor: grab; }
+.dashboard-grid > .dashboard-card > :is(.card-header-bar, .console-header-row) { cursor: grab; }
+.dashboard-grid > .dashboard-card.is-dragging > :is(.card-header-bar, .console-header-row) { cursor: grabbing; }
 .side-dock-pull-tab {
     position: fixed; right: 0; top: 66%; z-index: 4500;
     display: inline-flex; flex-direction: column; align-items: center; gap: 3px;

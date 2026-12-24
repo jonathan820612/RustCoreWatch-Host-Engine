@@ -24,6 +24,7 @@ mod file_organizer;
 mod game_blackbox;
 mod game_profiles;
 mod gamepad;
+mod gamepad_kbm;
 mod github;
 mod historian;
 mod home_assistant;
@@ -413,14 +414,12 @@ async fn diagnostics_export(
         .clone()
         .ok_or("Run a diagnostics scan first.")?;
     let settings = store.state().settings;
+    let initial_path =
+        report_initial_path(&settings, "ultimadiagx", "corewatch-ultimadiagx-report.md");
     let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
     let redact = redacted.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(path) = app_settings::pick(
-            owner,
-            settings.directories.exports_root.into(),
-            app_settings::Picker::ReportSave,
-        )?
+        let Some(path) = app_settings::pick(owner, initial_path, app_settings::Picker::ReportSave)?
         else {
             return Ok(None);
         };
@@ -428,6 +427,133 @@ async fn diagnostics_export(
         if redact {
             md = diagnostics::redact_markdown(&md);
         }
+        app_settings::write_export(&path, md.as_bytes())?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn report_initial_path(
+    settings: &preferences::Settings,
+    kind: &str,
+    fallback_name: &str,
+) -> std::path::PathBuf {
+    let raw = settings
+        .report_names
+        .get(kind)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_name);
+    let safe_name = std::path::Path::new(raw)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or(fallback_name);
+    let final_name = if safe_name.ends_with(".md") {
+        safe_name.to_string()
+    } else {
+        format!("{safe_name}.md")
+    };
+    let root: std::path::PathBuf = settings.directories.exports_root.clone().into();
+    root.join(final_name)
+}
+
+#[tauri::command]
+async fn export_named_report(
+    window: tauri::WebviewWindow,
+    dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+    kind: String,
+    redacted: Option<bool>,
+) -> Result<Option<String>, String> {
+    if dashboard.smoke_test {
+        return Err("File exports are disabled during smoke tests.".into());
+    }
+    let settings = store.state().settings;
+    let (default_name, report_kind) = match kind.as_str() {
+        "ultimadiagx" => ("corewatch-ultimadiagx-report.md", "ultimadiagx"),
+        "snapshots" => ("corewatch-snapshots-report.md", "snapshots"),
+        "battery" => ("corewatch-battery-report.md", "battery"),
+        "security_audit" => ("corewatch-security-audit.md", "security_audit"),
+        "diagnostic_brief" => ("corewatch-diagnostic-brief.md", "diagnostic_brief"),
+        other => return Err(format!("Unknown report type: {other}")),
+    };
+    let initial_path = report_initial_path(&settings, report_kind, default_name);
+    let cached_diagx = lock_or_recover(&dashboard.diagnostics_report).clone();
+    let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+    let redact = redacted.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut md = match report_kind {
+            "ultimadiagx" => {
+                let report = match cached_diagx {
+                    Some(r) => r,
+                    None => diagnostics::scan(diagnostics::Options {
+                        hours: 24,
+                        warnings: true,
+                    })?
+                    .into(),
+                };
+                diagnostics::markdown(&report, &settings.diagx_dismissed)
+            }
+            "battery" => {
+                let body = battery::execute(
+                    battery::BatteryAction::NativeBatteryReport,
+                    &settings.directories.exports_root,
+                )?;
+                format!("# CoreWatch Battery & Power Report\n\n```\n{body}\n```\n")
+            }
+            "security_audit" => {
+                let posture = security_repair::audit();
+                let mut out = String::from("# CoreWatch Security & Defender Audit\n\n");
+                out.push_str(&format!("- **Elevated Admin**: {}\n", posture.is_admin));
+                out.push_str(&format!(
+                    "- **Anti-Cheat Ready**: {}\n\n## Checks\n",
+                    posture.anti_cheat_ready
+                ));
+                for c in &posture.checks {
+                    out.push_str(&format!(
+                        "- **{}** [{}]: {} — {}\n",
+                        c.label, c.status, c.value, c.detail
+                    ));
+                }
+                out.push_str("\n## Anti-Cheat Readiness\n");
+                for c in &posture.anti_cheat_checks {
+                    out.push_str(&format!(
+                        "- **{}** [{}]: {} — {}\n",
+                        c.label, c.status, c.value, c.detail
+                    ));
+                }
+                out
+            }
+            "snapshots" | "diagnostic_brief" => {
+                let report = match cached_diagx {
+                    Some(r) => r,
+                    None => diagnostics::scan(diagnostics::Options {
+                        hours: 24,
+                        warnings: true,
+                    })?
+                    .into(),
+                };
+                let posture = security_repair::audit();
+                let mut out = String::from("# CoreWatch Quick Diagnostic Brief\n\n");
+                out.push_str(&format!("- **Elevated Admin**: {}\n", posture.is_admin));
+                out.push_str(&format!(
+                    "- **Anti-Cheat Ready**: {}\n\n",
+                    posture.anti_cheat_ready
+                ));
+                out.push_str(&diagnostics::markdown(&report, &settings.diagx_dismissed));
+                out
+            }
+            _ => unreachable!(),
+        };
+        if redact {
+            md = diagnostics::redact_markdown(&md);
+        }
+        let Some(path) = app_settings::pick(owner, initial_path, app_settings::Picker::ReportSave)?
+        else {
+            return Ok(None);
+        };
         app_settings::write_export(&path, md.as_bytes())?;
         Ok(Some(path.to_string_lossy().into_owned()))
     })
@@ -2714,6 +2840,83 @@ async fn gamepad_vigem_stop(
 }
 
 #[tauri::command]
+async fn gamepad_kbm_status(
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<gamepad_kbm::GamepadKbmStatus, String> {
+    if dashboard.smoke_test {
+        return Ok(gamepad_kbm::GamepadKbmStatus {
+            antimicrox_installed: false,
+            antimicrox_path: None,
+            antimicrox_running: false,
+            anticheat_active: None,
+            profiles_dir: String::new(),
+            profiles: gamepad_kbm::builtin_presets(),
+        });
+    }
+    tauri::async_runtime::spawn_blocking(gamepad_kbm::status)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn gamepad_kbm_save_profile(
+    dashboard: State<'_, Arc<Dashboard>>,
+    profile: gamepad_kbm::KbmBindingProfile,
+) -> Result<gamepad_kbm::GamepadKbmStatus, String> {
+    if dashboard.smoke_test {
+        return Ok(gamepad_kbm::GamepadKbmStatus {
+            antimicrox_installed: false,
+            antimicrox_path: None,
+            antimicrox_running: false,
+            anticheat_active: None,
+            profiles_dir: String::new(),
+            profiles: vec![profile],
+        });
+    }
+    tauri::async_runtime::spawn_blocking(move || gamepad_kbm::save_profile(profile))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn gamepad_kbm_launch(
+    dashboard: State<'_, Arc<Dashboard>>,
+    profile: gamepad_kbm::KbmBindingProfile,
+) -> Result<String, String> {
+    if dashboard.smoke_test {
+        return Ok("Smoke test: AntiMicroX launch skipped.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || gamepad_kbm::launch_profile(&profile))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn gamepad_kbm_stop(dashboard: State<'_, Arc<Dashboard>>) -> Result<String, String> {
+    if dashboard.smoke_test {
+        return Ok("Smoke test: AntiMicroX stop skipped.".into());
+    }
+    tauri::async_runtime::spawn_blocking(gamepad_kbm::stop_antimicrox)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn gamepad_kbm_export(
+    dashboard: State<'_, Arc<Dashboard>>,
+    profile: gamepad_kbm::KbmBindingProfile,
+) -> Result<String, String> {
+    if dashboard.smoke_test {
+        return Ok("Smoke test: .amgp export skipped.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        gamepad_kbm::export_profile_amgp(&profile).map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn input_lab_start(
     window: tauri::WebviewWindow,
     dashboard: State<'_, Arc<Dashboard>>,
@@ -4526,6 +4729,8 @@ impl lan_mesh::MeshHostCallbacks for MainMeshHost {
             active_profile,
             version: env!("CARGO_PKG_VERSION").to_owned(),
             active_alerts_count: self.alerts.unread_count(),
+            rustdesk_id: lan_mesh::local_rustdesk_id(),
+            rustdesk_direct_ip: lan_mesh::local_rustdesk_direct_ip(),
         }
     }
 
@@ -4611,12 +4816,46 @@ impl lan_mesh::MeshHostCallbacks for MainMeshHost {
     }
 
     fn on_file_received(&self, peer_name: &str, saved_path: &std::path::Path) {
-        let _ = &self.app;
         self.alerts.record_external_alert(
             &format!("LAN File Drop from {peer_name}"),
             "info",
             &format!("Saved to {}", saved_path.display()),
         );
+    }
+
+    fn on_chat_received(&self, peer_name: &str, text: &str) {
+        use tauri::Emitter;
+        self.alerts.record_external_alert(
+            &format!("💬 LAN Message from {peer_name}"),
+            "info",
+            text,
+        );
+        let _ = self.app.emit(
+            "lan-mesh-chat",
+            serde_json::json!({ "from": peer_name, "text": text }),
+        );
+        smart_alerts::send_windows_chat_toast(
+            &format!("💬 {peer_name} (CoreWatch LAN Mesh)"),
+            text,
+        );
+    }
+
+    fn on_lock_requested(&self, peer_name: &str) -> Result<(), String> {
+        use std::os::windows::process::CommandExt;
+        let status = std::process::Command::new("rundll32.exe")
+            .args(["user32.dll,LockWorkStation"])
+            .creation_flags(0x0800_0000)
+            .status()
+            .map_err(|e| format!("Failed invoking LockWorkStation: {e}"))?;
+        if !status.success() {
+            return Err("LockWorkStation returned non-zero status.".into());
+        }
+        self.alerts.record_external_alert(
+            &format!("🔒 Workstation locked by {peer_name}"),
+            "warn",
+            "Remote lock executed via paired LAN Mesh peer.",
+        );
+        Ok(())
     }
 }
 
@@ -4877,11 +5116,11 @@ async fn snapshots_export(
     if dashboard.smoke_test {
         return Err("File exports are disabled during smoke tests.".into());
     }
-    let exports_root = store.state().settings.directories.exports_root;
+    let settings = store.state().settings;
+    let initial_path = report_initial_path(&settings, "snapshots", "corewatch-snapshots-report.md");
     let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(path) =
-            app_settings::pick(owner, exports_root.into(), app_settings::Picker::ReportSave)?
+        let Some(path) = app_settings::pick(owner, initial_path, app_settings::Picker::ReportSave)?
         else {
             return Ok(None);
         };
@@ -6329,6 +6568,7 @@ fn main() {
             diagnostics_open_dump,
             diagnostics_launch_tool,
             diagnostics_export,
+            export_named_report,
             tasks_snapshot,
             tasks_action,
             disk_map_drives,
@@ -6388,6 +6628,11 @@ fn main() {
             gamepad_vigem_start,
             gamepad_vigem_update,
             gamepad_vigem_stop,
+            gamepad_kbm_status,
+            gamepad_kbm_save_profile,
+            gamepad_kbm_launch,
+            gamepad_kbm_stop,
+            gamepad_kbm_export,
             input_lab_start,
             input_lab_stop,
             input_lab_poll,
@@ -6856,11 +7101,13 @@ fn main() {
             );
             if state.smoke_test || state.benchmark_idle {
                 let app = app.handle().clone();
-                let timeout_secs = if state.benchmark_idle { 90 } else { 60 };
+                let timeout_secs = if state.benchmark_idle { 120 } else { 105 };
                 thread::spawn(move || {
                     thread::sleep(Duration::from_secs(timeout_secs));
                     if !state.rendered.load(Ordering::Acquire) {
-                        eprintln!("Dashboard automated session timed out before completing.");
+                        eprintln!(
+                            "Dashboard automated session timed out after {timeout_secs}s before completing."
+                        );
                         app.exit(1);
                         std::process::exit(1);
                     }

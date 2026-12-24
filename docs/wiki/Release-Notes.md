@@ -2,7 +2,22 @@
 
 ---
 
-## RustCoreWatch `v2.4.0-beta.3` *(Latest Release)*
+## RustCoreWatch `v2.4.0-beta.4` *(Latest Release)*
+
+- **🕸️ CoreWatch LAN Mesh & RustDesk Integration**:
+  - Broadcasts local RustDesk ID & Direct IP status over encrypted peer telemetry (`PeerTelemetrySnapshot`), adds **RustDesk Direct IP** (`TCP 21118`) toggle + **🔄 Refresh RustDesk** session-rotated local password (`rustdesk.exe --password`), sets RustDesk ID as the primary connection target, and fixes multi-MB Quick-Drop file transfers on Windows (`set_nonblocking(false)` + 15s transfer timeout).
+- **🎥 Lock-Free Global Streamer Mode (`ui/streamer-privacy.js`)**:
+  - Removed full-page `🔒` tab locks; sensitive paths, IPs, MAC/BSSIDs, emails, webhooks, Steam64 IDs, hostnames, and RustDesk IDs are now redacted live and reversibly across all modules and the console.
+- **🧩 7 Standalone In-App Upgrades**:
+  - Native XML Battery Report & `powercfg` timeout controls, in-app Win11 Dynamic Lighting toggle, native CoreWatch routing in Input & HID Lab, `pnputil` device Restart/Enable/Disable, Defender Exclusions & Threats in Security & Repair, in-app Phone Link screenshot lightbox, and in-app `.wslconfig` editor.
+- **📄 Unique Report Filenames & Settings `Reports` Tab**:
+  - Per-report default filenames and quick-export controls in **Settings → 📄 Reports** (`ultimadiagx`, `snapshots`, `battery`, `security_audit`, `diagnostic_brief`).
+- **🖥️ UX, Laptop Mode, Gamepad & App Center Upgrades**:
+  - Sidebar right-click layout controls (Density & Width), File Organizer **📂** Open-in-Explorer buttons, drag-and-drop Dashboard card reordering, auto-detected Laptop Mode, AntiMicroX gamepad-to-KB/M support, RGB Theme Sync unlock fix, and multi-manager (`WinGet` / `Choco` / `Scoop`) App Center version/uninstall fixes.
+
+---
+
+## RustCoreWatch `v2.4.0-beta.3`
 
 - **📋 Jira Manager Overhaul**:
   - Added quick **JQL presets** (`My Open`, `In Progress`, `Recently Updated (7d)`, `High Priority`), a rich **Issue Detail Inspector**, **Subtask creation** (`CreateSubtask`), **Attachment upload & viewer** (`UploadAttachment`, `OpenAttachment`), **Assign to Me** (`AssignToMe`), linked issues, comment composer, and Activity / History tabs.

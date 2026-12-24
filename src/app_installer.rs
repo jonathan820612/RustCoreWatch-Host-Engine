@@ -11,6 +11,17 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CatalogVersion {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub installed: bool,
+    pub installed_version: Option<String>,
+    pub installed_app_id: Option<String>,
+    pub launch_target: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CatalogApp {
     pub id: &'static str,
     pub name: &'static str,
@@ -21,6 +32,7 @@ pub struct CatalogApp {
     pub installed_version: Option<String>,
     pub installed_app_id: Option<String>,
     pub launch_target: Option<String>,
+    pub versions: Vec<CatalogVersion>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -67,6 +79,14 @@ pub enum InstallerAction {
     },
 }
 
+struct VersionSpec {
+    id: &'static str,
+    label: &'static str,
+    match_names: &'static [&'static str],
+    launch_bins: &'static [&'static str],
+    known_paths: &'static [&'static str],
+}
+
 struct CatalogSpec {
     id: &'static str,
     name: &'static str,
@@ -76,10 +96,11 @@ struct CatalogSpec {
     match_names: &'static [&'static str],
     launch_bins: &'static [&'static str],
     known_paths: &'static [&'static str],
+    versions: &'static [VersionSpec],
 }
 
-fn spec_matches_name(spec: &CatalogSpec, low_name: &str) -> bool {
-    spec.match_names.iter().any(|needle| match *needle {
+fn names_match(match_names: &[&str], low_name: &str) -> bool {
+    match_names.iter().any(|needle| match *needle {
         "git" => low_name == "git" || low_name.starts_with("git "),
         "love" | "löve" => {
             low_name == "love"
@@ -141,7 +162,7 @@ pub fn resolve_launch_target(
         .and_then(|id| specs.iter().find(|s| s.id.eq_ignore_ascii_case(id)))
         .or_else(|| {
             (!low_name.is_empty())
-                .then(|| specs.iter().find(|s| spec_matches_name(s, &low_name)))
+                .then(|| specs.iter().find(|s| names_match(s.match_names, &low_name)))
                 .flatten()
         })?;
     let path_dirs: Vec<PathBuf> = env::var_os("PATH")
@@ -213,8 +234,30 @@ fn catalog_specs() -> Vec<CatalogSpec> {
                 match_names,
                 launch_bins,
                 known_paths,
+                versions: &[],
             }
         };
+    let spec_v = |id,
+                  name,
+                  category,
+                  description,
+                  essential,
+                  match_names,
+                  launch_bins,
+                  known_paths,
+                  versions| {
+        CatalogSpec {
+            id,
+            name,
+            category,
+            description,
+            essential,
+            match_names,
+            launch_bins,
+            known_paths,
+            versions,
+        }
+    };
 
     vec![
         // Developer
@@ -254,7 +297,7 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             &["wt.exe"],
             &[r"%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"],
         ),
-        spec(
+        spec_v(
             "Microsoft.PowerShell",
             "PowerShell 7",
             "Developer",
@@ -263,6 +306,22 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             &["powershell 7", "powershell-7"],
             &["pwsh.exe"],
             &[r"%ProgramFiles%\PowerShell\7\pwsh.exe"],
+            &[
+                VersionSpec {
+                    id: "Microsoft.PowerShell",
+                    label: "7 (Stable)",
+                    match_names: &["powershell 7", "powershell-7"],
+                    launch_bins: &["pwsh.exe"],
+                    known_paths: &[r"%ProgramFiles%\PowerShell\7\pwsh.exe"],
+                },
+                VersionSpec {
+                    id: "Microsoft.PowerShell.Preview",
+                    label: "7 (Preview)",
+                    match_names: &["powershell 7-preview", "powershell preview"],
+                    launch_bins: &["pwsh.exe"],
+                    known_paths: &[r"%ProgramFiles%\PowerShell\7-preview\pwsh.exe"],
+                },
+            ],
         ),
         spec(
             "GitHub.cli",
@@ -388,25 +447,31 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             &[],
         ),
         // Game Dev (Godot Ecosystem, Engines, Art, Level & Graphics Debuggers)
-        spec(
+        spec_v(
             "GodotEngine.GodotEngine",
             "Godot Engine",
             "Game Dev",
-            "Open-source 2D & 3D cross-platform game engine (GDScript)",
+            "Open-source 2D & 3D cross-platform game engine (GDScript or .NET / C#)",
             false,
             &["godot engine"],
             &["Godot.exe", "godot.exe"],
             &[r"%LOCALAPPDATA%\Microsoft\WinGet\Links\godot.exe"],
-        ),
-        spec(
-            "GodotEngine.GodotEngine.Mono",
-            "Godot Engine (.NET / C#)",
-            "Game Dev",
-            "Godot Engine edition with C# and .NET scripting support",
-            false,
-            &["godot engine (mono)", "godot engine .net"],
-            &["Godot_mono.exe", "godot_mono.exe"],
-            &[],
+            &[
+                VersionSpec {
+                    id: "GodotEngine.GodotEngine",
+                    label: "4 (Standard)",
+                    match_names: &["godot engine"],
+                    launch_bins: &["Godot.exe", "godot.exe"],
+                    known_paths: &[r"%LOCALAPPDATA%\Microsoft\WinGet\Links\godot.exe"],
+                },
+                VersionSpec {
+                    id: "GodotEngine.GodotEngine.Mono",
+                    label: "4 (.NET / C#)",
+                    match_names: &["godot engine (mono)", "godot engine .net"],
+                    launch_bins: &["Godot_mono.exe", "godot_mono.exe"],
+                    known_paths: &[],
+                },
+            ],
         ),
         spec(
             "GodotLauncher.Launcher",
@@ -569,45 +634,118 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             &[],
             &[r"%USERPROFILE%\.cargo\bin\rustup.exe"],
         ),
-        spec(
+        spec_v(
             "OpenJS.NodeJS.LTS",
-            "Node.js LTS",
+            "Node.js",
             "Runtimes",
             "JavaScript runtime & npm package manager",
             false,
             &["node.js"],
             &[],
             &[r"%ProgramFiles%\nodejs\node.exe"],
+            &[
+                VersionSpec {
+                    id: "OpenJS.NodeJS.LTS",
+                    label: "LTS",
+                    match_names: &["node.js"],
+                    launch_bins: &[],
+                    known_paths: &[r"%ProgramFiles%\nodejs\node.exe"],
+                },
+                VersionSpec {
+                    id: "OpenJS.NodeJS",
+                    label: "Current",
+                    match_names: &["node.js"],
+                    launch_bins: &[],
+                    known_paths: &[r"%ProgramFiles%\nodejs\node.exe"],
+                },
+            ],
         ),
-        spec(
+        spec_v(
             "Python.Python.3.13",
-            "Python 3.13",
+            "Python",
             "Runtimes",
-            "Latest Python interpreter & pip",
+            "Python interpreter & pip package manager",
             false,
-            &["python 3.13"],
+            &["python 3."],
             &[],
             &[],
+            &[
+                VersionSpec {
+                    id: "Python.Python.3.14",
+                    label: "3.14",
+                    match_names: &["python 3.14"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "Python.Python.3.13",
+                    label: "3.13",
+                    match_names: &["python 3.13"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "Python.Python.3.12",
+                    label: "3.12 (LTS)",
+                    match_names: &["python 3.12"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "Python.Python.3.11",
+                    label: "3.11",
+                    match_names: &["python 3.11"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+            ],
         ),
-        spec(
-            "Python.Python.3.12",
-            "Python 3.12",
+        spec_v(
+            "EclipseAdoptium.Temurin.25.JDK",
+            "Eclipse Temurin JDK",
             "Runtimes",
-            "Python 3.12 LTS interpreter & pip",
+            "Eclipse Adoptium OpenJDK LTS distributions",
             false,
-            &["python 3.12"],
+            &["temurin jdk", "adoptium jdk"],
             &[],
             &[],
-        ),
-        spec(
-            "EclipseAdoptium.Temurin.21.JDK",
-            "Temurin JDK 21",
-            "Runtimes",
-            "OpenJDK 21 LTS distribution",
-            false,
-            &["temurin jdk 21", "adoptium jdk 21"],
-            &[],
-            &[],
+            &[
+                VersionSpec {
+                    id: "EclipseAdoptium.Temurin.25.JDK",
+                    label: "JDK 25 (Latest LTS)",
+                    match_names: &["temurin jdk 25", "adoptium jdk 25"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "EclipseAdoptium.Temurin.21.JDK",
+                    label: "JDK 21 (LTS)",
+                    match_names: &["temurin jdk 21", "adoptium jdk 21"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "EclipseAdoptium.Temurin.17.JDK",
+                    label: "JDK 17 (LTS)",
+                    match_names: &["temurin jdk 17", "adoptium jdk 17"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "EclipseAdoptium.Temurin.11.JDK",
+                    label: "JDK 11 (LTS)",
+                    match_names: &["temurin jdk 11", "adoptium jdk 11"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "EclipseAdoptium.Temurin.8.JDK",
+                    label: "JDK 8 (LTS)",
+                    match_names: &["temurin jdk 8", "adoptium jdk 8", "temurin jdk 8u"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+            ],
         ),
         spec(
             "GoLang.Go",
@@ -619,51 +757,73 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             &[],
             &[r"%ProgramFiles%\Go\bin\go.exe"],
         ),
-        spec(
+        spec_v(
             "Microsoft.DotNet.SDK.9",
-            ".NET 9 SDK",
+            ".NET SDK",
             "Runtimes",
-            "Microsoft .NET 9 runtime and SDK",
+            "Microsoft .NET runtime and SDK (used by C# & Godot .NET)",
             false,
-            &[".net sdk 9", "microsoft .net sdk 9"],
+            &[".net sdk", "microsoft .net sdk"],
             &[],
             &[],
+            &[
+                VersionSpec {
+                    id: "Microsoft.DotNet.SDK.10",
+                    label: ".NET 10 SDK",
+                    match_names: &[".net sdk 10", "microsoft .net sdk 10"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "Microsoft.DotNet.SDK.9",
+                    label: ".NET 9 SDK",
+                    match_names: &[".net sdk 9", "microsoft .net sdk 9"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "Microsoft.DotNet.SDK.8",
+                    label: ".NET 8 SDK (LTS)",
+                    match_names: &[".net sdk 8", "microsoft .net sdk 8"],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+            ],
         ),
-        spec(
-            "Microsoft.DotNet.SDK.8",
-            ".NET 8 SDK (LTS)",
-            "Runtimes",
-            "Long-term support .NET 8 SDK used by Godot .NET & C# tooling",
-            false,
-            &[".net sdk 8", "microsoft .net sdk 8"],
-            &[],
-            &[],
-        ),
-        spec(
+        spec_v(
             "Microsoft.VCRedist.2015+.x64",
-            "Visual C++ 2015–2022 (x64)",
+            "Visual C++ 2015–2022",
             "Runtimes",
             "Essential C++ runtime libraries for apps & games",
             true,
             &[
-                "visual c++ 2015-2022 redistributable (x64)",
-                "visual c++ v14 redistributable (x64)",
+                "visual c++ 2015-2022 redistributable",
+                "visual c++ v14 redistributable",
             ],
             &[],
             &[],
-        ),
-        spec(
-            "Microsoft.VCRedist.2015+.x86",
-            "Visual C++ 2015–2022 (x86)",
-            "Runtimes",
-            "32-bit Visual C++ runtime libraries",
-            false,
             &[
-                "visual c++ 2015-2022 redistributable (x86)",
-                "visual c++ v14 redistributable (x86)",
+                VersionSpec {
+                    id: "Microsoft.VCRedist.2015+.x64",
+                    label: "x64 (64-bit)",
+                    match_names: &[
+                        "visual c++ 2015-2022 redistributable (x64)",
+                        "visual c++ v14 redistributable (x64)",
+                    ],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
+                VersionSpec {
+                    id: "Microsoft.VCRedist.2015+.x86",
+                    label: "x86 (32-bit)",
+                    match_names: &[
+                        "visual c++ 2015-2022 redistributable (x86)",
+                        "visual c++ v14 redistributable (x86)",
+                    ],
+                    launch_bins: &[],
+                    known_paths: &[],
+                },
             ],
-            &[],
-            &[],
         ),
         // Utilities & Companion Drivers
         spec(
@@ -742,6 +902,32 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             ],
             &[],
             &[],
+        ),
+        spec(
+            "Google.PlatformTools",
+            "Android Platform Tools (ADB)",
+            "Utilities",
+            "Official Android Debug Bridge (ADB) & Fastboot tools (used by Phone Link)",
+            false,
+            &["platform-tools", "android platform tools", "adb"],
+            &["adb.exe"],
+            &[
+                r"%LOCALAPPDATA%\com.corewatch.rust.dashboard\tools\platform-tools\adb.exe",
+                r"%USERPROFILE%\scoop\shims\adb.exe",
+            ],
+        ),
+        spec(
+            "Genymobile.scrcpy",
+            "scrcpy (Android Mirror)",
+            "Utilities",
+            "Low-latency USB & Wi-Fi Android screen mirroring (used by Phone Link)",
+            false,
+            &["scrcpy"],
+            &["scrcpy.exe"],
+            &[
+                r"%LOCALAPPDATA%\com.corewatch.rust.dashboard\tools\scrcpy\scrcpy.exe",
+                r"%USERPROFILE%\scoop\shims\scrcpy.exe",
+            ],
         ),
         spec(
             "Bitwarden.Bitwarden",
@@ -935,6 +1121,19 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             &[r"%ProgramFiles%\obs-studio\bin\64bit\obs64.exe"],
         ),
         spec(
+            "Gyan.FFmpeg",
+            "FFmpeg",
+            "Media",
+            "Open-source audio/video transcoder & hardware encoder (required by Creator Studio)",
+            false,
+            &["ffmpeg"],
+            &["ffmpeg.exe"],
+            &[
+                r"%ProgramFiles%\FFmpeg\bin\ffmpeg.exe",
+                r"%USERPROFILE%\scoop\shims\ffmpeg.exe",
+            ],
+        ),
+        spec(
             "GIMP.GIMP",
             "GIMP",
             "Media",
@@ -1027,6 +1226,23 @@ fn catalog_specs() -> Vec<CatalogSpec> {
             &["Playnite.DesktopApp.exe"],
             &[r"%LOCALAPPDATA%\Playnite\Playnite.DesktopApp.exe"],
         ),
+        spec(
+            "AntiMicroX.antimicrox",
+            "AntiMicroX",
+            "Gaming",
+            "Open-source gamepad-to-keyboard & mouse mapper (Minecraft & non-controller games)",
+            false,
+            &["antimicrox"],
+            &["antimicrox.exe"],
+            &[
+                r"%ProgramFiles%\AntiMicroX\bin\antimicrox.exe",
+                r"%ProgramFiles%\AntiMicroX\antimicrox.exe",
+                r"%ProgramFiles(x86)%\AntiMicroX\bin\antimicrox.exe",
+                r"%ProgramFiles(x86)%\AntiMicroX\antimicrox.exe",
+                r"%LocalAppData%\Programs\AntiMicroX\bin\antimicrox.exe",
+                r"%LocalAppData%\Programs\AntiMicroX\antimicrox.exe",
+            ],
+        ),
     ]
 }
 
@@ -1040,26 +1256,76 @@ pub fn catalog() -> Vec<CatalogApp> {
     let mut items: Vec<CatalogApp> = specs
         .into_iter()
         .map(|s| {
-            let matched = installed_list.iter().find(|inst| {
-                let low = inst.name.to_ascii_lowercase();
-                spec_matches_name(&s, &low)
-            });
-
-            let known_hit = s.known_paths.iter().find_map(|tpl| expand_known_path(tpl));
-            let path_hit = if !s.launch_bins.is_empty() {
-                s.launch_bins
-                    .iter()
-                    .find_map(|b| find_in_path(b, &path_dirs))
-            } else {
-                None
+            let resolve = |match_names: &[&str], launch_bins: &[&str], known_paths: &[&str]| {
+                let matched = installed_list.iter().find(|inst| {
+                    let low = inst.name.to_ascii_lowercase();
+                    names_match(match_names, &low)
+                });
+                let known_hit = known_paths.iter().find_map(|tpl| expand_known_path(tpl));
+                let path_hit = if !launch_bins.is_empty() {
+                    launch_bins.iter().find_map(|b| find_in_path(b, &path_dirs))
+                } else {
+                    None
+                };
+                let installed = matched.is_some() || known_hit.is_some() || path_hit.is_some();
+                let installed_version =
+                    matched.map(|m| m.version.clone()).filter(|v| !v.is_empty());
+                let installed_app_id = matched.map(|m| m.id.clone());
+                let install_loc = matched.map(|m| m.install_location.as_str()).unwrap_or("");
+                let launch_target = if !install_loc.is_empty() {
+                    find_exe_in_dir(install_loc, launch_bins)
+                        .or_else(|| known_hit.clone())
+                        .or_else(|| path_hit.clone())
+                        .map(|p| p.to_string_lossy().into_owned())
+                } else {
+                    known_hit
+                        .or(path_hit)
+                        .map(|p| p.to_string_lossy().into_owned())
+                };
+                (
+                    installed,
+                    installed_version,
+                    installed_app_id,
+                    launch_target,
+                )
             };
 
-            let installed = matched.is_some() || known_hit.is_some() || path_hit.is_some();
-            let installed_version = matched.map(|m| m.version.clone()).filter(|v| !v.is_empty());
-            let installed_app_id = matched.map(|m| m.id.clone());
+            let versions: Vec<CatalogVersion> = s
+                .versions
+                .iter()
+                .map(|v| {
+                    let (installed, installed_version, installed_app_id, launch_target) =
+                        resolve(v.match_names, v.launch_bins, v.known_paths);
+                    CatalogVersion {
+                        id: v.id,
+                        label: v.label,
+                        installed,
+                        installed_version,
+                        installed_app_id,
+                        launch_target,
+                    }
+                })
+                .collect();
 
-            let install_loc = matched.map(|m| m.install_location.as_str()).unwrap_or("");
-            let launch_target = find_spec_launch_target(&s, install_loc, &path_dirs);
+            let (installed, installed_version, installed_app_id, launch_target) =
+                if let Some(first_inst) = versions.iter().find(|v| v.installed) {
+                    (
+                        true,
+                        first_inst.installed_version.clone(),
+                        first_inst.installed_app_id.clone(),
+                        first_inst.launch_target.clone(),
+                    )
+                } else if let Some(first) = versions.first() {
+                    (
+                        first.installed,
+                        first.installed_version.clone(),
+                        first.installed_app_id.clone(),
+                        first.launch_target.clone(),
+                    )
+                } else {
+                    let _ = find_spec_launch_target;
+                    resolve(s.match_names, s.launch_bins, s.known_paths)
+                };
 
             CatalogApp {
                 id: s.id,
@@ -1071,6 +1337,7 @@ pub fn catalog() -> Vec<CatalogApp> {
                 installed_version,
                 installed_app_id,
                 launch_target,
+                versions,
             }
         })
         .collect();
@@ -1543,6 +1810,7 @@ fn manager_candidates(id: &str) -> (&str, Option<&'static str>, Option<&'static 
             Some("extras/windows-terminal"),
         ),
         "Microsoft.PowerShell" => (id, Some("powershell-core"), Some("pwsh")),
+        "Microsoft.PowerShell.Preview" => (id, Some("powershell-preview"), Some("pwsh-beta")),
         "GitHub.cli" => (id, Some("gh"), Some("gh")),
         "GitHub.GitLFS" => (id, Some("git-lfs"), Some("git-lfs")),
         "GitHub.GitHubDesktop" => (id, Some("github-desktop"), Some("extras/github-desktop")),
@@ -1579,11 +1847,19 @@ fn manager_candidates(id: &str) -> (&str, Option<&'static str>, Option<&'static 
         "ItchIo.Itch" => (id, Some("itch"), Some("games/itch")),
         // Runtimes
         "Rustlang.Rustup" => (id, Some("rustup.install"), Some("rustup")),
+        "OpenJS.NodeJS" => (id, Some("nodejs"), Some("nodejs")),
         "OpenJS.NodeJS.LTS" => (id, Some("nodejs-lts"), Some("nodejs-lts")),
+        "Python.Python.3.14" => (id, Some("python314"), Some("python")),
         "Python.Python.3.13" => (id, Some("python313"), Some("python")),
         "Python.Python.3.12" => (id, Some("python312"), Some("versions/python312")),
+        "Python.Python.3.11" => (id, Some("python311"), Some("versions/python311")),
+        "EclipseAdoptium.Temurin.25.JDK" => (id, Some("temurin25"), Some("java/temurin25-jdk")),
         "EclipseAdoptium.Temurin.21.JDK" => (id, Some("temurin21"), Some("java/temurin21-jdk")),
+        "EclipseAdoptium.Temurin.17.JDK" => (id, Some("temurin17"), Some("java/temurin17-jdk")),
+        "EclipseAdoptium.Temurin.11.JDK" => (id, Some("temurin11"), Some("java/temurin11-jdk")),
+        "EclipseAdoptium.Temurin.8.JDK" => (id, Some("temurin8"), Some("java/temurin8-jdk")),
         "GoLang.Go" => (id, Some("golang"), Some("go")),
+        "Microsoft.DotNet.SDK.10" => (id, Some("dotnet-10.0-sdk"), None),
         "Microsoft.DotNet.SDK.9" => (id, Some("dotnet-9.0-sdk"), Some("versions/dotnet9-sdk")),
         "Microsoft.DotNet.SDK.8" => (id, Some("dotnet-8.0-sdk"), Some("versions/dotnet8-sdk")),
         "Microsoft.VCRedist.2015+.x64" => (id, Some("vcredist140"), Some("extras/vcredist2022")),
@@ -1596,6 +1872,8 @@ fn manager_candidates(id: &str) -> (&str, Option<&'static str>, Option<&'static 
         "Rufus.Rufus" => (id, Some("rufus"), Some("extras/rufus")),
         "namazso.PawnIO" => (id, None, None),
         "ViGEm.ViGEmBus" => (id, Some("vigembus"), None),
+        "Google.PlatformTools" => (id, Some("adb"), Some("main/adb")),
+        "Genymobile.scrcpy" => (id, Some("scrcpy"), Some("main/scrcpy")),
         // Security & Networking / LAN Mesh
         "Bitwarden.Bitwarden" => (id, Some("bitwarden"), Some("extras/bitwarden")),
         "KeePassXCTeam.KeePassXC" => (id, Some("keepassxc"), Some("extras/keepassxc")),
@@ -1610,6 +1888,7 @@ fn manager_candidates(id: &str) -> (&str, Option<&'static str>, Option<&'static 
             (id, Some("moonlight-qt"), Some("extras/moonlight"))
         }
         "LizardByte.Sunshine" => (id, Some("sunshine"), Some("extras/sunshine")),
+        "AntiMicroX.antimicrox" => (id, Some("antimicrox"), Some("extras/antimicrox")),
         // Browsers, Media, Comms, Gaming
         "Mozilla.Firefox" => (id, Some("firefox"), Some("extras/firefox")),
         "Brave.Brave" => (id, Some("brave"), Some("extras/brave")),
@@ -1617,6 +1896,7 @@ fn manager_candidates(id: &str) -> (&str, Option<&'static str>, Option<&'static 
         "Zen-Team.Zen-Browser" => (id, Some("zen-browser"), Some("extras/zen-browser")),
         "VideoLAN.VLC" => (id, Some("vlc"), Some("extras/vlc")),
         "OBSProject.OBSStudio" => (id, Some("obs-studio"), Some("extras/obs-studio")),
+        "Gyan.FFmpeg" => (id, Some("ffmpeg"), Some("main/ffmpeg")),
         "GIMP.GIMP" => (id, Some("gimp"), Some("extras/gimp")),
         "Audacity.Audacity" => (id, Some("audacity"), Some("extras/audacity")),
         "HandBrake.HandBrake" => (id, Some("handbrake"), Some("extras/handbrake")),
@@ -2105,6 +2385,9 @@ mod tests {
         for item in &items {
             assert!(valid_pkg_id(item.id), "invalid WinGet id: {}", item.id);
             assert!(seen.insert(item.id), "duplicate WinGet id: {}", item.id);
+            for v in &item.versions {
+                assert!(valid_pkg_id(v.id), "invalid version WinGet id: {}", v.id);
+            }
         }
         for expected in [
             "GodotEngine.GodotEngine",
@@ -2116,9 +2399,13 @@ mod tests {
             "Tiled.Tiled",
             "BaldurKarlsson.RenderDoc",
             "ViGEm.ViGEmBus",
+            "EclipseAdoptium.Temurin.25.JDK",
+            "EclipseAdoptium.Temurin.21.JDK",
         ] {
             assert!(
-                seen.contains(expected),
+                items
+                    .iter()
+                    .any(|c| c.id == expected || c.versions.iter().any(|v| v.id == expected)),
                 "missing expected package: {expected}"
             );
         }

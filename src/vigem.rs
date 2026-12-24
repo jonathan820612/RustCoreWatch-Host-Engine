@@ -157,6 +157,16 @@ pub struct CorrectionProfile {
     pub debounce_ms: u8,
     #[serde(default)]
     pub anti_deadzone_pct: u8,
+    #[serde(default)]
+    pub button_map: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub swap_sticks: bool,
+    #[serde(default)]
+    pub swap_triggers: bool,
+    #[serde(default)]
+    pub invert_left_y: bool,
+    #[serde(default)]
+    pub invert_right_y: bool,
 }
 
 fn default_dz() -> u8 {
@@ -185,6 +195,11 @@ impl Default for CorrectionProfile {
             rt_max_pct: 100,
             debounce_ms: 30,
             anti_deadzone_pct: 0,
+            button_map: std::collections::BTreeMap::new(),
+            swap_sticks: false,
+            swap_triggers: false,
+            invert_left_y: false,
+            invert_right_y: false,
         }
     }
 }
@@ -284,6 +299,67 @@ pub fn correct_trigger(raw: u8, min_pct: u8, max_pct: u8) -> u8 {
     (scaled * 255.0).round() as u8
 }
 
+fn button_bit(name: &str) -> Option<u16> {
+    match name {
+        "DUp" => Some(0x0001),
+        "DDown" => Some(0x0002),
+        "DLeft" => Some(0x0004),
+        "DRight" => Some(0x0008),
+        "Start" => Some(0x0010),
+        "Back" => Some(0x0020),
+        "LS" => Some(0x0040),
+        "RS" => Some(0x0080),
+        "LB" => Some(0x0100),
+        "RB" => Some(0x0200),
+        "A" => Some(0x1000),
+        "B" => Some(0x2000),
+        "X" => Some(0x4000),
+        "Y" => Some(0x8000),
+        _ => None,
+    }
+}
+
+/// Remaps physical XInput button bits to target virtual XInput buttons.
+pub fn remap_buttons(mask: u16, map: &std::collections::BTreeMap<String, String>) -> u16 {
+    if map.is_empty() {
+        return mask;
+    }
+    const BUTTONS: [(&str, u16); 14] = [
+        ("DUp", 0x0001),
+        ("DDown", 0x0002),
+        ("DLeft", 0x0004),
+        ("DRight", 0x0008),
+        ("Start", 0x0010),
+        ("Back", 0x0020),
+        ("LS", 0x0040),
+        ("RS", 0x0080),
+        ("LB", 0x0100),
+        ("RB", 0x0200),
+        ("A", 0x1000),
+        ("B", 0x2000),
+        ("X", 0x4000),
+        ("Y", 0x8000),
+    ];
+    let mut out = 0u16;
+    for (name, src_bit) in BUTTONS {
+        if (mask & src_bit) == 0 {
+            continue;
+        }
+        match map.get(name).map(String::as_str) {
+            Some("None") => {}
+            Some(target) => {
+                if let Some(dst_bit) = button_bit(target) {
+                    out |= dst_bit;
+                } else {
+                    out |= src_bit;
+                }
+            }
+            None => out |= src_bit,
+        }
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn apply_correction_report(
     buttons: u16,
@@ -297,10 +373,14 @@ pub fn apply_correction_report(
     debouncer: &mut ButtonDebouncer,
     now_ms: u64,
 ) -> XusbReport {
-    let w_buttons = debouncer.filter(buttons, profile.debounce_ms, now_ms);
-    let b_left_trigger = correct_trigger(lt, profile.lt_min_pct, profile.lt_max_pct);
-    let b_right_trigger = correct_trigger(rt, profile.rt_min_pct, profile.rt_max_pct);
-    let (s_thumb_lx, s_thumb_ly) = correct_stick(
+    let debounced = debouncer.filter(buttons, profile.debounce_ms, now_ms);
+    let w_buttons = remap_buttons(debounced, &profile.button_map);
+    let mut b_left_trigger = correct_trigger(lt, profile.lt_min_pct, profile.lt_max_pct);
+    let mut b_right_trigger = correct_trigger(rt, profile.rt_min_pct, profile.rt_max_pct);
+    if profile.swap_triggers {
+        std::mem::swap(&mut b_left_trigger, &mut b_right_trigger);
+    }
+    let (mut s_thumb_lx, mut s_thumb_ly) = correct_stick(
         lx,
         ly,
         profile.left_center_x,
@@ -308,7 +388,7 @@ pub fn apply_correction_report(
         profile.left_deadzone_pct,
         profile.anti_deadzone_pct,
     );
-    let (s_thumb_rx, s_thumb_ry) = correct_stick(
+    let (mut s_thumb_rx, mut s_thumb_ry) = correct_stick(
         rx,
         ry,
         profile.right_center_x,
@@ -316,6 +396,16 @@ pub fn apply_correction_report(
         profile.right_deadzone_pct,
         profile.anti_deadzone_pct,
     );
+    if profile.invert_left_y {
+        s_thumb_ly = s_thumb_ly.saturating_neg();
+    }
+    if profile.invert_right_y {
+        s_thumb_ry = s_thumb_ry.saturating_neg();
+    }
+    if profile.swap_sticks {
+        std::mem::swap(&mut s_thumb_lx, &mut s_thumb_rx);
+        std::mem::swap(&mut s_thumb_ly, &mut s_thumb_ry);
+    }
     XusbReport {
         w_buttons,
         b_left_trigger,
@@ -743,5 +833,39 @@ mod tests {
         assert_eq!(db.filter(0x1000, 35, 100), 0x1000); // Press accepted at t=100
         assert_eq!(db.filter(0x0000, 35, 112), 0x1000); // 12ms release bounce ignored
         assert_eq!(db.filter(0x0000, 35, 140), 0x0000); // 40ms release accepted
+    }
+
+    #[test]
+    fn remaps_buttons_swaps_sticks_and_triggers_and_inverts_axes() {
+        let mut profile = CorrectionProfile::default();
+        profile.button_map.insert("A".into(), "B".into());
+        profile.button_map.insert("X".into(), "None".into());
+        profile.swap_triggers = true;
+        profile.swap_sticks = true;
+        profile.invert_left_y = true;
+
+        let mut db = ButtonDebouncer::default();
+        let report = apply_correction_report(
+            0x1000 | 0x4000, // A + X pressed
+            255,
+            0,
+            10000,
+            20000,
+            -15000,
+            -5000,
+            &profile,
+            &mut db,
+            100,
+        );
+        // A -> B (0x2000), X -> None
+        assert_eq!(report.w_buttons, 0x2000);
+        // Triggers swapped
+        assert_eq!(report.b_left_trigger, 0);
+        assert_eq!(report.b_right_trigger, 255);
+        // Left stick inverted Y then swapped with Right stick
+        assert!(report.s_thumb_rx > 0);
+        assert!(report.s_thumb_ry < 0);
+        assert!(report.s_thumb_lx < 0);
+        assert!(report.s_thumb_ly < 0);
     }
 }
