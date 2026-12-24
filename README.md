@@ -32,9 +32,9 @@ Built in **native Rust**, **Tauri v2**, **WebView2**, and direct **Win32 / PawnI
     </td>
     <td align="center" width="33%">
       <a href="images/theme-daylight-slate.jpg">
-        <img src="images/theme-daylight-slate.jpg" alt="Daylight Slate Theme" width="240" />
+        <img src="images/theme-daylight-slate.jpg" alt="Frosted Slate Theme" width="240" />
       </a><br />
-      <sub><b>Daylight Slate (Light)</b></sub>
+      <sub><b>Frosted Slate</b></sub>
     </td>
     <td align="center" width="33%">
       <a href="images/theme-synthwave-sunset.jpg">
