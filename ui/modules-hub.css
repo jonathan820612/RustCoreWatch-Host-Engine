@@ -904,6 +904,22 @@
     opacity: 0.78;
     font-weight: 600;
 }
+.battery-timeouts-card {
+    resize: none;
+}
+.battery-timeouts-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+    gap: 10px;
+    margin-top: 8px;
+}
+.battery-timeout-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--cw-text-muted);
+}
 .mesh-console-log {
     max-height: 190px;
     overflow-y: auto;

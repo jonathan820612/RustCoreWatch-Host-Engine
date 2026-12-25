@@ -1074,7 +1074,7 @@ function badge(id, caption, enabled, title, theme) {
 }
 
 function consoleMaxRows() {
-    return document.documentElement.dataset.lowMemory === "on" ? 80 : 400;
+    return 250;
 }
 
 function log(message, tone = "") {
@@ -1857,6 +1857,7 @@ async function start() {
             ensureScript("proxmox-manager.js"),
             ensureScript("truenas-manager.js"),
             ensureScript("home-assistant.js"),
+            ensureScript("opnsense-manager.js"),
             ensureScript("modules-hub.js")
         ]);
         withPanelsMounted(MODULES_HUB_PANELS, () => { modulesHub = createModulesHub(invoke, { closeDropdowns }); });
@@ -5564,7 +5565,8 @@ async function start() {
                             for (const [tabId, paneId, label] of [
                                 ["homelab-tab-proxmox", "homelab-pane-proxmox", "Proxmox VE"],
                                 ["homelab-tab-truenas", "homelab-pane-truenas", "TrueNAS"],
-                                ["homelab-tab-ha", "homelab-pane-ha", "Home Assistant"]
+                                ["homelab-tab-ha", "homelab-pane-ha", "Home Assistant"],
+                                ["homelab-tab-opnsense", "homelab-pane-opnsense", "OPNsense"]
                             ]) {
                                 byId(tabId)?.click();
                                 if (!byId(paneId) || byId(paneId).hidden) {

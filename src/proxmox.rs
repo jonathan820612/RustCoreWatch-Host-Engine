@@ -125,6 +125,10 @@ pub enum ProxmoxAction {
         pve_node: String,
         command: String,
     },
+    NodeWake {
+        id: String,
+        pve_node: String,
+    },
     OpenConsole {
         id: String,
         pve_node: String,
@@ -185,6 +189,7 @@ impl ProxmoxAction {
             | Self::TaskLog { id, .. }
             | Self::NodeStatus { id, .. }
             | Self::NodePower { id, .. }
+            | Self::NodeWake { id, .. }
             | Self::OpenConsole { id, .. } => Some(id.as_str()),
             Self::LaunchGuestSsh { .. } | Self::LaunchGuestRdp { .. } => None,
         }
@@ -877,6 +882,16 @@ fn execute_api(c: &ProxmoxConnection, action: ProxmoxAction) -> Result<ProxmoxRe
             Ok(ProxmoxResponse {
                 ok: true,
                 message: format!("Sent host '{cmd}' command to Proxmox node '{node}'."),
+                data: res,
+            })
+        }
+        ProxmoxAction::NodeWake { pve_node, .. } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let path = format!("/nodes/{node}/wakeonlan");
+            let res = pve_post_form(c, &path, &[], 8000)?;
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!("Sent Proxmox cluster Wake-on-LAN to node '{node}'."),
                 data: res,
             })
         }

@@ -140,6 +140,7 @@ pub struct HidControllerInfo {
     pub family: String,
     pub shell_style: String,
     pub has_touchpad: bool,
+    pub battery_percent: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -781,6 +782,22 @@ fn scan_hid_controllers() -> Vec<HidControllerInfo> {
                         } else {
                             prod
                         };
+                    let hid_bat = if transport == "Bluetooth" || transport == "Wireless" {
+                        let norm = battery::normalize_bt_name(&name);
+                        let norm_model = battery::normalize_bt_name(&model);
+                        battery::bluetooth_peripherals_cached()
+                            .into_iter()
+                            .find(|p| {
+                                let pn = battery::normalize_bt_name(&p.name);
+                                (!norm.is_empty()
+                                    && (pn == norm || pn.contains(&norm) || norm.contains(&pn)))
+                                    || (!norm_model.is_empty()
+                                        && (pn == norm_model || pn.contains(&norm_model)))
+                            })
+                            .map(|p| p.battery_percent)
+                    } else {
+                        None
+                    };
                     found.push(HidControllerInfo {
                         name,
                         vendor: vendor.into(),
@@ -791,6 +808,7 @@ fn scan_hid_controllers() -> Vec<HidControllerInfo> {
                         family: family.into(),
                         shell_style: shell_style.into(),
                         has_touchpad,
+                        battery_percent: hid_bat,
                     });
                 }
             }
@@ -1966,7 +1984,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
     // Run Bluetooth battery probe, native Win32 Bluetooth query, audio endpoint enumeration,
     // and Bluetooth PnP scan concurrently so Bluetooth Devices loads rapidly.
     let (bt_peripherals, bt_live_map, audio_res, pnp_rows) = thread::scope(|s| {
-        let h_bt = s.spawn(battery::bluetooth_peripherals_cached);
+        let h_bt = s.spawn(battery::bluetooth_peripherals_ready);
         let h_bt_live = s.spawn(query_bluetooth_devices_native);
         let h_audio = s.spawn(devices::audio_devices);
         let h_pnp = s.spawn(|| {
@@ -1996,31 +2014,53 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
     let mut seen_names = std::collections::HashSet::new();
     let mut seen_macs = std::collections::HashSet::new();
 
-    let mut bt_batteries: HashMap<String, u8> = HashMap::new();
+    let mut bt_bat_by_mac: HashMap<String, u8> = HashMap::new();
+    let mut bt_bat_by_name: HashMap<String, u8> = HashMap::new();
     for p in &bt_peripherals {
-        bt_batteries.insert(p.name.to_ascii_lowercase(), p.battery_percent);
+        if let Some(mac) = battery::extract_bt_mac_from_instance(&p.instance_id) {
+            bt_bat_by_mac.insert(mac, p.battery_percent);
+        }
+        let norm = battery::normalize_bt_name(&p.name);
+        if !norm.is_empty() {
+            bt_bat_by_name.insert(norm, p.battery_percent);
+        }
     }
+    let lookup_bt_battery = |mac: Option<&str>, name: &str| -> Option<u8> {
+        if let Some(m) = mac
+            && let Some(v) = bt_bat_by_mac.get(&m.to_ascii_uppercase())
+        {
+            return Some(*v);
+        }
+        let norm = battery::normalize_bt_name(name);
+        if norm.is_empty() {
+            return None;
+        }
+        bt_bat_by_name.get(&norm).copied().or_else(|| {
+            bt_bat_by_name
+                .iter()
+                .find(|(k, _)| norm.contains(k.as_str()) || k.contains(norm.as_str()))
+                .map(|(_, v)| *v)
+        })
+    };
 
     // 1. Bluetooth Audio Endpoints (Earbuds, Headsets, Speakers — with 1-click Set Default Output!)
     let mut audio_map: HashMap<String, (String, bool)> = HashMap::new();
     if let Ok(audio_list) = audio_res {
         for a in audio_list.outputs {
             let low = a.name.to_ascii_lowercase();
-            let bat = bt_batteries
-                .iter()
-                .find(|(k, _)| low.contains(k.as_str()) || k.contains(low.as_str()))
-                .map(|(_, v)| *v);
+            let norm = battery::normalize_bt_name(&a.name);
             let bt_match = bt_live_map.values().find(|b| {
-                let bn = b.name.to_ascii_lowercase();
-                !bn.is_empty() && (low.contains(&bn) || bn.contains(low.as_str()))
+                let bn = battery::normalize_bt_name(&b.name);
+                !bn.is_empty() && (norm == bn || norm.contains(&bn) || bn.contains(&norm))
             });
+            let bat = lookup_bt_battery(bt_match.map(|b| b.address_hex.as_str()), &a.name);
             let is_bt_audio = low.contains("bluetooth") || bat.is_some() || bt_match.is_some();
             if !is_bt_audio {
                 continue;
             }
             audio_map.insert(low.clone(), (a.id.clone(), a.default));
             if let Some(cat) = classify_device_category(&a.name, "AudioEndpoint", "")
-                && seen_names.insert(low.clone())
+                && seen_names.insert(norm.clone())
             {
                 let bt_addr = bt_match.map(|b| {
                     seen_macs.insert(b.address_hex.clone());
@@ -2088,7 +2128,8 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
             continue;
         };
         let low = name.to_ascii_lowercase();
-        if !seen_names.insert(low.clone()) {
+        let norm = battery::normalize_bt_name(name);
+        if !seen_names.insert(norm.clone()) {
             continue;
         }
         let has_issue = cm_err != 0;
@@ -2100,10 +2141,6 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
             format!("Driver Fault (Code {cm_err})")
         };
         let connection: String = "Bluetooth".into();
-        let bat = bt_batteries
-            .iter()
-            .find(|(k, _)| low.contains(k.as_str()) || k.contains(low.as_str()))
-            .map(|(_, v)| *v);
         let audio_hit = audio_map
             .iter()
             .find(|(k, _)| k.contains(low.as_str()) || low.contains(k.as_str()))
@@ -2115,13 +2152,13 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
             .or_else(|| {
                 (connection == "Bluetooth").then(|| {
                     bt_live_map.values().find(|b| {
-                        let bn = b.name.to_ascii_lowercase();
-                        !bn.is_empty()
-                            && (low == bn || low.contains(&bn) || bn.contains(low.as_str()))
+                        let bn = battery::normalize_bt_name(&b.name);
+                        !bn.is_empty() && (norm == bn || norm.contains(&bn) || bn.contains(&norm))
                     })
                 })?
             });
         let bt_addr = bt_addr.or_else(|| bt_live.map(|b| b.address_hex.clone()));
+        let bat = lookup_bt_battery(bt_addr.as_deref(), name);
         if let Some(ref mac) = bt_addr
             && !seen_macs.insert(mac.clone())
             && cm_err == 0
@@ -2161,11 +2198,15 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
 
     // 4. Add any remaining Bluetooth battery peripherals that didn't match a PnP row
     for p in bt_peripherals {
-        let low = p.name.to_ascii_lowercase();
-        if seen_names.insert(low) {
+        let norm = battery::normalize_bt_name(&p.name);
+        let bt_addr = extract_bt_address(&p.instance_id)
+            .or_else(|| battery::extract_bt_mac_from_instance(&p.instance_id));
+        if bt_addr.as_ref().is_some_and(|m| seen_macs.contains(m)) {
+            continue;
+        }
+        if seen_names.insert(norm) {
             let cat = classify_device_category(&p.name, "Bluetooth", "BTHENUM\\DEV_")
                 .unwrap_or("bluetooth");
-            let bt_addr = extract_bt_address(&p.instance_id);
             let bt_connected = bt_addr
                 .as_deref()
                 .and_then(|mac| bt_live_map.get(mac))
@@ -2198,10 +2239,11 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
         if bt.name.is_empty() || seen_macs.contains(&bt.address_hex) {
             continue;
         }
-        let low = bt.name.to_ascii_lowercase();
-        if !seen_names.insert(low) {
+        let norm = battery::normalize_bt_name(&bt.name);
+        if !seen_names.insert(norm) {
             continue;
         }
+        let bat = lookup_bt_battery(Some(&bt.address_hex), &bt.name);
         let cat =
             classify_device_category(&bt.name, "Bluetooth", "BTHENUM\\DEV_").unwrap_or("bluetooth");
         devices_list.push(GamingWirelessDevice {
@@ -2215,7 +2257,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
                 "Paired (Disconnected)".into()
             },
             manufacturer: "Bluetooth".into(),
-            battery_percent: None,
+            battery_percent: bat,
             xinput_slot: None,
             audio_endpoint_id: None,
             is_default_audio: false,

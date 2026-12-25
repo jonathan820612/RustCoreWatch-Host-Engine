@@ -690,18 +690,34 @@ function createModulesHub(invoke, helpers) {
     });
 
     // =========================================================================
-    // 4. BATTERY & WIRELESS PERIPHERALS
+    // 4. BATTERY & POWER
     // =========================================================================
     async function loadBattery() {
         await withBusy("battery", byId("battery-refresh-btn"), async () => {
-            show("battery-status", "Querying Windows battery telemetry & Bluetooth peripherals…");
+            show("battery-status", "Querying Windows battery & power telemetry…");
             try {
                 const snap = await invoke("battery_snapshot");
+                const kpiEl = byId("battery-kpi");
                 const batGrid = byId("battery-cards");
-                const btGrid = byId("battery-peripherals");
+                if (kpiEl) {
+                    const primary = snap.batteries?.[0];
+                    const runtime = primary?.estimatedMinutes != null
+                        ? `${Math.floor(primary.estimatedMinutes / 60)}h ${primary.estimatedMinutes % 60}m`
+                        : (primary?.status || "AC Mains");
+                    kpiEl.replaceChildren(
+                        kpiCard("Power Source", snap.hasBattery ? `${snap.batteries.length} Battery` : "Desktop AC", primary?.status || "Wall Power"),
+                        kpiCard("Active Plan", snap.powerPlan || "—"),
+                        kpiCard("Battery Health", primary?.healthPercent != null ? `${primary.healthPercent}%` : "N/A", primary?.wearPercent != null ? `Wear: ${primary.wearPercent}%` : "No internal cell"),
+                        kpiCard("Charge / Runtime", primary?.chargePercent != null ? `${primary.chargePercent}%` : "100% AC", runtime)
+                    );
+                }
                 batGrid.replaceChildren();
                 if (!snap.hasBattery) {
-                    batGrid.append(element("div", "mod-card", "No internal laptop/UPS battery detected (Desktop AC Power). Active Plan: " + (snap.powerPlan || "—")));
+                    const card = element("div", "mod-card");
+                    const head = element("div", "mod-card-head");
+                    head.append(element("strong", "", "🔌 Desktop / AC-Only Power"), pill("AC POWER", "ok"));
+                    card.append(head, element("div", "mod-card-sub", `No internal laptop or UPS battery detected. Active Windows Power Plan: ${snap.powerPlan || "—"}.`));
+                    batGrid.append(card);
                 } else {
                     for (const b of snap.batteries) {
                         const card = element("div", "mod-card");
@@ -719,23 +735,9 @@ function createModulesHub(invoke, helpers) {
                         batGrid.append(card);
                     }
                 }
-                btGrid.replaceChildren();
-                if (!snap.peripherals.length) {
-                    btGrid.append(element("div", "mod-card", "No Bluetooth peripherals reporting Windows battery levels."));
-                } else {
-                    for (const p of snap.peripherals) {
-                        const card = element("div", "mod-card");
-                        const head = element("div", "mod-card-head");
-                        head.append(element("strong", "", `🎧 ${p.name}`), pill(`${p.batteryPercent}%`, p.batteryPercent <= 15 ? "crit" : p.batteryPercent <= 35 ? "warn" : "ok"));
-                        const barBg = element("div", "track-bg");
-                        const fill = element("div", "track-fill");
-                        fill.style.width = `${p.batteryPercent}%`;
-                        barBg.append(fill);
-                        card.append(head, barBg);
-                        btGrid.append(card);
-                    }
-                }
-                show("battery-status", `${snap.batteries.length} battery(ies) · ${snap.peripherals.length} wireless peripheral(s).`);
+                show("battery-status", snap.hasBattery
+                    ? `${snap.batteries.length} internal battery(ies) · Plan: ${snap.powerPlan || "—"}`
+                    : `Desktop AC Power · Active Plan: ${snap.powerPlan || "—"}`);
             } catch (err) { show("battery-status", String(err)); }
         });
     }
@@ -767,7 +769,6 @@ function createModulesHub(invoke, helpers) {
             toast(msg, "ok");
         } catch (err) { show("battery-status", String(err)); }
     }));
-    byId("battery-bt-btn")?.addEventListener("click", () => void window.cwApp?.selectView?.("gamingdevices"));
     for (const [id, kind] of [
         ["battery-sleep-btn", "sleep_study"],
         ["battery-power-btn", "open_power_settings"]
@@ -2589,6 +2590,12 @@ function createModulesHub(invoke, helpers) {
             onServerAdded: (list) => renderHomelab(list)
         })
         : null;
+    const opnSenseMgr = typeof createOpnSenseManager === "function"
+        ? createOpnSenseManager(invoke, {
+            showStatus: (msg) => show("homelab-status", msg),
+            onServerAdded: (list) => renderHomelab(list)
+        })
+        : null;
     const haMgr = typeof createHomeAssistantManager === "function"
         ? createHomeAssistantManager(invoke, {
             showStatus: (msg) => show("homelab-status", msg),
@@ -2600,6 +2607,7 @@ function createModulesHub(invoke, helpers) {
         proxmoxMgr?.setServers(nodes);
         trueNasMgr?.setServers(nodes);
         haMgr?.setServers(nodes);
+        opnSenseMgr?.setServers(nodes);
         const kpi = byId("homelab-kpi");
         if (kpi) {
             const online = nodes.filter((n) => n.online === true).length;
@@ -2665,6 +2673,38 @@ function createModulesHub(invoke, helpers) {
                 const webBtn = actionButton("Open Web", () => void runHomelabAction({ kind: "open_web", id: n.id }, webBtn));
                 webBtn.className = (isProxmox || isTrueNas || isHa) ? "console-clear-btn" : "console-clear-btn btn-accent-action";
                 acts.append(webBtn);
+            }
+            if (isProxmox || n.macAddress) {
+                const wakeBtn = actionButton("⚡ Wake", async () => {
+                    wakeBtn.disabled = true;
+                    try {
+                        const [list, msg] = await invoke("homelab_action", { action: { kind: "wake_node", id: n.id } });
+                        show("homelab-status", msg);
+                        toast(msg, "ok");
+                        renderHomelab(list);
+                    } catch (err) {
+                        const msg = String(err);
+                        show("homelab-status", msg);
+                        if (isProxmox && msg.includes("No MAC address saved")) {
+                            setHomelabSubtab("proxmox", n.id);
+                            setTimeout(() => {
+                                const box = byId("pve-wake-box");
+                                const input = byId("pve-wake-mac-input");
+                                if (box) box.hidden = false;
+                                input?.focus();
+                            }, 50);
+                            toast("Enter the Proxmox server's MAC address once to enable Wake-on-LAN.", "info");
+                        } else {
+                            toast(msg, "err");
+                        }
+                    } finally {
+                        wakeBtn.disabled = false;
+                    }
+                });
+                wakeBtn.title = n.macAddress
+                    ? `Send Wake-on-LAN to ${n.macAddress}`
+                    : "Send Wake-on-LAN (auto-detect or enter MAC)";
+                acts.append(wakeBtn);
             }
             const delBtn = actionButton("Delete", async () => {
                 if (!(await confirmDashboardAction(`Delete node '${n.name}'?`, "Remove this homelab monitor entry?", "Delete"))) return;
@@ -3183,13 +3223,14 @@ function createModulesHub(invoke, helpers) {
     }
 
     function setHomelabSubtab(tab, focusId = "") {
-        const valid = new Set(["mesh", "proxmox", "truenas", "ha", "fleet"]);
+        const valid = new Set(["mesh", "proxmox", "truenas", "ha", "opnsense", "fleet"]);
         const active = valid.has(tab) ? tab : "mesh";
         const panes = [
             ["mesh", "homelab-pane-mesh", "homelab-tab-mesh"],
             ["proxmox", "homelab-pane-proxmox", "homelab-tab-proxmox"],
             ["truenas", "homelab-pane-truenas", "homelab-tab-truenas"],
             ["ha", "homelab-pane-ha", "homelab-tab-ha"],
+            ["opnsense", "homelab-pane-opnsense", "homelab-tab-opnsense"],
             ["fleet", "homelab-pane-fleet", "homelab-tab-fleet"]
         ];
         for (const [t, paneId, tabId] of panes) {
@@ -3206,6 +3247,8 @@ function createModulesHub(invoke, helpers) {
         if (active === "truenas") void trueNasMgr?.activate(focusId);
         if (active === "ha") void haMgr?.activate(focusId);
         else haMgr?.deactivate();
+        if (active === "opnsense") void opnSenseMgr?.activate(focusId);
+        else opnSenseMgr?.deactivate();
     }
     byId("homelab-subtabs")?.addEventListener("click", (ev) => {
         const btn = ev.target.closest("button[data-hl-tab]");
@@ -3382,6 +3425,7 @@ function createModulesHub(invoke, helpers) {
                 port: numOr(f.port.value, 0),
                 protocol: f.protocol.value,
                 role: f.role.value,
+                macAddress: f.macAddress?.value?.trim() || null,
                 token: f.token?.value?.trim() || null,
                 online: null,
                 latencyMs: null,

@@ -381,6 +381,7 @@ pub const INSTALLED_MODULES: &[&str] = &[
     "devices",
     "organizer",
     "writewatch",
+    "creatorstudio",
     "gamepad",
     "gamingdevices",
     "rgbstudio",
@@ -727,6 +728,7 @@ pub fn read_startup_flags(directory: &Path) -> (bool, bool) {
 }
 
 /// Fast startup read used before WebView2 initialization to check whether Low-Memory Mode is enabled.
+#[cfg(test)]
 pub fn read_low_memory_mode(directory: &Path) -> bool {
     read_startup_flags(directory).0
 }

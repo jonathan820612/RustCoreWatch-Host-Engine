@@ -1228,7 +1228,7 @@ function createDiagnosticsView(invoke) {
         if (!visible) {
             cancelEvict();
             if (!live && report) {
-                const evictDelayMs = document.documentElement.dataset.lowMemory === "on" ? 3000 : 30000;
+                const evictDelayMs = 10000;
                 evictTimer = setTimeout(() => {
                     evictTimer = 0;
                     if (active || live || running) return;

@@ -1,8 +1,8 @@
-use crate::{dashboard_actions, network, secrets, ssh_certs};
+use crate::{dashboard_actions, lan_mesh, network, opnsense, secrets, ssh_certs};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    net::{IpAddr, TcpStream, ToSocketAddrs},
+    net::{IpAddr, Ipv4Addr, TcpStream, ToSocketAddrs, UdpSocket},
     path::{Path, PathBuf},
     process::Command,
     sync::Mutex,
@@ -21,6 +21,8 @@ pub struct HomelabNode {
     pub port: u16,
     pub protocol: String, // agent | tcp | ssh | http | https | rdp | icmp | winrm
     pub role: String,
+    #[serde(default)]
+    pub mac_address: Option<String>,
     #[serde(default)]
     pub token: Option<String>,
     #[serde(default)]
@@ -56,6 +58,11 @@ pub enum HomelabAction {
     OpenWeb {
         id: String,
     },
+    WakeNode {
+        id: String,
+        #[serde(default)]
+        mac_address: Option<String>,
+    },
     ProxmoxGuestControl {
         id: String,
         pve_node: String,
@@ -81,7 +88,14 @@ pub struct ServerConnection {
     pub token: String,
 }
 
-type ProbeOutcome = (String, bool, Option<u64>, String, Option<serde_json::Value>);
+type ProbeOutcome = (
+    String,
+    bool,
+    Option<u64>,
+    String,
+    Option<serde_json::Value>,
+    Option<String>,
+);
 
 pub struct HomelabManager {
     file: Option<PathBuf>,
@@ -191,6 +205,7 @@ impl HomelabManager {
                         "agent" => 9177,
                         "proxmox" => 8006,
                         "truenas" => 443,
+                        "opnsense" => 443,
                         "homeassistant" => 8123,
                         "http" => 80,
                         "https" => 443,
@@ -202,6 +217,21 @@ impl HomelabManager {
                 }
                 let mut guard = self.lock();
                 let mut saved_node = (*node).clone();
+                if let Some(raw_mac) = saved_node
+                    .mac_address
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|m| !m.is_empty())
+                {
+                    saved_node.mac_address = Some(normalize_mac(raw_mac)?);
+                } else if let Some(existing) = guard.iter().find(|n| n.id == saved_node.id) {
+                    saved_node.mac_address = existing.mac_address.clone();
+                } else {
+                    saved_node.mac_address = None;
+                }
+                if saved_node.mac_address.is_none() {
+                    saved_node.mac_address = lookup_arp_mac_for_host(&saved_node.host);
+                }
                 if let Some(raw_tok) = saved_node.token.take().map(|t| t.trim().to_owned())
                     && !raw_tok.is_empty()
                 {
@@ -252,6 +282,7 @@ impl HomelabManager {
                         port: h.port,
                         protocol: "ssh".into(),
                         role: "SSH Host".into(),
+                        mac_address: None,
                         token: None,
                         has_token: false,
                         online: None,
@@ -276,6 +307,11 @@ impl HomelabManager {
                     .cloned()
                     .ok_or("Node not found.")?;
                 let (online, latency_ms, detail, agent_tel) = probe_node(&target);
+                let discovered_mac = if online && target.mac_address.is_none() {
+                    lookup_arp_mac_for_host(&target.host)
+                } else {
+                    None
+                };
                 let ts = now_ms();
                 let mut guard = self.lock();
                 if let Some(n) = guard.iter_mut().find(|n| n.id == id) {
@@ -284,6 +320,11 @@ impl HomelabManager {
                     n.last_checked_ms = Some(ts);
                     n.detail = Some(detail.clone());
                     n.agent_telemetry = agent_tel;
+                    if n.mac_address.is_none()
+                        && let Some(mac) = discovered_mac
+                    {
+                        n.mac_address = Some(mac);
+                    }
                 }
                 self.persist(&guard);
                 Ok((
@@ -300,7 +341,12 @@ impl HomelabManager {
                         .map(|n| {
                             s.spawn(move || {
                                 let (ok, ms, msg, tel) = probe_node(&n);
-                                (n.id, ok, ms, msg, tel)
+                                let discovered_mac = if ok && n.mac_address.is_none() {
+                                    lookup_arp_mac_for_host(&n.host)
+                                } else {
+                                    None
+                                };
+                                (n.id, ok, ms, msg, tel, discovered_mac)
                             })
                         })
                         .collect();
@@ -310,13 +356,18 @@ impl HomelabManager {
                 let online_count = results.iter().filter(|r| r.1).count();
                 let total = results.len();
                 let mut guard = self.lock();
-                for (id, ok, ms, msg, tel) in results {
+                for (id, ok, ms, msg, tel, discovered_mac) in results {
                     if let Some(n) = guard.iter_mut().find(|n| n.id == id) {
                         n.online = Some(ok);
                         n.latency_ms = ms;
                         n.last_checked_ms = Some(ts);
                         n.detail = Some(msg);
                         n.agent_telemetry = tel;
+                        if n.mac_address.is_none()
+                            && let Some(mac) = discovered_mac
+                        {
+                            n.mac_address = Some(mac);
+                        }
                     }
                 }
                 self.persist(&guard);
@@ -381,6 +432,7 @@ impl HomelabManager {
                 let scheme = if node.protocol == "https"
                     || node.protocol == "proxmox"
                     || (node.protocol == "truenas" && node.port != 80)
+                    || (node.protocol == "opnsense" && node.port != 80)
                     || node.port == 443
                     || node.port == 8443
                     || node.port == 8006
@@ -398,6 +450,85 @@ impl HomelabManager {
                 };
                 dashboard_actions::shell_open(&url, None, false)?;
                 Ok((self.list(), format!("Opened {url}.")))
+            }
+            HomelabAction::WakeNode { id, mac_address } => {
+                let supplied_mac = match mac_address
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|m| !m.is_empty())
+                {
+                    Some(raw) => Some(normalize_mac(raw)?),
+                    None => None,
+                };
+                let (node_name, node_host, resolved_mac, opn_id) = {
+                    let mut guard = self.lock();
+                    let idx = guard
+                        .iter()
+                        .position(|n| n.id == id)
+                        .ok_or("Homelab node not found.")?;
+                    let host = guard[idx].host.clone();
+                    let name = guard[idx].name.clone();
+                    let mut mac = supplied_mac
+                        .clone()
+                        .or_else(|| guard[idx].mac_address.clone())
+                        .or_else(|| lookup_arp_mac_for_host(&host));
+                    if let Some(ref m) = mac {
+                        let normalized = normalize_mac(m)?;
+                        if guard[idx].mac_address.as_deref() != Some(normalized.as_str()) {
+                            guard[idx].mac_address = Some(normalized.clone());
+                            self.persist(&guard);
+                        }
+                        mac = Some(normalized);
+                    }
+                    let opn_id = guard
+                        .iter()
+                        .find(|n| {
+                            n.protocol == "opnsense"
+                                && n.token.as_deref().is_some_and(|t| !t.trim().is_empty())
+                        })
+                        .map(|n| n.id.clone());
+                    (name, host, mac, opn_id)
+                };
+                let mac = resolved_mac.ok_or_else(|| {
+                    format!(
+                        "No MAC address saved for '{node_name}'. Enter the server's MAC address once to enable Wake-on-LAN."
+                    )
+                })?;
+                let lan_res = send_wol_broadcast(&mac, &node_host);
+                let opn_res = if let Some(ref oid) = opn_id {
+                    self.server_connection(oid, "opnsense", 443, "OPNsense")
+                        .and_then(|conn| {
+                            opnsense::execute(
+                                &conn,
+                                opnsense::OpnSenseAction::WakeHost {
+                                    id: oid.clone(),
+                                    mac: mac.clone(),
+                                    interface: String::new(),
+                                },
+                            )
+                        })
+                        .map(|r| r.message)
+                } else {
+                    Err("No OPNsense router configured.".into())
+                };
+                let mut paths = Vec::new();
+                if lan_res.is_ok() {
+                    paths.push("LAN broadcast");
+                }
+                if opn_res.is_ok() {
+                    paths.push("OPNsense relay");
+                }
+                if paths.is_empty() {
+                    let err_detail = lan_res
+                        .err()
+                        .unwrap_or_else(|| "Unknown WoL error".to_owned());
+                    return Err(format!("Failed to send Wake-on-LAN to {mac}: {err_detail}"));
+                }
+                let msg = format!(
+                    "Sent Wake-on-LAN to {mac} for '{node_name}' ({}).",
+                    paths.join(" + ")
+                );
+                Ok((self.list(), msg))
             }
             HomelabAction::ProxmoxGuestControl {
                 id,
@@ -476,6 +607,66 @@ impl HomelabManager {
             }
         }
     }
+}
+
+pub fn normalize_mac(raw: &str) -> Result<String, String> {
+    let hex: String = raw.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    if hex.len() != 12 {
+        return Err(
+            "MAC address must contain 12 hexadecimal digits (e.g. AA:BB:CC:DD:EE:FF).".into(),
+        );
+    }
+    let upper = hex.to_ascii_uppercase();
+    if upper == "000000000000" || upper == "FFFFFFFFFFFF" {
+        return Err("Invalid MAC address (all zeros or broadcast).".into());
+    }
+    let pairs: Vec<&str> = (0..6).map(|i| &upper[i * 2..i * 2 + 2]).collect();
+    Ok(pairs.join(":"))
+}
+
+fn lookup_arp_mac_for_host(host: &str) -> Option<String> {
+    let clean = host.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    let target_ip: Ipv4Addr = if let Ok(ip) = clean.parse::<Ipv4Addr>() {
+        ip
+    } else {
+        (clean, 0)
+            .to_socket_addrs()
+            .ok()?
+            .find_map(|sa| match sa.ip() {
+                IpAddr::V4(v4) => Some(v4),
+                IpAddr::V6(_) => None,
+            })?
+    };
+    let mut cmd = Command::new("arp");
+    cmd.arg("-a");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().ok()?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let target_str = target_ip.to_string();
+    network::parse_arp_table(&stdout)
+        .into_iter()
+        .find(|e| e.ip == target_str)
+        .and_then(|e| normalize_mac(&e.mac).ok())
+}
+
+fn send_wol_broadcast(mac: &str, target_host: &str) -> Result<(), String> {
+    let pkt = lan_mesh::build_wol_magic_packet(mac)?;
+    let sock = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+    sock.set_broadcast(true).map_err(|e| e.to_string())?;
+    sock.send_to(&pkt, ("255.255.255.255", 9))
+        .map_err(|e| e.to_string())?;
+    if let Ok(v4) = target_host.trim().parse::<Ipv4Addr>() {
+        let [a, b, c, _] = v4.octets();
+        let _ = sock.send_to(&pkt, (Ipv4Addr::new(a, b, c, 255), 9));
+    }
+    Ok(())
 }
 
 fn sanitize_for_ui(list: &[HomelabNode]) -> Vec<HomelabNode> {
@@ -615,6 +806,24 @@ fn probe_node(node: &HomelabNode) -> (bool, Option<u64>, String, Option<serde_js
                 token: tok,
             };
             crate::truenas::probe_summary(&conn)
+        }
+        "opnsense" => {
+            let port = if node.port > 0 { node.port } else { 443 };
+            let Some(tok) = decrypt_node_token(node) else {
+                return (
+                    false,
+                    None,
+                    "Add OPNsense API_KEY:API_SECRET token to probe router.".into(),
+                    None,
+                );
+            };
+            let conn = ServerConnection {
+                name: node.name.clone(),
+                host: node.host.clone(),
+                port,
+                token: tok,
+            };
+            crate::opnsense::probe_summary(&conn)
         }
         "homeassistant" => {
             let port = if node.port > 0 { node.port } else { 8123 };
@@ -1046,5 +1255,17 @@ mod tests {
         );
         assert!(validate_pve_ident("pve-node_01.lab").is_ok());
         assert!(validate_pve_ident("bad/node").is_err());
+    }
+
+    #[test]
+    fn normalizes_and_validates_wol_mac() {
+        assert_eq!(
+            normalize_mac("aa-bb-cc-dd-ee-ff").unwrap(),
+            "AA:BB:CC:DD:EE:FF"
+        );
+        assert_eq!(normalize_mac("001122334455").unwrap(), "00:11:22:33:44:55");
+        assert!(normalize_mac("00:00:00:00:00:00").is_err());
+        assert!(normalize_mac("ff:ff:ff:ff:ff:ff").is_err());
+        assert!(normalize_mac("not-a-mac").is_err());
     }
 }

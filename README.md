@@ -71,7 +71,15 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 
 ---
 
-## What's New in `v2.4.0-beta.4`
+## What's New in `v2.4.0-beta.5`
+
+- **🛠️ Interactive Custom Installer Builder (`build\Launch-CustomBuilder.cmd`)**: Self-contained dark WPF GUI to visually pick and choose any of the 33 modules, apply 1-click role presets, import/export **`RCW1-` Stack Codes**, choose **Baked (Selected Only)** vs. **Custom Preset (All Optional)** mode, toggle companion tools (`corewatch-agent.exe`, Sensor Helper, PawnIO) and default Administrator launch, and stream live `cargo` + Inno Setup build logs directly in the builder window.
+- **🧱 OPNsense Router Workspace & WireGuard Homelab (`src/opnsense.rs`)**: Native OPNsense REST API integration (`key:secret` encrypted via Windows DPAPI) with **Wake-on-LAN** hosts, **WireGuard** tunnel & peer handshake status, **DHCP / Kea leases** with 1-click Wake, **Service Control** (start/stop/restart), and **Firmware Check** — plus LAN Mesh `100.64.0.0/10` VPN subnet support and `WakeViaRelay`.
+- **🟠 Proxmox VE Host Power & Wake-on-LAN**: Added **`⚡ Wake`**, **`↻ Restart`**, and **`⏻ Shutdown`** directly to the Proxmox VE toolbar and Host Nodes cards, with automatic LAN ARP MAC learning, right-click MAC editing, dual-path WoL (local UDP broadcast + automatic OPNsense WoL relay over WireGuard), and Proxmox cluster node wake (`POST /nodes/{node}/wakeonlan`).
+- **🧠 Always-On Standard Memory Optimization**: Baked zero-downside WebView2/V8/icon-cache optimizations, automatic focus/tray memory target trimming + working-set trim, and always-on inactive-tab DOM eviction directly into Standard mode while keeping GPU compositing enabled (replaced the restart-required Low-Memory toggle; `--disable-gpu` remains available as a CLI troubleshooting flag).
+- **🛡️ Startup Hardware Stability, Contextual Bluetooth Battery & Card Resize UX**: Added Ring-0 PCI/SMBus startup lockup protections (`hw_sensors`, `rgb_smbus`), moved Bluetooth device battery indicators into **Input & HID Lab** and **Bluetooth Devices**, streamlined **Battery & Power**, and added right-click reverse sizing on Dashboard card resize buttons (`18px × 18px` matched to collapse/expand).
+
+### Previous Highlights (`v2.4.0-beta.4`)
 
 - **🗺️ Interactive Motherboard Blueprint (Optional Module)**: Customizable, drag-and-snap SVG PCB layout mapper (`%LOCALAPPDATA%\CoreWatch\board-layouts\`) with drag-to-resize components, right-click vertical text rotation, color coding, structured Connector Spec dropdowns, live SuperIO Fan / AIO Pump binding, and custom CPU/GPU/RAM/NVMe Telemetry Source binding.
 - **🕸️ CoreWatch LAN Mesh (Phase 1 & 2)**: Opt-in private-LAN peer discovery (`OFF` by default), 6-digit PIN pairing (`HMAC-SHA256` + DPAPI keys), per-peer permissions, Room-Wide RGB & Profile Sync, encrypted LAN Quick-Drop, remote UltimaDiagX pulls, external KVM/remote launchers (**RDP / SSH / Deskflow / RustDesk / Moonlight**), Activity Console, and Windows Prerequisites guide.
@@ -89,7 +97,7 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 > [!NOTE]
 > **🛡️ Anti-Cheat Safe by Design:** RustCoreWatch uses zero DLL injection, zero game memory hooks, and ETW-based Micro-HUD FPS (`Microsoft-Windows-DXGI`). See the **[Anti-Cheat Safety & Guardrails Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** for PawnIO vs. legacy WinRing0 and ViGEmBus guidance.
 
-For full changelogs (`v2.4.0-beta.4` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Release-Notes)**.
+For full changelogs (`v2.4.0-beta.5` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Release-Notes)**.
 
 ---
 
@@ -112,6 +120,9 @@ Every module in RustCoreWatch has a dedicated guide in the **[Official Wiki](htt
 ```powershell
 # All-in-one Clippy + Unit Tests + Release .exe + Portable .zip + Defender Audit
 .\build\Build-Beta.ps1 -SkipInstaller
+
+# Interactive Custom Installer Builder (pick & choose modules, presets, RCW1 Stack Codes & defaults)
+.\build\Launch-CustomBuilder.cmd
 ```
 
 - **[Wiki Home](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki)** — Full module-by-module documentation (`docs/wiki/`)

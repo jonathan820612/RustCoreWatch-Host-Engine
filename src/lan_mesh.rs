@@ -263,6 +263,12 @@ pub enum LanMeshAction {
     WakePeer {
         node_id: String,
     },
+    WakeViaRelay {
+        relay_node_id: String,
+        target_mac: String,
+        #[serde(default)]
+        target_name: String,
+    },
     LaunchTool {
         node_id: String,
         tool: String,
@@ -695,6 +701,41 @@ impl LanMeshEngine {
                         )?
                 };
                 send_wol_magic_packet(&mac)?
+            }
+            LanMeshAction::WakeViaRelay {
+                relay_node_id,
+                target_mac,
+                target_name,
+            } => {
+                let _ = build_wol_magic_packet(&target_mac)?;
+                let (my_id, peer) = self.peer_with_id(&relay_node_id)?;
+                let key = peer_key(&peer)?;
+                let body = serde_json::json!({ "mac": target_mac }).to_string();
+                let (status, resp) = signed_peer_request(
+                    &peer.host,
+                    peer.port,
+                    "POST",
+                    "/mesh/wake-relay",
+                    &my_id,
+                    &key,
+                    body.as_bytes(),
+                )?;
+                if status >= 400 {
+                    return Err(format!(
+                        "Wake relay rejected by '{}' (HTTP {status}): {}",
+                        peer.name,
+                        String::from_utf8_lossy(&resp)
+                    ));
+                }
+                let label = if target_name.trim().is_empty() {
+                    target_mac
+                } else {
+                    format!("{} ({})", target_name.trim(), target_mac)
+                };
+                format!(
+                    "Asked '{}' to broadcast Wake-on-LAN for {label}.",
+                    peer.name
+                )
             }
             LanMeshAction::LaunchTool {
                 node_id,
@@ -1570,6 +1611,44 @@ impl LanMeshEngine {
                     }
                 }
             }
+            ("POST", "/mesh/wake-relay") => {
+                if !peer.allow_workspace {
+                    self.record_audit(
+                        &peer.name,
+                        "Wake Relay",
+                        "Denied (Workspace permission off)",
+                        false,
+                        true,
+                    );
+                    write_http(
+                        &mut stream,
+                        "403 Forbidden",
+                        b"Workspace permission disabled on peer.",
+                    );
+                    return;
+                }
+                #[derive(Deserialize)]
+                struct RelayWakeReq {
+                    mac: String,
+                }
+                let Ok(req) = serde_json::from_slice::<RelayWakeReq>(&body) else {
+                    write_http(
+                        &mut stream,
+                        "400 Bad Request",
+                        b"Invalid wake-relay payload.",
+                    );
+                    return;
+                };
+                match send_wol_magic_packet(&req.mac) {
+                    Ok(msg) => {
+                        self.record_audit(&peer.name, "Wake Relay", &msg, true, true);
+                        write_http(&mut stream, "200 OK", b"{\"ok\":true}");
+                    }
+                    Err(e) => {
+                        write_http(&mut stream, "400 Bad Request", e.as_bytes());
+                    }
+                }
+            }
             _ => write_http(&mut stream, "404 Not Found", b"Unknown LAN Mesh endpoint."),
         }
     }
@@ -1848,6 +1927,7 @@ pub fn is_private_lan_ip(ip: IpAddr) -> bool {
             let o = v4.octets();
             v4.is_loopback()
                 || o[0] == 10
+                || (o[0] == 100 && (64..=127).contains(&o[1]))
                 || (o[0] == 172 && (16..=31).contains(&o[1]))
                 || (o[0] == 192 && o[1] == 168)
                 || (o[0] == 169 && o[1] == 254)
@@ -2825,8 +2905,10 @@ mod tests {
             192, 168, 1, 50
         ))));
         assert!(is_private_lan_ip(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5))));
+        assert!(is_private_lan_ip(IpAddr::V4(Ipv4Addr::new(100, 64, 1, 2))));
         assert!(is_private_lan_ip(IpAddr::V4(Ipv4Addr::new(172, 16, 4, 9))));
         assert!(is_private_lan_ip(IpAddr::V4(Ipv4Addr::LOCALHOST)));
+        assert!(!is_private_lan_ip(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))));
         assert!(!is_private_lan_ip(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))));
         assert!(!is_private_lan_ip(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))));
     }

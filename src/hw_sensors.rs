@@ -89,10 +89,25 @@ unsafe extern "system" {
 // SHARED PAWNIO MODULE EXECUTOR & ISA BUS LOCK
 // =========================================================================
 
-struct IsaBusLock(HANDLE);
+static PAWNIO_BUS_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+
+/// Serializes all in-process PawnIO PCI / SMBus / LPC bus accesses so our own
+/// telemetry and RGB threads cannot contend on 0xCF8/0xCFC or SuperIO ports.
+pub fn pawnio_bus_lock() -> std::sync::MutexGuard<'static, ()> {
+    PAWNIO_BUS_LOCK
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+struct IsaBusLock {
+    handle: HANDLE,
+    _inproc: std::sync::MutexGuard<'static, ()>,
+}
 
 impl IsaBusLock {
     fn acquire() -> Option<Self> {
+        let inproc = pawnio_bus_lock();
         let name = crate::native::wide(r"Global\Access_ISABus");
         unsafe {
             let h = CreateMutexW(ptr::null(), 0, name.as_ptr());
@@ -101,7 +116,10 @@ impl IsaBusLock {
             }
             let wait = WaitForSingleObject(h, 250);
             if wait == 0 || wait == 0x0000_0080 {
-                Some(Self(h))
+                Some(Self {
+                    handle: h,
+                    _inproc: inproc,
+                })
             } else {
                 CloseHandle(h);
                 None
@@ -113,9 +131,9 @@ impl IsaBusLock {
 impl Drop for IsaBusLock {
     fn drop(&mut self) {
         unsafe {
-            if !self.0.is_null() {
-                ReleaseMutex(self.0);
-                CloseHandle(self.0);
+            if !self.handle.is_null() {
+                ReleaseMutex(self.handle);
+                CloseHandle(self.handle);
             }
         }
     }
@@ -123,10 +141,14 @@ impl Drop for IsaBusLock {
 
 /// Official inter-process PCI config space mutex (`Global\Access_PCI`) shared with
 /// HWiNFO64, LibreHardwareMonitor, CPU-Z, and FanControl to prevent Ring-0 0xCF8/0xCFC collisions.
-struct PciBusLock(HANDLE);
+struct PciBusLock {
+    handle: HANDLE,
+    _inproc: std::sync::MutexGuard<'static, ()>,
+}
 
 impl PciBusLock {
     fn acquire() -> Option<Self> {
+        let inproc = pawnio_bus_lock();
         let name = crate::native::wide(r"Global\Access_PCI");
         unsafe {
             let h = CreateMutexW(ptr::null(), 0, name.as_ptr());
@@ -135,7 +157,10 @@ impl PciBusLock {
             }
             let wait = WaitForSingleObject(h, 150);
             if wait == 0 || wait == 0x0000_0080 {
-                Some(Self(h))
+                Some(Self {
+                    handle: h,
+                    _inproc: inproc,
+                })
             } else {
                 CloseHandle(h);
                 None
@@ -147,9 +172,9 @@ impl PciBusLock {
 impl Drop for PciBusLock {
     fn drop(&mut self) {
         unsafe {
-            if !self.0.is_null() {
-                ReleaseMutex(self.0);
-                CloseHandle(self.0);
+            if !self.handle.is_null() {
+                ReleaseMutex(self.handle);
+                CloseHandle(self.handle);
             }
         }
     }
@@ -282,6 +307,14 @@ enum CpuVendor {
     Amd,
     Intel,
     Other,
+}
+
+pub fn cpu_vendor_is_amd() -> bool {
+    matches!(detect_cpu_identity().vendor, CpuVendor::Amd)
+}
+
+pub fn cpu_vendor_is_intel() -> bool {
+    matches!(detect_cpu_identity().vendor, CpuVendor::Intel)
 }
 
 #[derive(Debug, Clone)]

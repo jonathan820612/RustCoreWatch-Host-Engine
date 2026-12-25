@@ -2,7 +2,26 @@
 
 ---
 
-## RustCoreWatch `v2.4.0-beta.4` *(Latest Release)*
+## RustCoreWatch `v2.4.0-beta.5` *(Latest Release)*
+
+- **🛠️ Interactive Custom Installer Builder (`build\Launch-CustomBuilder.cmd`)**:
+  - Added a self-contained dark WPF GUI (`build\Build-CustomInstaller.ps1`) to pick and choose from all 33 catalog modules, apply 1-click role presets, import/export **`RCW1-` Stack Codes**, choose **Baked (Selected Only)** vs. **Custom Preset (All Optional)** mode, toggle companion tools (`corewatch-agent.exe`, Sensor Helper, PawnIO) and default Administrator launch, and stream live `cargo` + `ISCC.exe` build logs directly in the builder window (no second console window, always builds fresh binaries).
+- **🧱 OPNsense Router Workspace & WireGuard VPN Support (`src/opnsense.rs`, `ui/opnsense-manager.js`)**:
+  - Added a dedicated **🧱 OPNsense** Homelab subtab with DPAPI-encrypted `key:secret` API authentication, **Wake-on-LAN** host management & custom MAC wake, **WireGuard** instance/peer handshake status, **DHCP / Kea lease** browser with 1-click **⚡ Wake**, **Service Control** (start/stop/restart), and **Firmware Check**.
+  - Added `100.64.0.0/10` (Tailscale/CGNAT VPN) subnet support and `WakeViaRelay` to **CoreWatch LAN Mesh** (`src/lan_mesh.rs`).
+- **🟠 Proxmox VE Host Power & Wake-on-LAN (`src/homelab.rs`, `src/proxmox.rs`, `ui/proxmox-manager.js`)**:
+  - Added **`⚡ Wake`**, **`↻ Restart`**, and **`⏻ Shutdown`** to the Proxmox VE toolbar and Host Nodes cards, plus **`⚡ Wake`** on Fleet & Nodes Proxmox cards.
+  - Added automatic LAN ARP MAC learning when probing online hosts, right-click MAC editing, dual-path Wake-on-LAN (local UDP magic packet + automatic OPNsense WoL relay over WireGuard), and Proxmox cluster node wake (`POST /nodes/{node}/wakeonlan`).
+- **🧠 Always-On Standard Memory Optimization (`src/main.rs`, `src/webview_mem.rs`, `src/app_icons.rs`)**:
+  - Replaced the restart-required Low-Memory Mode toggle by baking zero-downside optimizations directly into Standard mode (`--process-per-site`, V8 `--optimize-for-size`, tighter icon cache, automatic `SetMemoryUsageTargetLevel(LOW)` on window blur/tray + `trim_working_set()`, and always-on inactive-tab DOM eviction) while keeping GPU compositing enabled for smooth charts and blur (`--disable-gpu` kept as a CLI troubleshooting flag).
+- **🛡️ Startup Hardware Stability, Contextual Bluetooth Battery & Dashboard Card UX**:
+  - Added Ring-0 PCI/SMBus startup lockup protections (`src/hw_sensors.rs`, `src/rgb_smbus.rs`, `src/rgb_studio.rs`).
+  - Moved Bluetooth peripheral battery levels into **Input & HID Lab** and **Bluetooth Devices** and streamlined **Battery & Power** (`src/battery.rs`, `src/gamepad.rs`).
+  - Added right-click reverse sizing on Dashboard card resize buttons and matched button dimensions (`18px × 18px`) to collapse/expand (`ui/dashboard-layout.js`, `ui/style.css`, `ui/dashboard.css`).
+
+---
+
+## RustCoreWatch `v2.4.0-beta.4`
 
 - **🕸️ CoreWatch LAN Mesh & RustDesk Integration**:
   - Broadcasts local RustDesk ID & Direct IP status over encrypted peer telemetry (`PeerTelemetrySnapshot`), adds **RustDesk Direct IP** (`TCP 21118`) toggle + **🔄 Refresh RustDesk** session-rotated local password (`rustdesk.exe --password`), sets RustDesk ID as the primary connection target, and fixes multi-MB Quick-Drop file transfers on Windows (`set_nonblocking(false)` + 15s transfer timeout).

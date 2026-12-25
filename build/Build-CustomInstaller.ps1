@@ -1,0 +1,1059 @@
+<#
+.SYNOPSIS
+    Interactive Custom Installer Builder for RustCoreWatch (WPF GUI).
+    Lets you visually pick and choose which modules, presets, companion tools,
+    and launch defaults to package into a custom Inno Setup installer.
+#>
+$ErrorActionPreference = "Stop"
+
+# WPF requires Single-Threaded Apartment (STA). Re-launch hidden in STA mode if needed.
+if ([System.Threading.Thread]::CurrentThread.ApartmentState -ne [System.Threading.ApartmentState]::STA) {
+    Start-Process -FilePath "powershell.exe" `
+        -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-STA", "-File", "`"$PSCommandPath`"") `
+        -WindowStyle Hidden
+    exit 0
+}
+
+# Hide any attached console window so only the GUI is shown (keep handles intact for child processes).
+try {
+    Add-Type -Name Win32ConsoleHide -Namespace CoreWatchBuilder -MemberDefinition @'
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        public static extern System.IntPtr GetConsoleWindow();
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern bool ShowWindow(System.IntPtr hWnd, int nCmdShow);
+'@ -ErrorAction SilentlyContinue
+    $consoleHwnd = [CoreWatchBuilder.Win32ConsoleHide]::GetConsoleWindow()
+    if ($consoleHwnd -ne [System.IntPtr]::Zero) {
+        $null = [CoreWatchBuilder.Win32ConsoleHide]::ShowWindow($consoleHwnd, 0)
+    }
+} catch {}
+
+$BuildDir = $PSScriptRoot
+$ProjectRoot = Split-Path -Parent $BuildDir
+$CargoTomlPath = Join-Path $ProjectRoot "Cargo.toml"
+$CatalogPath = Join-Path $ProjectRoot "docs\modules-catalog.json"
+$BaseIssPath = Join-Path $BuildDir "RustCoreWatch.iss"
+$CustomDistRoot = Join-Path $ProjectRoot "dist\custom"
+
+if (-not (Test-Path -LiteralPath $CargoTomlPath)) { throw "Cargo.toml not found at $CargoTomlPath" }
+if (-not (Test-Path -LiteralPath $CatalogPath)) { throw "modules-catalog.json not found at $CatalogPath" }
+if (-not (Test-Path -LiteralPath $BaseIssPath)) { throw "RustCoreWatch.iss not found at $BaseIssPath" }
+
+# Read UTF-8 explicitly (PowerShell 5.1 defaults Get-Content to Windows-1252 without BOM)
+$cargoRaw = [System.IO.File]::ReadAllText($CargoTomlPath, [System.Text.Encoding]::UTF8)
+if ($cargoRaw -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+    throw "Could not parse package version from Cargo.toml."
+}
+$AppVersion = $Matches[1]
+$verNums = ($AppVersion -replace '-.*$', '').Split('.')
+$major = if ($verNums.Count -ge 1) { [int]$verNums[0] } else { 1 }
+$minor = if ($verNums.Count -ge 2) { [int]$verNums[1] } else { 0 }
+$patch = if ($verNums.Count -ge 3) { [int]$verNums[2] } else { 0 }
+$betaNum = if ($AppVersion -match 'beta\.(\d+)') { [int]$Matches[1] } else { 0 }
+$VersionInfo = "$major.$minor.$patch.$betaNum"
+
+$Catalog = ([System.IO.File]::ReadAllText($CatalogPath, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+$AllModules = @($Catalog.modules)
+$AllModuleIds = @($AllModules | ForEach-Object { [string]$_.id })
+
+$CompPathMap = @{
+    "netmanager"    = "tabs\top\netmanager"
+    "tasksports"    = "tabs\top\tasksports"
+    "diagx"         = "tabs\top\diagx"
+    "github"        = "tabs\dev\github"
+    "jira"          = "tabs\dev\jira"
+    "wsl"           = "tabs\dev\wsl"
+    "docker"        = "tabs\dev\docker"
+    "sshcerts"      = "tabs\dev\sshcerts"
+    "homelab"       = "tabs\dev\homelab"
+    "alerts"        = "tabs\ops\alerts"
+    "snapshots"     = "tabs\ops\snapshots"
+    "backupsync"    = "tabs\ops\backupsync"
+    "battery"       = "tabs\ops\battery"
+    "phonelink"     = "tabs\ops\phonelink"
+    "security"      = "tabs\ops\security"
+    "creatorstudio" = "tabs\gaming\creatorstudio"
+    "gameblackbox"  = "tabs\gaming\gameblackbox"
+    "gameprofiles"  = "tabs\gaming\gameprofiles"
+    "steamprofile"  = "tabs\gaming\steamprofile"
+    "gamepad"       = "tabs\gaming\gamepad"
+    "gamingdevices" = "tabs\gaming\gamingdevices"
+    "rgbstudio"     = "tabs\gaming\rgbstudio"
+    "profiles"      = "tabs\system\profiles"
+    "startup"       = "tabs\system\startup"
+    "sharing"       = "tabs\system\sharing"
+    "apps"          = "tabs\system\apps"
+    "diskmap"       = "tabs\system\diskmap"
+    "writewatch"    = "tabs\system\writewatch"
+    "devices"       = "tabs\system\devices"
+    "organizer"     = "tabs\system\organizer"
+    "thermal"       = "tabs\system\thermal"
+    "boardmap"      = "tabs\system\boardmap"
+    "plugins"       = "tabs\system\plugins"
+}
+
+$GroupFolderDefs = @(
+    [ordered]@{ Key = "tabs\top";    Desc = "Top-Level Suites" },
+    [ordered]@{ Key = "tabs\gaming"; Desc = "Gaming & RGB" },
+    [ordered]@{ Key = "tabs\ops";    Desc = "Ops & Guard" },
+    [ordered]@{ Key = "tabs\system"; Desc = "System & Hardware" },
+    [ordered]@{ Key = "tabs\dev";    Desc = "Dev & Work" }
+)
+
+# Shared helper & build engine scriptblock (dot-sourced in both UI thread and background build runspace)
+$BuildEngineScript = {
+    function Get-PresetModuleIds {
+        param([string]$PresetName, [string[]]$FullIds)
+        if ([string]::IsNullOrWhiteSpace($PresetName)) { return @($FullIds) }
+        switch ($PresetName.ToLowerInvariant()) {
+            "minimal"    { return @() }
+            "essentials" { return @("netmanager", "tasksports", "diagx", "alerts", "snapshots", "backupsync", "battery", "security", "profiles", "startup", "apps", "diskmap", "organizer", "rgbstudio") }
+            "gamer"      { return @("netmanager", "tasksports", "diagx", "steamprofile", "gameprofiles", "gameblackbox", "gamepad", "gamingdevices", "rgbstudio", "thermal", "boardmap", "alerts", "profiles", "apps") }
+            "creator"    { return @("creatorstudio", "netmanager", "tasksports", "diagx", "thermal", "rgbstudio", "profiles", "diskmap", "writewatch", "organizer", "backupsync", "alerts", "homelab", "apps") }
+            "developer"  { return @("netmanager", "tasksports", "diagx", "github", "jira", "wsl", "docker", "sshcerts", "homelab", "alerts", "backupsync", "profiles", "startup", "apps", "diskmap") }
+            "itpro"      { return @("netmanager", "tasksports", "diagx", "homelab", "sshcerts", "alerts", "snapshots", "backupsync", "security", "profiles", "startup", "sharing", "apps", "diskmap", "writewatch", "devices", "thermal", "boardmap") }
+            "full"       { return @($FullIds) }
+            default      { return @($FullIds) }
+        }
+    }
+
+    function ConvertTo-StackCode {
+        param([string[]]$SelectedIds, [string[]]$FullIds)
+        $selectedSet = New-Object System.Collections.Generic.HashSet[string]
+        foreach ($id in $SelectedIds) {
+            if ($id) { $null = $selectedSet.Add($id) }
+        }
+        $disabled = @($FullIds | Where-Object { -not $selectedSet.Contains($_) })
+        $payloadObj = [ordered]@{ v = 1; disabled = $disabled }
+        $json = $payloadObj | ConvertTo-Json -Compress
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+        $b64 = [Convert]::ToBase64String($bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=')
+        return "RCW1-$b64"
+    }
+
+    function ConvertFrom-StackCode {
+        param([string]$Code, [string[]]$FullIds)
+        $trimmed = ([string]$Code).Trim()
+        if (-not $trimmed.StartsWith("RCW1-")) {
+            throw "Invalid Stack Code: must start with 'RCW1-'."
+        }
+        $b64 = $trimmed.Substring(5).Replace('-', '+').Replace('_', '/')
+        switch ($b64.Length % 4) {
+            2 { $b64 += "==" }
+            3 { $b64 += "=" }
+        }
+        $bytes = [Convert]::FromBase64String($b64)
+        $json = [System.Text.Encoding]::UTF8.GetString($bytes)
+        $parsed = $json | ConvertFrom-Json
+        if ($null -eq $parsed -or $parsed.v -ne 1 -or $null -eq $parsed.disabled) {
+            throw "Unsupported Stack Code payload."
+        }
+        $disabledSet = New-Object System.Collections.Generic.HashSet[string]
+        foreach ($d in $parsed.disabled) {
+            if ($d) { $null = $disabledSet.Add([string]$d) }
+        }
+        return @($FullIds | Where-Object { -not $disabledSet.Contains($_) })
+    }
+
+    function Get-SafeTag {
+        param([string]$RawTag)
+        $clean = ([string]$RawTag).Trim() -replace '[^A-Za-z0-9_-]', '-'
+        $clean = ($clean -replace '-{2,}', '-').Trim('-')
+        if ([string]::IsNullOrWhiteSpace($clean)) { return "Custom" }
+        return $clean
+    }
+
+    function Resolve-IsccPath {
+        $candidates = @(
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+        )
+        foreach ($c in $candidates) {
+            if (Test-Path -LiteralPath $c) { return $c }
+        }
+        $cmd = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
+        if ($cmd) { return $cmd.Source }
+        return $null
+    }
+
+    function Resolve-CargoPath {
+        $cmd = Get-Command "cargo.exe" -ErrorAction SilentlyContinue
+        if ($cmd) { return $cmd.Source }
+        $fallback = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
+        if (Test-Path -LiteralPath $fallback) { return $fallback }
+        return "cargo.exe"
+    }
+
+    function Invoke-HiddenProcess {
+        param(
+            [string]$FilePath,
+            [string[]]$Arguments,
+            [string]$WorkingDirectory,
+            [System.Collections.Concurrent.ConcurrentQueue[string]]$LogQueue
+        )
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $FilePath
+        $psi.Arguments = (($Arguments | ForEach-Object {
+            if ($_ -match '\s|"') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
+        }) -join ' ')
+        $psi.WorkingDirectory = $WorkingDirectory
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+
+        $proc = New-Object System.Diagnostics.Process
+        $proc.StartInfo = $psi
+
+        $tail = New-Object System.Collections.Generic.List[string]
+        try {
+            $null = $proc.Start()
+            try { $proc.StandardInput.Close() } catch {}
+
+            $outTask = $proc.StandardOutput.ReadLineAsync()
+            $errTask = $proc.StandardError.ReadLineAsync()
+            $outDone = $false
+            $errDone = $false
+
+            while (-not ($outDone -and $errDone)) {
+                $progressed = $false
+                if (-not $outDone -and $outTask.IsCompleted) {
+                    $line = $outTask.GetAwaiter().GetResult()
+                    if ($null -eq $line) {
+                        $outDone = $true
+                    } else {
+                        if (-not [string]::IsNullOrWhiteSpace($line)) {
+                            $LogQueue.Enqueue($line)
+                            $tail.Add($line)
+                            if ($tail.Count -gt 8) { $tail.RemoveAt(0) }
+                        }
+                        $outTask = $proc.StandardOutput.ReadLineAsync()
+                    }
+                    $progressed = $true
+                }
+                if (-not $errDone -and $errTask.IsCompleted) {
+                    $line = $errTask.GetAwaiter().GetResult()
+                    if ($null -eq $line) {
+                        $errDone = $true
+                    } else {
+                        if (-not [string]::IsNullOrWhiteSpace($line)) {
+                            $LogQueue.Enqueue($line)
+                            $tail.Add($line)
+                            if ($tail.Count -gt 8) { $tail.RemoveAt(0) }
+                        }
+                        $errTask = $proc.StandardError.ReadLineAsync()
+                    }
+                    $progressed = $true
+                }
+                if (-not $progressed) {
+                    Start-Sleep -Milliseconds 30
+                }
+            }
+
+            $proc.WaitForExit()
+            return [pscustomobject]@{
+                ExitCode = $proc.ExitCode
+                Tail     = @($tail)
+            }
+        } finally {
+            $proc.Dispose()
+        }
+    }
+
+    function New-CustomIssScript {
+        param(
+            [hashtable]$Ctx,
+            [string]$OutputIssFile,
+            [string]$SafeTag,
+            [string]$BuildMode,
+            [string[]]$SelectedIds,
+            [bool]$WithFleetAgent,
+            [bool]$WithSensors,
+            [bool]$AdminDefault
+        )
+
+        $raw = [System.IO.File]::ReadAllText($Ctx.BaseIssPath, [System.Text.Encoding]::UTF8)
+        $selectedSet = New-Object System.Collections.Generic.HashSet[string]
+        foreach ($id in $SelectedIds) {
+            if ($Ctx.AllModuleIds -contains $id) { $null = $selectedSet.Add($id) }
+        }
+        $count = $selectedSet.Count
+
+        $iconPath = Join-Path $Ctx.ProjectRoot "icons\icon.ico"
+        $sideLight = Join-Path $Ctx.BuildDir "wizard-side-light.png"
+        $sideDark  = Join-Path $Ctx.BuildDir "wizard-side-dark.png"
+        $headLight = Join-Path $Ctx.BuildDir "wizard-header-light.png"
+        $headDark  = Join-Path $Ctx.BuildDir "wizard-header-dark.png"
+
+        $raw = [regex]::Replace($raw, '(?m)^OutputDir=.*$', "OutputDir=$($Ctx.CustomDistRoot)")
+        $raw = [regex]::Replace($raw, '(?m)^OutputBaseFilename=.*$', "OutputBaseFilename=RustCoreWatch-{#MyAppVersion}-$SafeTag-Setup")
+        $raw = [regex]::Replace($raw, '(?m)^SetupIconFile=.*$', "SetupIconFile=$iconPath")
+        $raw = [regex]::Replace($raw, '(?m)^WizardImageFile=.*$', "WizardImageFile=$sideLight")
+        $raw = [regex]::Replace($raw, '(?m)^WizardImageFileDynamicDark=.*$', "WizardImageFileDynamicDark=$sideDark")
+        $raw = [regex]::Replace($raw, '(?m)^WizardSmallImageFile=.*$', "WizardSmallImageFile=$headLight")
+        $raw = [regex]::Replace($raw, '(?m)^WizardSmallImageFileDynamicDark=.*$', "WizardSmallImageFileDynamicDark=$headDark")
+
+        $modeDesc = if ($BuildMode -eq "baked") { "Baked Custom Build" } else { "Custom Preset" }
+        $raw = [regex]::Replace(
+            $raw,
+            '(?m)^SelectComponentsDesc=.*$',
+            "SelectComponentsDesc=$modeDesc ($SafeTag) - $count module(s) selected."
+        )
+
+        if ($AdminDefault) {
+            $raw = $raw -replace '(Name: "priv_user";[^\r\n]*Flags: exclusive)(?! unchecked)', '$1 unchecked'
+            $raw = $raw -replace '(Name: "priv_admin";[^\r\n]*Flags: exclusive) unchecked', '$1'
+        }
+
+        if ($BuildMode -eq "baked") {
+            $typesBlock = "[Types]`r`n" +
+                "Name: `"custom_baked`"; Description: `"$SafeTag Custom Build ($count Selected Module(s))`"`r`n" +
+                "Name: `"custom`"; Description: `"Adjust Selected Modules`"; Flags: iscustom`r`n`r`n"
+            $raw = [regex]::Replace($raw, '(?s)\[Types\].*?(?=\[Components\])', $typesBlock)
+
+            $compLines = New-Object System.Collections.Generic.List[string]
+            $compLines.Add("[Components]")
+            $compLines.Add("Name: `"core`"; Description: `"RustCoreWatch Core Engine & Live Telemetry Dashboard (Required)`"; Types: custom_baked custom; Flags: fixed")
+            $compLines.Add("")
+            if ($count -gt 0) {
+                $compLines.Add("Name: `"tabs`"; Description: `"Selected Feature Tabs & Modules ($count)`"; Types: custom_baked")
+                foreach ($grp in $Ctx.GroupFolderDefs) {
+                    $grpMods = @($Ctx.AllModules | Where-Object {
+                        $selectedSet.Contains([string]$_.id) -and
+                        $Ctx.CompPathMap.ContainsKey([string]$_.id) -and
+                        $Ctx.CompPathMap[[string]$_.id].StartsWith($grp.Key + "\")
+                    })
+                    if ($grpMods.Count -gt 0) {
+                        $compLines.Add("Name: `"$($grp.Key)`"; Description: `"$($grp.Desc)`"; Types: custom_baked")
+                        foreach ($m in $grpMods) {
+                            $cPath = $Ctx.CompPathMap[[string]$m.id]
+                            $cDesc = ([string]$m.name).Replace('"', "'")
+                            $compLines.Add("Name: `"$cPath`"; Description: `"$cDesc`"; Types: custom_baked")
+                        }
+                    }
+                }
+                $compLines.Add("")
+            }
+            if ($WithFleetAgent -or $WithSensors) {
+                $compLines.Add("Name: `"extras`"; Description: `"Optional Hardware Sensors & Companion Tools`"; Types: custom_baked")
+                if ($WithSensors) {
+                    $compLines.Add("#ifdef HasSensors")
+                    $compLines.Add("Name: `"extras\sensors`"; Description: `"Full Hardware Sensor & Fan Control Helper (Legacy LibreHardwareMonitor)`"; Types: custom_baked")
+                    $compLines.Add("#endif")
+                }
+                if ($WithFleetAgent) {
+                    $compLines.Add("#ifdef HasFleetAgent")
+                    $compLines.Add("Name: `"extras\agent`"; Description: `"CoreWatch Remote Fleet Companion Agent (corewatch-agent.exe)`"; Types: custom_baked")
+                    $compLines.Add("#endif")
+                }
+                $compLines.Add("")
+            }
+            $compBlock = ($compLines -join "`r`n") + "`r`n"
+            $raw = [regex]::Replace($raw, '(?s)\[Components\].*?(?=\[Tasks\])', $compBlock)
+
+            $appendLines = New-Object System.Collections.Generic.List[string]
+            foreach ($m in $Ctx.AllModules) {
+                $id = [string]$m.id
+                if ($selectedSet.Contains($id) -and $Ctx.CompPathMap.ContainsKey($id)) {
+                    $cPath = $Ctx.CompPathMap[$id]
+                    $appendLines.Add("    AppendModuleIfSelected('$cPath', '$id', ModList, NotFirst);")
+                    if ($id -eq "apps") {
+                        $appendLines.Add("    AppendModuleIfSelected('$cPath', 'updates', ModList, NotFirst);")
+                        $appendLines.Add("    AppendModuleIfSelected('$cPath', 'appstore', ModList, NotFirst);")
+                    }
+                }
+            }
+            $appendBlock = if ($appendLines.Count -gt 0) { ($appendLines -join "`r`n") } else { "    { Core-only build: no optional modules selected }" }
+            $raw = [regex]::Replace(
+                $raw,
+                '(?s)(    NotFirst := False;\r?\n).*?(?=\r?\n    if not WizardIsComponentSelected\(''extras\\sensors''\))',
+                "`$1$appendBlock`r`n"
+            )
+        } else {
+            $raw = [regex]::Replace(
+                $raw,
+                '(\[Types\]\r?\n)',
+                "`$1Name: `"custom_preset`"; Description: `"$SafeTag Custom Preset ($count Pre-Selected Module(s))`"`r`n"
+            )
+            $raw = [regex]::Replace(
+                $raw,
+                '(Name: "(?:core|tabs|tabs\\top|tabs\\dev|tabs\\ops|tabs\\gaming|tabs\\system|extras|extras\\agent)";[^\r\n]*Types: )',
+                '$1custom_preset '
+            )
+            foreach ($id in $selectedSet) {
+                if ($Ctx.CompPathMap.ContainsKey($id)) {
+                    $escaped = [regex]::Escape($Ctx.CompPathMap[$id])
+                    $raw = [regex]::Replace(
+                        $raw,
+                        "(Name: `"$escaped`";[^\r\n]*Types: )",
+                        '$1custom_preset '
+                    )
+                }
+            }
+        }
+
+        [System.IO.File]::WriteAllText($OutputIssFile, $raw, [System.Text.UTF8Encoding]::new($false))
+    }
+
+    function Invoke-CustomBuild {
+        param(
+            [hashtable]$Ctx,
+            [string[]]$SelectedIds,
+            [string]$BuildMode,
+            [string]$RawTag,
+            [bool]$WithFleetAgent,
+            [bool]$WithSensors,
+            [bool]$WithPawnIo,
+            [bool]$WithPortableZip,
+            [bool]$AdminDefault,
+            [System.Collections.Concurrent.ConcurrentQueue[string]]$LogQueue
+        )
+
+        $Log = { param($m) $LogQueue.Enqueue($m) }
+        $safeTag = Get-SafeTag $RawTag
+        $selectedOrdered = @($Ctx.AllModuleIds | Where-Object { $SelectedIds -contains $_ })
+        $stackCode = ConvertTo-StackCode $selectedOrdered $Ctx.AllModuleIds
+
+        if (-not (Test-Path -LiteralPath $Ctx.CustomDistRoot)) {
+            $null = New-Item -ItemType Directory -Path $Ctx.CustomDistRoot -Force
+        }
+
+        $stageDir = Join-Path $Ctx.CustomDistRoot "RustCoreWatch-$($Ctx.AppVersion)-$safeTag"
+        $issOut   = Join-Path $Ctx.CustomDistRoot "RustCoreWatch-$($Ctx.AppVersion)-$safeTag.iss"
+        $setupOut = Join-Path $Ctx.CustomDistRoot "RustCoreWatch-$($Ctx.AppVersion)-$safeTag-Setup.exe"
+        $zipOut   = Join-Path $Ctx.CustomDistRoot "RustCoreWatch-$($Ctx.AppVersion)-$safeTag-Portable.zip"
+        $sumsOut  = Join-Path $Ctx.CustomDistRoot "SHA256SUMS.txt"
+
+        & $Log "Preparing custom build '$safeTag' (Mode: $BuildMode, Modules: $($selectedOrdered.Count)/$($Ctx.AllModuleIds.Count))..."
+        & $Log "Stack Code: $stackCode"
+
+        $releaseExe = Join-Path $Ctx.ProjectRoot "target\release\RustCoreWatch.exe"
+        $agentExe   = Join-Path $Ctx.ProjectRoot "target\release\corewatch-agent.exe"
+
+        $cargoExe = Resolve-CargoPath
+        $cargoArgs = @("build", "--release", "--locked", "--bin", "RustCoreWatch")
+        if ($WithFleetAgent) {
+            $cargoArgs += @("--features", "fleet-agent", "--bin", "corewatch-agent")
+        }
+        & $Log "Running: $cargoExe $($cargoArgs -join ' ')"
+        $cargoRes = Invoke-HiddenProcess -FilePath $cargoExe -Arguments $cargoArgs -WorkingDirectory $Ctx.ProjectRoot -LogQueue $LogQueue
+        if ($cargoRes.ExitCode -ne 0) {
+            $detail = if ($cargoRes.Tail.Count -gt 0) { "`n`n" + ($cargoRes.Tail -join "`n") } else { "" }
+            throw "cargo build failed with exit code $($cargoRes.ExitCode)$detail"
+        }
+        if (-not (Test-Path -LiteralPath $releaseExe)) {
+            throw "Release binary not found at $releaseExe"
+        }
+
+        if (Test-Path -LiteralPath $stageDir) {
+            Remove-Item -LiteralPath $stageDir -Recurse -Force
+        }
+        $null = New-Item -ItemType Directory -Path $stageDir -Force
+
+        Copy-Item -LiteralPath $releaseExe -Destination (Join-Path $stageDir "RustCoreWatch.exe") -Force
+        if ($WithFleetAgent -and (Test-Path -LiteralPath $agentExe)) {
+            Copy-Item -LiteralPath $agentExe -Destination (Join-Path $stageDir "corewatch-agent.exe") -Force
+        }
+
+        $hasSensorsStaged = $false
+        if ($WithSensors) {
+            $sensorsSrc = Join-Path $Ctx.ProjectRoot "target\release\sensors"
+            if (Test-Path -LiteralPath $sensorsSrc) {
+                Copy-Item -LiteralPath $sensorsSrc -Destination (Join-Path $stageDir "sensors") -Recurse -Force
+                $hasSensorsStaged = $true
+            } else {
+                & $Log "Note: target\release\sensors not found; skipping Legacy Sensor Helper."
+            }
+        }
+
+        if ($WithPawnIo) {
+            $pawnioSrc = Join-Path $Ctx.ProjectRoot "assets\pawnio"
+            if (Test-Path -LiteralPath $pawnioSrc) {
+                Copy-Item -LiteralPath $pawnioSrc -Destination (Join-Path $stageDir "pawnio") -Recurse -Force
+            }
+        }
+
+        $installedList = New-Object System.Collections.Generic.List[string]
+        foreach ($id in $selectedOrdered) {
+            $installedList.Add($id)
+            if ($id -eq "apps") {
+                $installedList.Add("updates")
+                $installedList.Add("appstore")
+            }
+        }
+
+        $installedManifest = [ordered]@{
+            schemaVersion    = 2
+            version          = $Ctx.AppVersion
+            installType      = if ($BuildMode -eq "baked") { "custom_baked" } else { "custom_preset" }
+            customTag        = $safeTag
+            stackCode        = $stackCode
+            installedModules = @($installedList)
+        }
+        ($installedManifest | ConvertTo-Json -Depth 4) + "`n" | Set-Content -LiteralPath (Join-Path $stageDir "installed-modules.json") -Encoding UTF8
+
+        $customManifest = [ordered]@{
+            product           = "RustCoreWatch"
+            version           = $Ctx.AppVersion
+            tag               = $safeTag
+            mode              = $BuildMode
+            stackCode         = $stackCode
+            moduleCount       = $selectedOrdered.Count
+            selectedModules   = $selectedOrdered
+            includeFleetAgent = $WithFleetAgent
+            includeSensors    = $hasSensorsStaged
+            includePawnIo     = $WithPawnIo
+            defaultAdmin      = $AdminDefault
+            builtUtc          = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        }
+        ($customManifest | ConvertTo-Json -Depth 4) + "`n" | Set-Content -LiteralPath (Join-Path $stageDir "custom-build-manifest.json") -Encoding UTF8
+
+        $buildInfo = [ordered]@{
+            product   = "RustCoreWatch"
+            version   = $Ctx.AppVersion
+            customTag = $safeTag
+            builtUtc  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            pureRust  = $true
+            agent     = ($WithFleetAgent -and (Test-Path -LiteralPath (Join-Path $stageDir "corewatch-agent.exe")))
+            arch      = "x64"
+        }
+        ($buildInfo | ConvertTo-Json -Depth 3) + "`n" | Set-Content -LiteralPath (Join-Path $stageDir "build-info.json") -Encoding UTF8
+
+        "RustCoreWatch v$($Ctx.AppVersion) ($safeTag Custom Build)`r`nStack Code: $stackCode`r`nSelected Modules ($($selectedOrdered.Count)): $($selectedOrdered -join ', ')`r`n" |
+            Set-Content -LiteralPath (Join-Path $stageDir "README.txt") -Encoding UTF8
+
+        & $Log "Generating custom Inno Setup script: $issOut"
+        New-CustomIssScript `
+            -Ctx $Ctx `
+            -OutputIssFile $issOut `
+            -SafeTag $safeTag `
+            -BuildMode $BuildMode `
+            -SelectedIds $selectedOrdered `
+            -WithFleetAgent ($WithFleetAgent -and (Test-Path -LiteralPath (Join-Path $stageDir "corewatch-agent.exe"))) `
+            -WithSensors $hasSensorsStaged `
+            -AdminDefault $AdminDefault
+
+        $artifacts = New-Object System.Collections.Generic.List[string]
+        if ($WithPortableZip) {
+            & $Log "Packaging Portable ZIP: $zipOut"
+            if (Test-Path -LiteralPath $zipOut) { Remove-Item -LiteralPath $zipOut -Force }
+            Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipOut -CompressionLevel Optimal -Force
+            $artifacts.Add($zipOut)
+        }
+
+        $iscc = Resolve-IsccPath
+        if (-not $iscc) {
+            throw "Inno Setup 6 (ISCC.exe) was not found. Install it via: winget install JRSoftware.InnoSetup"
+        }
+
+        & $Log "Compiling installer with Inno Setup ($iscc)..."
+        $setupArgs = @(
+            "/DMyAppVersion=$($Ctx.AppVersion)",
+            "/DMyVersionInfo=$($Ctx.VersionInfo)",
+            "/DStageDir=$stageDir"
+        )
+        if ($WithFleetAgent -and (Test-Path -LiteralPath (Join-Path $stageDir "corewatch-agent.exe"))) {
+            $setupArgs += "/DHasFleetAgent"
+        }
+        if ($hasSensorsStaged) {
+            $setupArgs += "/DHasSensors"
+        }
+        $setupArgs += $issOut
+
+        $isccRes = Invoke-HiddenProcess -FilePath $iscc -Arguments $setupArgs -WorkingDirectory $Ctx.BuildDir -LogQueue $LogQueue
+        if ($isccRes.ExitCode -ne 0) {
+            $detail = if ($isccRes.Tail.Count -gt 0) { "`n`n" + ($isccRes.Tail -join "`n") } else { "" }
+            throw "ISCC.exe failed with exit code $($isccRes.ExitCode)$detail"
+        }
+        if (-not (Test-Path -LiteralPath $setupOut)) {
+            throw "Expected custom installer not found at $setupOut"
+        }
+        $artifacts.Add($setupOut)
+
+        $sumLines = New-Object System.Collections.Generic.List[string]
+        foreach ($f in $artifacts) {
+            $h = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant()
+            $sumLines.Add("$h  $(Split-Path -Leaf $f)")
+        }
+        $sumLines | Set-Content -LiteralPath $sumsOut -Encoding ASCII
+
+        & $Log "SUCCESS! Custom installer built: $setupOut"
+        return [ordered]@{
+            IssPath   = $issOut
+            StageDir  = $stageDir
+            SetupPath = $setupOut
+            ZipPath   = if ($WithPortableZip) { $zipOut } else { $null }
+            StackCode = $stackCode
+        }
+    }
+}
+
+. $BuildEngineScript
+
+$BuilderContext = @{
+    BuildDir        = $BuildDir
+    ProjectRoot     = $ProjectRoot
+    BaseIssPath     = $BaseIssPath
+    CustomDistRoot  = $CustomDistRoot
+    AppVersion      = $AppVersion
+    VersionInfo     = $VersionInfo
+    AllModules      = $AllModules
+    AllModuleIds    = $AllModuleIds
+    CompPathMap     = $CompPathMap
+    GroupFolderDefs = $GroupFolderDefs
+}
+
+# ==============================================================================
+# Interactive WPF GUI
+# ==============================================================================
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+
+[xml]$xaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="RustCoreWatch - Interactive Custom Installer Builder"
+        Width="1120" Height="800" MinWidth="960" MinHeight="660"
+        WindowStartupLocation="CenterScreen"
+        Background="#0F172A" Foreground="#E2E8F0" FontFamily="Segoe UI">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#1E293B"/>
+            <Setter Property="Foreground" Value="#E2E8F0"/>
+            <Setter Property="BorderBrush" Value="#334155"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#0B1220"/>
+            <Setter Property="Foreground" Value="#F8FAFC"/>
+            <Setter Property="BorderBrush" Value="#334155"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="CaretBrush" Value="#38BDF8"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#E2E8F0"/>
+            <Setter Property="Margin" Value="0,3,0,3"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#E2E8F0"/>
+            <Setter Property="Margin" Value="0,3,0,3"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid Grid.Row="0" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Vertical" Margin="0,0,14,0">
+                <TextBlock x:Name="TitleText" Text="RustCoreWatch Custom Installer Builder" FontSize="19" FontWeight="Bold" Foreground="#38BDF8" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="Pick and choose the exact modules, preset behavior, companion tools, and defaults to package into your custom Setup.exe" FontSize="12" Foreground="#94A3B8" Margin="0,2,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Border Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="10,5" Margin="0,0,10,0">
+                    <TextBlock x:Name="CountBadge" Text="33 / 33 modules selected" FontWeight="SemiBold" Foreground="#38BDF8"/>
+                </Border>
+                <TextBlock Text="Stack:" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#94A3B8" Margin="0,0,6,0"/>
+                <TextBox x:Name="StackCodeBox" Width="175" FontFamily="Consolas" VerticalContentAlignment="Center" ToolTip="RCW1 Stack Code - paste or copy your module selection"/>
+                <Button x:Name="BtnImportStack" Content="Import" Margin="6,0,0,0" ToolTip="Import RCW1 Stack Code"/>
+                <Button x:Name="BtnCopyStack" Content="Copy" Margin="6,0,0,0" ToolTip="Copy RCW1 Stack Code"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- Presets Bar -->
+        <Border Grid.Row="1" Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="8" Margin="0,0,0,8">
+            <WrapPanel VerticalAlignment="Center">
+                <TextBlock Text="Presets:" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#94A3B8" Margin="2,0,10,0"/>
+                <Button x:Name="BtnPresetMinimal" Content="Core Only (0)"/>
+                <Button x:Name="BtnPresetEssentials" Content="Home &amp; Essentials"/>
+                <Button x:Name="BtnPresetGamer" Content="Gamer &amp; RGB"/>
+                <Button x:Name="BtnPresetCreator" Content="Creator &amp; Streamer"/>
+                <Button x:Name="BtnPresetDev" Content="Developer"/>
+                <Button x:Name="BtnPresetItPro" Content="IT / Homelab"/>
+                <Button x:Name="BtnPresetFull" Content="Full Suite (All)" Background="#0369A1" BorderBrush="#38BDF8" FontWeight="SemiBold"/>
+            </WrapPanel>
+        </Border>
+
+        <!-- Search Row -->
+        <Border Grid.Row="2" Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="8" Margin="0,0,0,10">
+            <DockPanel>
+                <TextBlock Text="Search Modules:" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#94A3B8" Margin="2,0,8,0" DockPanel.Dock="Left"/>
+                <TextBox x:Name="SearchBox" VerticalContentAlignment="Center" ToolTip="Filter modules by name, ID, or description"/>
+            </DockPanel>
+        </Border>
+
+        <!-- Main Body -->
+        <Grid Grid.Row="3">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="330"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Module Checklist -->
+            <Border Grid.Column="0" Background="#111827" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="8" Margin="0,0,10,0">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="ModulesHost"/>
+                </ScrollViewer>
+            </Border>
+
+            <!-- Installer & Build Options -->
+            <Border Grid.Column="1" Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="12">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="Installer Mode" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,4"/>
+                        <RadioButton x:Name="RadioBaked" Content="Baked (Include Selected Only)" IsChecked="True" ToolTip="Only selected modules appear in the generated Setup.exe and installed-modules.json"/>
+                        <RadioButton x:Name="RadioPreset" Content="Custom Preset (Keep All Optional)" ToolTip="Pre-selects your chosen modules by default while keeping all modules toggleable in Setup"/>
+
+                        <TextBlock Text="Output Tag / Name Suffix" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,12,0,4"/>
+                        <TextBox x:Name="OutputTagBox" Text="Custom"/>
+                        <TextBlock x:Name="PreviewFilename" Text="Output: RustCoreWatch-Setup.exe" FontSize="11" Foreground="#94A3B8" Margin="0,3,0,0" TextWrapping="Wrap"/>
+
+                        <TextBlock Text="Companion Tools &amp; Drivers" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,12,0,4"/>
+                        <CheckBox x:Name="ChkAgent" Content="Include corewatch-agent.exe (Fleet Agent)"/>
+                        <CheckBox x:Name="ChkSensors" Content="Include Legacy Sensor Helper (if staged)"/>
+                        <CheckBox x:Name="ChkPawnIo" Content="Include PawnIO driver assets" IsChecked="True"/>
+
+                        <TextBlock Text="Install Launch Defaults" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,12,0,4"/>
+                        <CheckBox x:Name="ChkAdmin" Content="Default to Administrator Mode"/>
+
+                        <TextBlock Text="Build Options" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,12,0,4"/>
+                        <CheckBox x:Name="ChkZip" Content="Also create Portable .zip"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- Bottom Log + Actions -->
+        <Grid Grid.Row="4" Margin="0,10,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="145"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <TextBox x:Name="LogBox" Grid.Row="0" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11.5" Margin="0,0,0,8"/>
+            <DockPanel Grid.Row="1">
+                <TextBlock x:Name="IsccStatusText" DockPanel.Dock="Left" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="11.5"/>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
+                    <Button x:Name="BtnOpenOut" Content="Open Output Folder"/>
+                    <Button x:Name="BtnBuild" Content="Build Custom Installer" Background="#0284C7" BorderBrush="#38BDF8" FontWeight="Bold" Padding="16,7"/>
+                </StackPanel>
+            </DockPanel>
+        </Grid>
+    </Grid>
+</Window>
+"@
+
+$reader = New-Object System.Xml.XmlNodeReader $xaml
+$window = [Windows.Markup.XamlReader]::Load($reader)
+
+$TitleText       = $window.FindName("TitleText")
+$CountBadge      = $window.FindName("CountBadge")
+$SearchBox       = $window.FindName("SearchBox")
+$StackCodeBox    = $window.FindName("StackCodeBox")
+$ModulesHost     = $window.FindName("ModulesHost")
+$RadioBaked      = $window.FindName("RadioBaked")
+$RadioPreset     = $window.FindName("RadioPreset")
+$OutputTagBox    = $window.FindName("OutputTagBox")
+$PreviewFilename = $window.FindName("PreviewFilename")
+$ChkAgent        = $window.FindName("ChkAgent")
+$ChkSensors      = $window.FindName("ChkSensors")
+$ChkPawnIo       = $window.FindName("ChkPawnIo")
+$ChkAdmin        = $window.FindName("ChkAdmin")
+$ChkZip          = $window.FindName("ChkZip")
+$LogBox          = $window.FindName("LogBox")
+$IsccStatusText  = $window.FindName("IsccStatusText")
+$BtnBuild        = $window.FindName("BtnBuild")
+$BtnOpenOut      = $window.FindName("BtnOpenOut")
+
+$TitleText.Text = "RustCoreWatch Custom Installer Builder v$AppVersion"
+$OutputTagBox.Text = "Custom"
+$ChkPawnIo.IsChecked = $true
+$RadioBaked.IsChecked = $true
+
+$foundIscc = Resolve-IsccPath
+if ($foundIscc) {
+    $IsccStatusText.Text = "Inno Setup 6: $foundIscc"
+} else {
+    $IsccStatusText.Text = "Inno Setup 6 not found (install via: winget install JRSoftware.InnoSetup)"
+    $IsccStatusText.Foreground = [Windows.Media.Brushes]::Orange
+}
+
+$AppendLog = {
+    param([string]$Line)
+    $ts = (Get-Date).ToString("HH:mm:ss")
+    $LogBox.AppendText("[$ts] $Line`r`n")
+    $LogBox.ScrollToEnd()
+}
+
+$ModuleCheckboxes = @{}
+$GroupContainers = @()
+
+$SyncSelectionUi = {
+    $selected = @($ModuleCheckboxes.Keys | Where-Object { $ModuleCheckboxes[$_].IsChecked -eq $true })
+    $CountBadge.Text = "$($selected.Count) / $($AllModuleIds.Count) modules selected"
+    $StackCodeBox.Text = ConvertTo-StackCode $selected $AllModuleIds
+}
+
+$SyncOutputPreview = {
+    $tag = Get-SafeTag $OutputTagBox.Text
+    $PreviewFilename.Text = "Output: dist\custom\RustCoreWatch-$AppVersion-$tag-Setup.exe"
+}
+
+$brushCardBg = [Windows.Media.BrushConverter]::new().ConvertFromString("#1E293B")
+$brushBorder = [Windows.Media.BrushConverter]::new().ConvertFromString("#334155")
+$brushAccent = [Windows.Media.BrushConverter]::new().ConvertFromString("#38BDF8")
+
+$groups = $AllModules | Group-Object -Property group
+foreach ($grp in $groups) {
+    $card = New-Object Windows.Controls.Border
+    $card.Background = $brushCardBg
+    $card.BorderBrush = $brushBorder
+    $card.BorderThickness = New-Object Windows.Thickness(1)
+    $card.CornerRadius = New-Object Windows.CornerRadius(4)
+    $card.Padding = New-Object Windows.Thickness(10, 8, 10, 8)
+    $card.Margin = New-Object Windows.Thickness(0, 0, 0, 8)
+
+    $stack = New-Object Windows.Controls.StackPanel
+    $hdr = New-Object Windows.Controls.DockPanel
+    $hdr.Margin = New-Object Windows.Thickness(0, 0, 0, 6)
+
+    $grpTitle = New-Object Windows.Controls.TextBlock
+    $grpTitle.Text = [string]$grp.Name
+    $grpTitle.FontWeight = "Bold"
+    $grpTitle.FontSize = 13
+    $grpTitle.Foreground = $brushAccent
+    $grpTitle.VerticalAlignment = "Center"
+    [Windows.Controls.DockPanel]::SetDock($grpTitle, [Windows.Controls.Dock]::Left)
+
+    $btnPanel = New-Object Windows.Controls.StackPanel
+    $btnPanel.Orientation = "Horizontal"
+    [Windows.Controls.DockPanel]::SetDock($btnPanel, [Windows.Controls.Dock]::Right)
+    $btnPanel.HorizontalAlignment = "Right"
+
+    $btnAll = New-Object Windows.Controls.Button
+    $btnAll.Content = "All"
+    $btnAll.Padding = New-Object Windows.Thickness(8, 2, 8, 2)
+    $btnAll.FontSize = 11
+
+    $btnNone = New-Object Windows.Controls.Button
+    $btnNone.Content = "None"
+    $btnNone.Padding = New-Object Windows.Thickness(8, 2, 8, 2)
+    $btnNone.FontSize = 11
+    $btnNone.Margin = New-Object Windows.Thickness(0)
+
+    $null = $btnPanel.Children.Add($btnAll)
+    $null = $btnPanel.Children.Add($btnNone)
+    $null = $hdr.Children.Add($grpTitle)
+    $null = $hdr.Children.Add($btnPanel)
+    $null = $stack.Children.Add($hdr)
+
+    $grid = New-Object Windows.Controls.Primitives.UniformGrid
+    $grid.Columns = 2
+
+    $grpIds = New-Object System.Collections.Generic.List[string]
+    foreach ($m in $grp.Group) {
+        $id = [string]$m.id
+        $grpIds.Add($id)
+
+        $lbl = New-Object Windows.Controls.TextBlock
+        $lbl.Text = "$($m.icon) $($m.name)"
+        $lbl.TextTrimming = [Windows.TextTrimming]::CharacterEllipsis
+        $lbl.VerticalAlignment = "Center"
+
+        $cb = New-Object Windows.Controls.CheckBox
+        $cb.Content = $lbl
+        $cb.HorizontalContentAlignment = "Stretch"
+        $cb.ToolTip = "$($m.name)`n$($m.description)`nID: $id"
+        $cb.Margin = New-Object Windows.Thickness(0, 3, 12, 3)
+        $cb.IsChecked = $true
+        $cb.Tag = @{ Id = $id; SearchText = ("$($m.name) $($m.shortName) $id $($m.description)").ToLowerInvariant() }
+        $cb.Add_Checked({ & $SyncSelectionUi })
+        $cb.Add_Unchecked({ & $SyncSelectionUi })
+        $ModuleCheckboxes[$id] = $cb
+        $null = $grid.Children.Add($cb)
+    }
+
+    $btnAll.Tag = @($grpIds)
+    $btnNone.Tag = @($grpIds)
+    $btnAll.Add_Click({
+        param($s, $e)
+        foreach ($gid in $s.Tag) { $ModuleCheckboxes[$gid].IsChecked = $true }
+        & $SyncSelectionUi
+    })
+    $btnNone.Add_Click({
+        param($s, $e)
+        foreach ($gid in $s.Tag) { $ModuleCheckboxes[$gid].IsChecked = $false }
+        & $SyncSelectionUi
+    })
+
+    $null = $stack.Children.Add($grid)
+    $card.Child = $stack
+    $null = $ModulesHost.Children.Add($card)
+    $GroupContainers += [ordered]@{ Card = $card; Grid = $grid }
+}
+
+$ApplySelection = {
+    param([string[]]$Ids, [string]$TagName = "")
+    $set = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($id in $Ids) { $null = $set.Add($id) }
+    foreach ($id in $ModuleCheckboxes.Keys) {
+        $ModuleCheckboxes[$id].IsChecked = $set.Contains($id)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($TagName)) {
+        $OutputTagBox.Text = $TagName
+        & $SyncOutputPreview
+    }
+    & $SyncSelectionUi
+}
+
+$window.FindName("BtnPresetMinimal").Add_Click({    & $ApplySelection (Get-PresetModuleIds "minimal" $AllModuleIds) "CoreOnly" })
+$window.FindName("BtnPresetEssentials").Add_Click({ & $ApplySelection (Get-PresetModuleIds "essentials" $AllModuleIds) "Essentials" })
+$window.FindName("BtnPresetGamer").Add_Click({      & $ApplySelection (Get-PresetModuleIds "gamer" $AllModuleIds) "GamerRGB" })
+$window.FindName("BtnPresetCreator").Add_Click({    & $ApplySelection (Get-PresetModuleIds "creator" $AllModuleIds) "Creator" })
+$window.FindName("BtnPresetDev").Add_Click({        & $ApplySelection (Get-PresetModuleIds "developer" $AllModuleIds) "Developer" })
+$window.FindName("BtnPresetItPro").Add_Click({      & $ApplySelection (Get-PresetModuleIds "itpro" $AllModuleIds) "IT-Homelab" })
+$window.FindName("BtnPresetFull").Add_Click({       & $ApplySelection (Get-PresetModuleIds "full" $AllModuleIds) "Full" })
+
+$window.FindName("BtnCopyStack").Add_Click({
+    [Windows.Clipboard]::SetText($StackCodeBox.Text)
+    & $AppendLog "Copied Stack Code to clipboard: $($StackCodeBox.Text)"
+})
+$window.FindName("BtnImportStack").Add_Click({
+    try {
+        $ids = ConvertFrom-StackCode $StackCodeBox.Text $AllModuleIds
+        & $ApplySelection $ids ""
+        & $AppendLog "Imported Stack Code ($($ids.Count) modules selected)."
+    } catch {
+        [Windows.MessageBox]::Show($_.Exception.Message, "Invalid Stack Code", "OK", "Warning") | Out-Null
+    }
+})
+
+$SearchBox.Add_TextChanged({
+    $q = ($SearchBox.Text).Trim().ToLowerInvariant()
+    foreach ($gc in $GroupContainers) {
+        $anyVisible = $false
+        foreach ($cb in $gc.Grid.Children) {
+            $match = ([string]::IsNullOrEmpty($q)) -or ($cb.Tag.SearchText.Contains($q))
+            $cb.Visibility = if ($match) { [Windows.Visibility]::Visible } else { [Windows.Visibility]::Collapsed }
+            if ($match) { $anyVisible = $true }
+        }
+        $gc.Card.Visibility = if ($anyVisible) { [Windows.Visibility]::Visible } else { [Windows.Visibility]::Collapsed }
+    }
+})
+
+$OutputTagBox.Add_TextChanged({ & $SyncOutputPreview })
+
+$BtnOpenOut.Add_Click({
+    if (-not (Test-Path -LiteralPath $CustomDistRoot)) {
+        $null = New-Item -ItemType Directory -Path $CustomDistRoot -Force
+    }
+    Start-Process explorer.exe $CustomDistRoot
+})
+
+# Background build state + live log timer
+$script:BuildState = $null
+$BuildTimer = New-Object System.Windows.Threading.DispatcherTimer
+$BuildTimer.Interval = [TimeSpan]::FromMilliseconds(80)
+$BuildTimer.Add_Tick({
+    $st = $script:BuildState
+    if ($null -eq $st) { return }
+
+    $line = $null
+    while ($st.LogQueue.TryDequeue([ref]$line)) {
+        & $AppendLog $line
+    }
+
+    if ($st.Handle.IsCompleted) {
+        $BuildTimer.Stop()
+        try {
+            $res = $st.PowerShell.EndInvoke($st.Handle)
+            while ($st.LogQueue.TryDequeue([ref]$line)) {
+                & $AppendLog $line
+            }
+            if ($st.PowerShell.HadErrors) {
+                $errMsg = ($st.PowerShell.Streams.Error | ForEach-Object { $_.ToString() }) -join "`n"
+                & $AppendLog "ERROR: $errMsg"
+                [Windows.MessageBox]::Show($errMsg, "Custom Build Failed", "OK", "Error") | Out-Null
+            } else {
+                $outInfo = $res | Select-Object -Last 1
+                if ($outInfo -and $outInfo.SetupPath) {
+                    [Windows.MessageBox]::Show(
+                        "Custom installer created!`n`n$($outInfo.SetupPath)`n`nStack Code: $($outInfo.StackCode)",
+                        "RustCoreWatch Custom Builder",
+                        "OK",
+                        "Information"
+                    ) | Out-Null
+                }
+            }
+        } catch {
+            & $AppendLog "ERROR: $($_.Exception.Message)"
+            [Windows.MessageBox]::Show($_.Exception.Message, "Custom Build Failed", "OK", "Error") | Out-Null
+        } finally {
+            $st.PowerShell.Dispose()
+            $st.Runspace.Dispose()
+            $script:BuildState = $null
+            $BtnBuild.IsEnabled = $true
+            $BtnBuild.Content = "Build Custom Installer"
+        }
+    }
+})
+
+$BtnBuild.Add_Click({
+    if ($null -ne $script:BuildState) { return }
+    $BtnBuild.IsEnabled = $false
+    $BtnBuild.Content = "Building..."
+
+    $selected = @($ModuleCheckboxes.Keys | Where-Object { $ModuleCheckboxes[$_].IsChecked -eq $true })
+    $chosenMode = if ($RadioPreset.IsChecked -eq $true) { "preset" } else { "baked" }
+
+    $logQueue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+    $rs = [runspacefactory]::CreateRunspace()
+    $rs.Open()
+    $ps = [powershell]::Create()
+    $ps.Runspace = $rs
+
+    $null = $ps.AddScript($BuildEngineScript)
+    $null = $ps.AddScript({
+        param($Ctx, $SelectedIds, $BuildMode, $RawTag, $WithFleetAgent, $WithSensors, $WithPawnIo, $WithPortableZip, $AdminDefault, $LogQueue)
+        Invoke-CustomBuild `
+            -Ctx $Ctx `
+            -SelectedIds $SelectedIds `
+            -BuildMode $BuildMode `
+            -RawTag $RawTag `
+            -WithFleetAgent $WithFleetAgent `
+            -WithSensors $WithSensors `
+            -WithPawnIo $WithPawnIo `
+            -WithPortableZip $WithPortableZip `
+            -AdminDefault $AdminDefault `
+            -LogQueue $LogQueue
+    }).AddArgument($BuilderContext).AddArgument($selected).AddArgument($chosenMode).AddArgument($OutputTagBox.Text).AddArgument($ChkAgent.IsChecked -eq $true).AddArgument($ChkSensors.IsChecked -eq $true).AddArgument($ChkPawnIo.IsChecked -eq $true).AddArgument($ChkZip.IsChecked -eq $true).AddArgument($ChkAdmin.IsChecked -eq $true).AddArgument($logQueue)
+
+    $handle = $ps.BeginInvoke()
+    $script:BuildState = @{
+        Runspace   = $rs
+        PowerShell = $ps
+        Handle     = $handle
+        LogQueue   = $logQueue
+    }
+    $BuildTimer.Start()
+})
+
+& $SyncSelectionUi
+& $SyncOutputPreview
+& $AppendLog "Ready. Select modules or a preset, then click 'Build Custom Installer'."
+$null = $window.ShowDialog()

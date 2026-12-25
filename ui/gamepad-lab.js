@@ -442,7 +442,7 @@ function createGamepadLab(invoke) {
                 lt: ng.lt,
                 rt: ng.rt,
                 btns,
-                batteryText: transport,
+                batteryText: hid?.batteryPercent != null ? `🔋 ${hid.batteryPercent}% · ${transport}` : transport,
                 xinputSlot: null,
                 hardwareHz: rh.polling?.currentHz || 0,
                 hardwareAvgMs: rh.polling?.avgMs || 0,
@@ -1674,10 +1674,8 @@ function createGamepadLab(invoke) {
         showGamepad(vis) { setGamepadVisible(vis); },
         loadGamingDevices() { return loadGamingDevices(); },
         leaveGamingDevices() {
-            if (document.documentElement.dataset.lowMemory === "on") {
-                gamingDevicesData = null;
-                byId("gd-devices-grid")?.replaceChildren();
-            }
+            gamingDevicesData = null;
+            byId("gd-devices-grid")?.replaceChildren();
         }
     };
 }

@@ -1392,6 +1392,13 @@ impl RgbEngine {
             } else {
                 let bg = engine.clone();
                 thread::spawn(move || {
+                    // Stagger initial NVAPI I2C + PawnIO SMBus scan so WebView2 D3D, SensorBridge, and ThermalEngine settle first.
+                    for _ in 0..10 {
+                        if bg.stop.load(Ordering::Acquire) {
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(250));
+                    }
                     if !bg.stop.load(Ordering::Acquire) {
                         bg.perform_rescan(true);
                     }

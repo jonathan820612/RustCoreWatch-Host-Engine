@@ -159,16 +159,64 @@ pub fn snapshot() -> BatterySnapshot {
         });
     }
 
-    let peripherals = scan_bluetooth_peripherals();
     BatterySnapshot {
         has_battery: !batteries.is_empty(),
         batteries,
-        peripherals,
+        peripherals: Vec::new(),
         power_plan: crate::native::power_plan(),
     }
 }
 
+pub fn normalize_bt_name(raw: &str) -> String {
+    let mut s = raw.trim().to_ascii_lowercase();
+    for prefix in ["headset (", "headphones (", "speakers ("] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest.trim_end_matches(')').trim().to_owned();
+        }
+    }
+    loop {
+        let mut changed = false;
+        for suffix in [
+            " hands-free ag audio",
+            " hands-free ag",
+            " hands-free",
+            " avrcp transport",
+            " stereo",
+            " audio",
+            " le",
+        ] {
+            if let Some(stripped) = s.strip_suffix(suffix) {
+                s = stripped.trim().to_owned();
+                changed = true;
+                break;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    s
+}
+
+pub fn extract_bt_mac_from_instance(instance_id: &str) -> Option<String> {
+    let upper = instance_id.to_ascii_uppercase();
+    for part in upper.split(['\\', '&', '_']) {
+        if part.len() == 12 && part.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(part.to_owned());
+        }
+    }
+    None
+}
+
 pub fn bluetooth_peripherals_cached() -> Vec<PeripheralBattery> {
+    bluetooth_peripherals_inner(false)
+}
+
+pub fn bluetooth_peripherals_ready() -> Vec<PeripheralBattery> {
+    bluetooth_peripherals_inner(true)
+}
+
+fn bluetooth_peripherals_inner(sync_if_cold: bool) -> Vec<PeripheralBattery> {
     use std::sync::{
         Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -180,14 +228,21 @@ pub fn bluetooth_peripherals_cached() -> Vec<PeripheralBattery> {
     static REFRESHING: AtomicBool = AtomicBool::new(false);
 
     let lock = CACHE.get_or_init(|| Mutex::new(None));
-    let (cached, stale) = if let Ok(guard) = lock.lock() {
+    let (cached, is_cold, stale) = if let Ok(guard) = lock.lock() {
         match *guard {
-            Some((ts, ref list)) => (list.clone(), ts.elapsed() >= Duration::from_secs(20)),
-            None => (Vec::new(), true),
+            Some((ts, ref list)) => (list.clone(), false, ts.elapsed() >= Duration::from_secs(20)),
+            None => (Vec::new(), true, true),
         }
     } else {
-        (Vec::new(), false)
+        (Vec::new(), false, false)
     };
+    if is_cold && sync_if_cold {
+        let fresh = scan_bluetooth_peripherals();
+        if let Ok(mut guard) = lock.lock() {
+            *guard = Some((Instant::now(), fresh.clone()));
+        }
+        return fresh;
+    }
     if stale && !REFRESHING.swap(true, Ordering::AcqRel) {
         std::thread::spawn(move || {
             let fresh = scan_bluetooth_peripherals();
@@ -207,7 +262,7 @@ fn scan_bluetooth_peripherals() -> Vec<PeripheralBattery> {
     let ps = sysdir.join(r"WindowsPowerShell\v1.0\powershell.exe");
     let script = r#"
 $ErrorActionPreference = 'SilentlyContinue'
-$devs = Get-PnpDevice -Class Bluetooth -Status OK
+$devs = Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match '^(BTHENUM|BTHLE)' }
 $out = @()
 foreach ($d in $devs) {
     $prop = Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2'
@@ -410,4 +465,28 @@ fn summarize_battery_report_xml(xml: &str) -> String {
         lines.push("No battery cells reported in XML (desktop or AC-only system).".to_string());
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_bt_names_and_extracts_macs() {
+        assert_eq!(
+            normalize_bt_name("JBL Vibe Beam 2 Hands-Free AG"),
+            "jbl vibe beam 2"
+        );
+        assert_eq!(
+            normalize_bt_name("Headphones (JBL Vibe Beam 2)"),
+            "jbl vibe beam 2"
+        );
+        assert_eq!(
+            extract_bt_mac_from_instance(
+                r"BTHENUM\{0000111E-0000-1000-8000-00805F9B34FB}_VID&00010094_PID&0123\8&123456&0&AABBCCDDEEFF_C00000000"
+            )
+            .as_deref(),
+            Some("AABBCCDDEEFF")
+        );
+    }
 }

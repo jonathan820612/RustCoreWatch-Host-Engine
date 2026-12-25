@@ -184,12 +184,15 @@ pub fn set_memory_usage_target(window: &tauri::WebviewWindow, low: bool) {
     });
 }
 
-/// Asks WebView2 to suspend its renderer process (`ICoreWebView2_3::TrySuspend`) while
-/// the window is hidden in the system tray. Safe no-op if the window is still visible.
+/// Asks WebView2 to lower its memory target and suspend its renderer process
+/// (`ICoreWebView2_3::TrySuspend`) while the window is hidden in the system tray,
+/// and trims the Rust host working set. Safe no-op if the window is still visible.
 pub fn suspend_if_hidden(window: &tauri::WebviewWindow) {
     if window.is_visible().unwrap_or(true) {
         return;
     }
+    set_memory_usage_target(window, true);
+    crate::native::trim_working_set();
     let _ = window.with_webview(move |wv| {
         let Ok(core) = (unsafe { wv.controller().CoreWebView2() }) else {
             return;

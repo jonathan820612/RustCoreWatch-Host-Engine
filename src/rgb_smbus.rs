@@ -160,11 +160,13 @@ impl PawnIoLib {
 
 struct GlobalSmbusLock {
     smbus: HANDLE,
-    pci: Option<HANDLE>,
+    pci: HANDLE,
+    _inproc: std::sync::MutexGuard<'static, ()>,
 }
 
 impl GlobalSmbusLock {
     fn acquire() -> Option<Self> {
+        let inproc = crate::hw_sensors::pawnio_bus_lock();
         unsafe {
             let smbus = CreateMutexA(
                 ptr::null(),
@@ -179,20 +181,25 @@ impl GlobalSmbusLock {
                 CloseHandle(smbus);
                 return None;
             }
-            // Coordinate with HWiNFO / CPU-Z / OpenHardwareMonitor on PCI config accesses too.
-            let pci_h = CreateMutexA(ptr::null(), 0, c"Global\\Access_PCI".as_ptr().cast());
-            let pci = if !pci_h.is_null() {
-                let pw = WaitForSingleObject(pci_h, 2500);
-                if pw == WAIT_OBJECT_0 || pw == WAIT_ABANDONED {
-                    Some(pci_h)
-                } else {
-                    CloseHandle(pci_h);
-                    None
-                }
-            } else {
-                None
-            };
-            Some(Self { smbus, pci })
+            // Fail-closed coordination with HWiNFO / CPU-Z / OpenHardwareMonitor / hw_sensors on PCI config accesses.
+            let pci = CreateMutexA(ptr::null(), 0, c"Global\\Access_PCI".as_ptr().cast());
+            if pci.is_null() {
+                ReleaseMutex(smbus);
+                CloseHandle(smbus);
+                return None;
+            }
+            let pw = WaitForSingleObject(pci, 2500);
+            if pw != WAIT_OBJECT_0 && pw != WAIT_ABANDONED {
+                CloseHandle(pci);
+                ReleaseMutex(smbus);
+                CloseHandle(smbus);
+                return None;
+            }
+            Some(Self {
+                smbus,
+                pci,
+                _inproc: inproc,
+            })
         }
     }
 }
@@ -200,10 +207,8 @@ impl GlobalSmbusLock {
 impl Drop for GlobalSmbusLock {
     fn drop(&mut self) {
         unsafe {
-            if let Some(pci) = self.pci.take() {
-                ReleaseMutex(pci);
-                CloseHandle(pci);
-            }
+            ReleaseMutex(self.pci);
+            CloseHandle(self.pci);
             ReleaseMutex(self.smbus);
             CloseHandle(self.smbus);
         }
@@ -241,6 +246,7 @@ impl PawnIoSmbusBus {
         if hr != 0 {
             return Err(hr);
         }
+        let _lock = GlobalSmbusLock::acquire().ok_or(-1i32)?;
         let hr = unsafe { (lib.load)(handle, blob.as_ptr(), blob.len()) };
         if hr != 0 {
             unsafe {
@@ -249,7 +255,6 @@ impl PawnIoSmbusBus {
             return Err(hr);
         }
         if let Some(port) = piix4_port {
-            let _lock = GlobalSmbusLock::acquire();
             let input = [port];
             let mut out = [0u64; 1];
             let mut ret_sz = 0usize;
@@ -272,7 +277,6 @@ impl PawnIoSmbusBus {
             }
         }
         // Set sleep mode = ALWAYSSLEEP (2) and inspect controller identity under global bus lock
-        let _init_lock = GlobalSmbusLock::acquire();
         let sleep_in = [2u64];
         let mut ret_sz = 0usize;
         let _ = unsafe {
@@ -1202,8 +1206,10 @@ pub fn scan_smbus_dram() -> SmbusScanResult {
     let mut buses = Vec::new();
     let mut saw_access_denied = false;
 
-    // 1. Try Intel i801 SMBus
-    if let Ok(i801_blob) = crate::hw_sensors::load_pawnio_blob("SmbusI801.bin") {
+    // 1. Try Intel i801 SMBus (skip on AMD CPUs)
+    if !crate::hw_sensors::cpu_vendor_is_amd()
+        && let Ok(i801_blob) = crate::hw_sensors::load_pawnio_blob("SmbusI801.bin")
+    {
         match PawnIoSmbusBus::open_blob(lib.clone(), &i801_blob, "Intel i801", None) {
             Ok(b) => buses.push(b),
             Err(hr) if hr == E_ACCESSDENIED => saw_access_denied = true,
@@ -1211,8 +1217,9 @@ pub fn scan_smbus_dram() -> SmbusScanResult {
         }
     }
 
-    // 2. Try AMD PIIX4 SMBus (Port 0 = main DRAM/SPD bus, Port 1 = auxiliary)
+    // 2. Try AMD PIIX4 SMBus (skip on Intel CPUs; Port 0 = main DRAM/SPD bus, Port 1 = auxiliary)
     if !saw_access_denied
+        && !crate::hw_sensors::cpu_vendor_is_intel()
         && let Ok(piix4_blob) = crate::hw_sensors::load_pawnio_blob("SmbusPIIX4.bin")
     {
         for port in [0u64, 1u64] {

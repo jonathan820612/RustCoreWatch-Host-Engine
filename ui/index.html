@@ -1558,33 +1558,31 @@
     <template id="tpl-viewBatteryPanel">
     <section id="viewBatteryPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2 data-abbr="🔋 BATTERY HEALTH &amp; WIRELESS PERIPHERALS|🔋 BATTERY &amp; WIRELESS|🔋 BATTERY">🔋 BATTERY HEALTH &amp; WIRELESS PERIPHERALS</h2>
+            <h2 data-abbr="🔋 BATTERY &amp; POWER|🔋 BATTERY">🔋 BATTERY &amp; POWER</h2>
             <div class="mod-toolbar">
                 <button id="battery-refresh-btn" class="console-clear-btn" type="button">↻ Refresh</button>
                 <button id="battery-report-btn" class="console-clear-btn btn-accent-action" type="button">📄 Battery Report</button>
                 <button id="battery-sleep-btn" class="console-clear-btn" type="button">🌙 SleepStudy</button>
                 <button id="battery-power-btn" class="console-clear-btn" type="button">⚡ Power Settings</button>
-                <button id="battery-bt-btn" class="console-clear-btn" type="button">📶 Bluetooth Settings</button>
             </div>
         </div>
         <p id="battery-status" class="mod-status" role="status">Ready.</p>
+        <div id="battery-kpi" class="mod-kpi-strip"></div>
         <div class="mod-scroll">
             <div id="battery-cards" class="mod-grid"></div>
-            <div class="mod-card" style="margin-top:8px;">
+            <div class="mod-card battery-timeouts-card" style="margin-top:10px;">
                 <div class="mod-card-head">
-                    <strong>⚡ In-App Power Timeouts (Minutes, 0 = Never)</strong>
+                    <strong>⚡ In-App Power Timeouts (Minutes · 0 = Never)</strong>
                     <button id="battery-apply-timeouts" class="console-clear-btn btn-accent-action" type="button">Apply Timeouts</button>
                 </div>
-                <div class="panel-actions" style="margin-top:6px;">
-                    <label>AC Screen <input id="bat-ac-disp" type="number" min="0" max="600" value="15" class="tab-search-input" style="width:68px;"></label>
-                    <label>AC Sleep <input id="bat-ac-sleep" type="number" min="0" max="600" value="0" class="tab-search-input" style="width:68px;"></label>
-                    <label>Battery Screen <input id="bat-dc-disp" type="number" min="0" max="600" value="5" class="tab-search-input" style="width:68px;"></label>
-                    <label>Battery Sleep <input id="bat-dc-sleep" type="number" min="0" max="600" value="15" class="tab-search-input" style="width:68px;"></label>
+                <div class="battery-timeouts-grid">
+                    <label class="battery-timeout-field"><span>🖥️ AC Display</span><input id="bat-ac-disp" type="number" min="0" max="600" value="15" class="tab-search-input"></label>
+                    <label class="battery-timeout-field"><span>💤 AC Sleep</span><input id="bat-ac-sleep" type="number" min="0" max="600" value="0" class="tab-search-input"></label>
+                    <label class="battery-timeout-field"><span>🔋 Battery Display</span><input id="bat-dc-disp" type="number" min="0" max="600" value="5" class="tab-search-input"></label>
+                    <label class="battery-timeout-field"><span>🌙 Battery Sleep</span><input id="bat-dc-sleep" type="number" min="0" max="600" value="15" class="tab-search-input"></label>
                 </div>
-                <pre id="battery-report-pre" class="mod-pre" style="margin-top:6px;" hidden></pre>
+                <pre id="battery-report-pre" class="mod-pre" style="margin-top:8px;" hidden></pre>
             </div>
-            <h3 class="mod-subhead">WIRELESS &amp; BLUETOOTH PERIPHERALS</h3>
-            <div id="battery-peripherals" class="mod-grid"></div>
         </div>
     </section>
     </template>
@@ -1926,6 +1924,7 @@
             <button id="homelab-tab-proxmox" type="button" class="mod-filter-pill" data-hl-tab="proxmox" role="tab" aria-selected="false">🟠 Proxmox VE</button>
             <button id="homelab-tab-truenas" type="button" class="mod-filter-pill" data-hl-tab="truenas" role="tab" aria-selected="false">💾 TrueNAS</button>
             <button id="homelab-tab-ha" type="button" class="mod-filter-pill" data-hl-tab="ha" role="tab" aria-selected="false">🏠 Home Assistant</button>
+            <button id="homelab-tab-opnsense" type="button" class="mod-filter-pill" data-hl-tab="opnsense" role="tab" aria-selected="false">🧱 OPNsense</button>
             <button id="homelab-tab-fleet" type="button" class="mod-filter-pill" data-hl-tab="fleet" role="tab" aria-selected="false">🌐 Fleet &amp; Nodes</button>
         </div>
         <div class="mod-scroll">
@@ -2028,6 +2027,9 @@
                             <select id="pve-server-select" class="tab-sort-select" aria-label="Select Proxmox VE Server"></select>
                         </label>
                         <button id="pve-refresh-btn" class="console-clear-btn btn-accent-action" type="button">↻ Refresh</button>
+                        <button id="pve-wake-btn" class="console-clear-btn" type="button" title="Wake Proxmox VE host via Wake-on-LAN (Right-click to edit MAC)">⚡ Wake</button>
+                        <button id="pve-reboot-btn" class="console-clear-btn" type="button" title="Reboot physical Proxmox VE host">↻ Restart</button>
+                        <button id="pve-shutdown-btn" class="console-clear-btn btn-danger" type="button" title="Shutdown physical Proxmox VE host">⏻ Shutdown</button>
                         <label class="pve-inline-lbl">Auto
                             <select id="pve-auto-refresh" class="tab-sort-select" aria-label="Proxmox auto-refresh interval">
                                 <option value="0">Off</option>
@@ -2041,6 +2043,20 @@
                     <span id="pve-version-badge" class="diag-pill diag-neutral" hidden></span>
                 </div>
 
+                <div id="pve-wake-box" class="mod-card pve-card" hidden>
+                    <div class="mod-card-head">
+                        <strong>⚡ Wake Proxmox VE Host (Wake-on-LAN)</strong>
+                        <button id="pve-wake-close" class="console-clear-btn" type="button">✕ Close</button>
+                    </div>
+                    <div class="mod-card-sub">Saved per Proxmox server (auto-detected on LAN when online). Sends LAN Wake-on-LAN broadcast and automatically relays via OPNsense if configured (works over WireGuard).</div>
+                    <form id="pve-wake-form" class="mod-form">
+                        <label>MAC Address<input name="macAddress" id="pve-wake-mac-input" class="tab-search-input" placeholder="AA:BB:CC:DD:EE:FF" required></label>
+                        <div class="mod-form-actions">
+                            <button class="console-clear-btn btn-accent-action" type="submit">⚡ Save MAC &amp; Wake</button>
+                        </div>
+                    </form>
+                </div>
+
                 <div id="pve-quick-add-box" class="mod-card pve-card" hidden>
                     <div class="mod-card-head">
                         <strong>🟠 Connect a Proxmox VE Server (API Token)</strong>
@@ -2051,6 +2067,7 @@
                         <label>Server Name<input name="name" class="tab-search-input" placeholder="Proxmox-Main" required></label>
                         <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.10" required></label>
                         <label>Port<input name="port" type="number" class="tab-search-input" value="8006"></label>
+                        <label>MAC Address (WoL)<input name="macAddress" class="tab-search-input" placeholder="AA:BB:CC:DD:EE:FF (optional, auto-detected)"></label>
                         <label>API Token<input name="token" type="password" class="tab-search-input" placeholder="root@pam!corewatch=xxxxxxxx-xxxx-..." required></label>
                         <div class="mod-form-actions">
                             <button class="console-clear-btn btn-accent-action" type="submit">Connect &amp; Load Cluster</button>
@@ -2553,15 +2570,124 @@
                 </div>
             </div>
 
+            <div id="homelab-pane-opnsense" hidden>
+                <div class="pve-ws-toolbar">
+                    <div class="pve-ws-left">
+                        <label class="pve-inline-lbl">Router
+                            <select id="opn-server-select" class="tab-sort-select" aria-label="Select OPNsense Router"></select>
+                        </label>
+                        <button id="opn-refresh-btn" class="console-clear-btn btn-accent-action" type="button">↻ Refresh</button>
+                        <button id="opn-open-web-btn" class="console-clear-btn" type="button">🌐 WebGUI</button>
+                        <button id="opn-add-server-toggle" class="console-clear-btn" type="button">+ Add OPNsense</button>
+                    </div>
+                    <div class="panel-actions">
+                        <span id="opn-version-badge" class="diag-pill diag-neutral" hidden></span>
+                    </div>
+                </div>
+
+                <div id="opn-quick-add-box" class="mod-card pve-card" hidden>
+                    <div class="mod-card-head">
+                        <strong>🧱 Connect an OPNsense Router (API Key + Secret)</strong>
+                        <button id="opn-quick-add-close" class="console-clear-btn" type="button">✕ Close</button>
+                    </div>
+                    <div class="mod-card-sub">Create a dedicated least-privilege API user in OPNsense under <em>System → Access → Users → API keys (+)</em>. Stored encrypted via Windows DPAPI. Only private LAN or WireGuard/Tailscale VPN IPs are permitted.</div>
+                    <form id="opn-quick-add-form" class="mod-form">
+                        <label>Router Name<input name="name" class="tab-search-input" placeholder="OPNsense-Home" required></label>
+                        <label>Router LAN / VPN IP<input name="host" class="tab-search-input cw-sensitive" placeholder="192.168.1.1" required></label>
+                        <label>Port<input name="port" type="number" class="tab-search-input" value="443"></label>
+                        <label>API Key<input name="apiKey" type="password" class="tab-search-input" placeholder="OPNsense API Key" required></label>
+                        <label>API Secret<input name="apiSecret" type="password" class="tab-search-input" placeholder="OPNsense API Secret" required></label>
+                        <div class="mod-form-actions">
+                            <button class="console-clear-btn btn-accent-action" type="submit">Connect Router</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div id="opn-empty-state" class="mod-card pve-card" hidden>
+                    <strong>🧱 No OPNsense Routers Connected Yet</strong>
+                    <div class="mod-card-sub">Click <strong>+ Add OPNsense</strong> above to trigger Wake-on-LAN remotely over WireGuard, monitor WireGuard peers, inspect gateway latency &amp; DHCP leases, and restart router services cleanly.</div>
+                </div>
+
+                <div id="opn-workspace-body" hidden>
+                    <div id="opn-kpi" class="mod-kpi-strip" style="margin-bottom:8px;"></div>
+                    <div id="opn-subnav" class="mod-filter-bar" role="tablist" aria-label="OPNsense sections" style="margin-bottom:8px;">
+                        <button type="button" class="mod-filter-pill active is-active" data-opn-view="wol">⚡ Wake-on-LAN</button>
+                        <button type="button" class="mod-filter-pill" data-opn-view="wg">🔒 WireGuard VPN</button>
+                        <button type="button" class="mod-filter-pill" data-opn-view="gateways">📡 Gateways &amp; Services</button>
+                        <button type="button" class="mod-filter-pill" data-opn-view="leases">📋 DHCP Leases</button>
+                        <button type="button" class="mod-filter-pill" data-opn-view="guide">📖 Setup Guide</button>
+                    </div>
+                    <div id="opn-view-wol">
+                        <div class="mod-table-wrap">
+                            <table class="mod-table">
+                                <thead><tr><th>Host</th><th>MAC Address</th><th>Interface</th><th>Action</th></tr></thead>
+                                <tbody id="opn-wol-rows"></tbody>
+                            </table>
+                        </div>
+                        <form id="opn-wol-custom-form" class="mod-form" style="margin-top:8px;">
+                            <label>Custom MAC<input name="mac" class="tab-search-input cw-sensitive" placeholder="AA:BB:CC:DD:EE:FF" required></label>
+                            <label>Interface<input name="iface" class="tab-search-input" value="lan" placeholder="lan"></label>
+                            <div class="mod-form-actions">
+                                <button class="console-clear-btn btn-accent-action" type="submit">⚡ Wake Custom MAC</button>
+                            </div>
+                        </form>
+                    </div>
+                    <div id="opn-view-wg" hidden>
+                        <div class="mod-table-wrap">
+                            <table class="mod-table">
+                                <thead><tr><th>Instance / Name</th><th>Type</th><th>Endpoint / Allowed IPs</th><th>Latest Handshake</th><th>RX / TX</th></tr></thead>
+                                <tbody id="opn-wg-rows"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div id="opn-view-gateways" hidden>
+                        <div class="mod-table-wrap">
+                            <table class="mod-table">
+                                <thead><tr><th>Gateway</th><th>Address</th><th>RTT</th><th>Loss</th><th>Status</th></tr></thead>
+                                <tbody id="opn-gw-rows"></tbody>
+                            </table>
+                        </div>
+                        <div class="mod-table-wrap" style="margin-top:10px;">
+                            <table class="mod-table">
+                                <thead><tr><th>Service</th><th>Description</th><th>Status</th><th>Controls</th></tr></thead>
+                                <tbody id="opn-svc-rows"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div id="opn-view-leases" hidden>
+                        <div class="mod-toolbar" style="margin-bottom:6px;">
+                            <input id="opn-lease-search" class="tab-search-input flex-fill" placeholder="Filter leases by hostname, IP, or MAC…">
+                        </div>
+                        <div class="mod-table-wrap">
+                            <table class="mod-table">
+                                <thead><tr><th>Hostname</th><th>IPv4 Address</th><th>MAC Address</th><th>State</th><th>Wake</th></tr></thead>
+                                <tbody id="opn-lease-rows"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div id="opn-view-guide" hidden>
+                        <div class="mod-card">
+                            <strong>📖 OPNsense WireGuard + Wake-on-LAN + API Setup</strong>
+                            <div class="mod-card-sub">
+                                1. <strong>WireGuard VPN:</strong> Enable WireGuard in <em>VPN → WireGuard → Instances</em> (listen UDP <code>51820</code>, tunnel e.g. <code>10.10.10.1/24</code>), add your work/laptop PC under <em>Peers</em>, allow UDP <code>51820</code> on <em>Firewall → Rules → WAN</em>, and allow WireGuard subnet access to LAN.<br>
+                                2. <strong>Wake-on-LAN Plugin:</strong> Install <code>os-wol</code> in <em>System → Firmware → Plugins</em>, then add your home PCs under <em>Services → Wake-on-LAN</em>.<br>
+                                3. <strong>Least-Privilege API User:</strong> Create user <code>corewatch-api</code> in <em>System → Access → Users</em>, grant <em>Services: Wake on LAN</em>, <em>Status: Dashboard</em>, <em>VPN: WireGuard</em>, and <em>Services: DHCP Leases</em>, generate an API key/secret file, and paste them into <strong>+ Add OPNsense</strong>.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <div id="homelab-pane-fleet" hidden>
                 <details class="dashboard-option-group mod-collapsible">
                     <summary>+ Add Homelab / Fleet Agent Node</summary>
                     <form id="homelab-add-form" class="mod-form">
                         <label>Name<input name="name" class="tab-search-input" placeholder="TrueNAS / RenderNode" required></label>
                         <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.20" required></label>
-                        <label>Protocol<select name="protocol" id="homelab-proto-select" class="tab-sort-select"><option value="agent">🛰️ CoreWatch Agent (9177)</option><option value="proxmox">🟠 Proxmox VE (8006)</option><option value="truenas">💾 TrueNAS (443)</option><option value="homeassistant">🏠 Home Assistant (8123)</option><option value="ssh">SSH (22)</option><option value="http">HTTP (80)</option><option value="https">HTTPS (443)</option><option value="rdp">RDP (3389)</option><option value="icmp">ICMP Ping</option><option value="winrm">WinRM (5985)</option><option value="tcp">TCP</option></select></label>
+                        <label>Protocol<select name="protocol" id="homelab-proto-select" class="tab-sort-select"><option value="agent">🛰️ CoreWatch Agent (9177)</option><option value="proxmox">🟠 Proxmox VE (8006)</option><option value="truenas">💾 TrueNAS (443)</option><option value="homeassistant">🏠 Home Assistant (8123)</option><option value="opnsense">🧱 OPNsense (443)</option><option value="ssh">SSH (22)</option><option value="http">HTTP (80)</option><option value="https">HTTPS (443)</option><option value="rdp">RDP (3389)</option><option value="icmp">ICMP Ping</option><option value="winrm">WinRM (5985)</option><option value="tcp">TCP</option></select></label>
                         <label>Port<input name="port" id="homelab-port-input" type="number" class="tab-search-input" value="9177"></label>
                         <label>Role<input name="role" class="tab-search-input" placeholder="Proxmox / NAS / Server / Fleet"></label>
+                        <label>MAC Address (WoL, optional)<input name="macAddress" class="tab-search-input" placeholder="AA:BB:CC:DD:EE:FF"></label>
                         <label>API / Agent Token (optional)<input name="token" id="homelab-token-input" type="password" class="tab-search-input" placeholder="Agent Bearer or Proxmox user@pam!id=secret"></label>
                         <button class="console-clear-btn btn-accent-action" type="submit">+ Add Node</button>
                     </form>
@@ -4314,7 +4440,6 @@
                 </div>
                 <div class="cw-wizard-checks-grid">
                     <label class="cw-wizard-toggle"><input id="cwWizardStartWindows" type="checkbox"><span><strong>Start with Windows</strong><small>Launch automatically at Windows logon (uses elevated task in Admin mode).</small></span></label>
-                    <label class="cw-wizard-toggle"><input id="cwWizardLowMemory" type="checkbox"><span><strong>Low-Memory Mode</strong><small>Disables WebView2 GPU compositor to save ~180–225 MB RAM (restart required).</small></span></label>
                     <label class="cw-wizard-toggle"><input id="cwWizardStartMinimized" type="checkbox"><span><strong>Start minimized to tray</strong><small>Launch quietly in the notification area with alert watchdog active.</small></span></label>
                     <label class="cw-wizard-toggle"><input id="cwWizardMinTrayClose" type="checkbox"><span><strong>Minimize to tray on EXIT</strong><small>Keep Smart Alerts &amp; RGB Thermal running when clicking EXIT.</small></span></label>
                 </div>

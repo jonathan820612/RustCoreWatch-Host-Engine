@@ -127,6 +127,92 @@ function createProxmoxManager(invoke, helpers = {}) {
         }
     }
 
+    function currentServer() {
+        return servers.find((s) => s.id === selectedServerId) || null;
+    }
+
+    function syncWakeButton() {
+        const btn = byId("pve-wake-btn");
+        const rebootBtn = byId("pve-reboot-btn");
+        const shutdownBtn = byId("pve-shutdown-btn");
+        const srv = currentServer();
+        if (rebootBtn) rebootBtn.disabled = !srv;
+        if (shutdownBtn) shutdownBtn.disabled = !srv;
+        if (!btn) return;
+        btn.disabled = !srv;
+        if (!srv) {
+            btn.title = "Wake Proxmox VE host via Wake-on-LAN";
+            return;
+        }
+        btn.title = srv.macAddress
+            ? `Wake ${srv.name} (${srv.macAddress}) · Right-click to edit MAC`
+            : `Wake ${srv.name} (auto-detect or enter MAC for Wake-on-LAN)`;
+    }
+
+    async function runServerPower(command, btn = null) {
+        if (!selectedServerId) return;
+        if (!overview?.nodes?.length) {
+            await loadOverview(true);
+        }
+        const nodes = overview?.nodes || [];
+        if (!nodes.length) {
+            notify(`Proxmox server is offline or unreachable — cannot send ${command}.`, "warn");
+            return;
+        }
+        const target = (nodeFilter !== "all" && nodes.find((n) => n.name === nodeFilter))
+            || nodes.find((n) => n.status === "online")
+            || nodes[0];
+        const isShutdown = command === "shutdown";
+        const verb = isShutdown ? "Shutdown" : "Restart";
+        const detail = isShutdown
+            ? `This will power off the physical Proxmox host '${target.name}' and stop all running guests. You will need Wake-on-LAN or physical access to turn it back on. Continue?`
+            : `This will reboot the physical Proxmox host '${target.name}' and interrupt all guests running on it. Continue?`;
+        if (!(await confirmDashboardAction(`${verb} Proxmox Server '${target.name}'?`, detail, `${verb} Host`))) {
+            return;
+        }
+        const r = await callPve({ kind: "node_power", id: selectedServerId, pve_node: target.name, command }, btn);
+        if (r?.ok) notify(r.message, "warn");
+    }
+
+    function openWakeBox() {
+        const box = byId("pve-wake-box");
+        const input = byId("pve-wake-mac-input");
+        if (!box) return;
+        box.hidden = false;
+        if (input) {
+            input.value = currentServer()?.macAddress || "";
+            input.focus();
+            input.select();
+        }
+    }
+
+    async function sendServerWake(macOverride = null, btn = null) {
+        if (!selectedServerId) return;
+        if (btn) btn.disabled = true;
+        try {
+            const payload = { kind: "wake_node", id: selectedServerId };
+            if (macOverride) payload.mac_address = macOverride;
+            const [list, msg] = await invoke("homelab_action", { action: payload });
+            showStatus(msg);
+            notify(msg, "ok");
+            if (onServerAdded && Array.isArray(list)) onServerAdded(list);
+            else if (Array.isArray(list)) setServers(list, selectedServerId);
+            const box = byId("pve-wake-box");
+            if (box) box.hidden = true;
+        } catch (err) {
+            const msg = String(err);
+            showStatus(msg);
+            if (msg.includes("No MAC address saved")) {
+                openWakeBox();
+                notify("Enter the Proxmox server's MAC address once to enable Wake-on-LAN.", "info");
+            } else {
+                notify(msg, "err");
+            }
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
     function syncServerSelector() {
         const sel = byId("pve-server-select");
         const empty = byId("pve-empty-state");
@@ -141,6 +227,7 @@ function createProxmoxManager(invoke, helpers = {}) {
             if (body) body.hidden = true;
             const vb = byId("pve-version-badge");
             if (vb) vb.hidden = true;
+            syncWakeButton();
             return;
         }
         for (const s of servers) {
@@ -154,6 +241,7 @@ function createProxmoxManager(invoke, helpers = {}) {
         sel.value = selectedServerId;
         if (empty) empty.hidden = true;
         if (body) body.hidden = false;
+        syncWakeButton();
     }
 
     async function loadOverview(silent = false) {
@@ -718,6 +806,14 @@ function createProxmoxManager(invoke, helpers = {}) {
                 const r = await callPve({ kind: "node_status", id: selectedServerId, pve_node: pn.name }, b);
                 if (r?.data) renderNodeDetail(r.data);
             }));
+            acts.append(mkBtn("⚡ Wake Host", "console-clear-btn", async (b) => {
+                if (pn.status !== "online" && pveNodes.length > 1) {
+                    const r = await callPve({ kind: "node_wake", id: selectedServerId, pve_node: pn.name }, b);
+                    if (r?.ok) notify(r.message, "ok");
+                } else {
+                    await sendServerWake(null, b);
+                }
+            }));
             acts.append(mkBtn("↻ Reboot Host", "console-clear-btn btn-danger", async (b) => {
                 if (!(await confirmDashboardAction(`Reboot Proxmox Host '${pn.name}'?`, `This will reboot the physical Proxmox node '${pn.name}' and interrupt all guests running on it. Continue?`, "Reboot Host"))) return;
                 const r = await callPve({ kind: "node_power", id: selectedServerId, pve_node: pn.name, command: "reboot" }, b);
@@ -880,10 +976,37 @@ function createProxmoxManager(invoke, helpers = {}) {
         selectedKeys.clear();
         const box = byId("pve-inspector");
         if (box) box.hidden = true;
+        const wakeBox = byId("pve-wake-box");
+        if (wakeBox) wakeBox.hidden = true;
+        syncWakeButton();
         void loadOverview(false);
         syncAutoRefresh();
     });
     byId("pve-refresh-btn")?.addEventListener("click", () => void loadOverview(false));
+    byId("pve-wake-btn")?.addEventListener("click", (ev) => {
+        void sendServerWake(null, ev.currentTarget);
+    });
+    byId("pve-reboot-btn")?.addEventListener("click", (ev) => {
+        void runServerPower("reboot", ev.currentTarget);
+    });
+    byId("pve-shutdown-btn")?.addEventListener("click", (ev) => {
+        void runServerPower("shutdown", ev.currentTarget);
+    });
+    byId("pve-wake-btn")?.addEventListener("contextmenu", (ev) => {
+        ev.preventDefault();
+        if (selectedServerId) openWakeBox();
+    });
+    byId("pve-wake-close")?.addEventListener("click", () => {
+        const box = byId("pve-wake-box");
+        if (box) box.hidden = true;
+    });
+    byId("pve-wake-form")?.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const f = ev.currentTarget;
+        const mac = f.macAddress?.value?.trim();
+        if (!mac) return;
+        await sendServerWake(mac, f.querySelector('button[type="submit"]'));
+    });
     byId("pve-auto-refresh")?.addEventListener("change", syncAutoRefresh);
     byId("pve-open-web-btn")?.addEventListener("click", () => {
         if (selectedServerId) void invoke("homelab_action", { action: { kind: "open_web", id: selectedServerId } });
@@ -912,6 +1035,7 @@ function createProxmoxManager(invoke, helpers = {}) {
                         port: Number(f.port.value) || 8006,
                         protocol: "proxmox",
                         role: "Proxmox VE",
+                        macAddress: f.macAddress?.value?.trim() || null,
                         token: f.token.value.trim(),
                         online: null,
                         latencyMs: null,

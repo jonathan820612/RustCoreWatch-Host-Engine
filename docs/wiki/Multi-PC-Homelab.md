@@ -15,10 +15,13 @@ Menu location: **`💻 Dev & Work`** → **`🌐 Multi-PC / Homelab`**.
   - **Activity Console & Windows Prerequisites Guide**: Built-in color-coded **LAN Mesh Activity Console** (logs every Drop File, Clipboard, Wake, DiagX, Sync, and launch result) and an expandable **Windows Prerequisites & Setup Guide** (Firewall, RDP, OpenSSH, Wake-on-LAN, Deskflow/RustDesk/Moonlight+Sunshine).
   - **Encrypted Quick-Drop & Remote Tools**: Send encrypted clipboard text or files (to `%USERPROFILE%\Downloads\CoreWatch-Drops\`), pull remote **UltimaDiagX** crash briefs, sync **System Profiles / RGB** room-wide, send **Wake-on-LAN**, or launch signed external tools (**Windows RDP**, **SSH**, **Deskflow / Input Leap**, **RustDesk**, **Moonlight**) with zero `SendInput`/RAT hooks.
 - **Unified Remote Node Fleet**: Add secondary desktops, home servers, **Proxmox VE** hosts/clusters, or NAS appliances into one telemetry grid.
-- **🟠 Proxmox VE Monitoring & VM/LXC Control**:
+- **🟠 Proxmox VE Monitoring, Host Power & VM/LXC Control**:
   - Connects natively over HTTPS (port `8006`, self-signed LAN certificates supported) using the Proxmox REST API (`/api2/json/cluster/resources`).
   - Displays live cluster/node **CPU %**, **RAM GiB**, **Storage Pool usage**, and a **VMs & LXC Containers** table with 1-click **Start**, **Reboot**, **Shutdown**, and **Force Stop** actions.
-  - **Setup**: In Proxmox VE, go to **Datacenter → Permissions → API Tokens → Add**, create a token (uncheck *Privilege Separation* or grant `PVEAuditor` + `VM.PowerMgmt`), and paste `user@pam!tokenid=secret` into **API / Agent Token** (encrypted at rest via Windows DPAPI `CryptProtectData`).
+  - **Host Power (`⚡ Wake`, `↻ Restart`, `⏻ Shutdown`)**: Wake offline Proxmox hosts via **Wake-on-LAN** (auto-learns MACs via LAN ARP when online; right-click **`⚡ Wake`** to edit MAC; automatically relays through **OPNsense** when configured so it works over WireGuard too), or reboot/shutdown physical nodes directly from the toolbar.
+  - **Setup**: In Proxmox VE, go to **Datacenter → Permissions → API Tokens → Add**, create a token (uncheck *Privilege Separation* or grant `PVEAuditor` + `VM.PowerMgmt` + `Sys.PowerMgmt` for host power), and paste `user@pam!tokenid=secret` into **API / Agent Token** (encrypted at rest via Windows DPAPI `CryptProtectData`).
+- **🧱 OPNsense Router Workspace**:
+  - Connects natively to OPNsense over HTTPS (`key:secret` API credentials encrypted with Windows DPAPI) to manage **Wake-on-LAN** hosts, view **WireGuard** tunnel & peer handshakes, inspect **DHCP / Kea leases** with 1-click **⚡ Wake**, control OPNsense **services** (start/stop/restart), and check for **firmware updates**.
 - **Multi-Protocol Probing**:
   - **ICMP / TCP Ping**: Up/Down availability + millisecond latency tracking.
   - **HTTP / HTTPS Endpoints**: Status code health checks (local dashboards, NAS UI, Reverse Proxy).

@@ -782,7 +782,7 @@ function createTasksView(invoke) {
     return {
         show(visible) {
             active = visible;
-            if (!visible && !live && document.documentElement.dataset.lowMemory === "on") {
+            if (!visible && !live) {
                 snapshot = null;
                 owners.clear();
                 table.replaceChildren();

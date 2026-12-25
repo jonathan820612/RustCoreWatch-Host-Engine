@@ -52,7 +52,6 @@ function createSetupWizard(core, callbacks) {
     let draft = null;
     let catalog = null;
     let busy = false;
-    let bootLowMemory = null;
 
     function cloneSettings(src) {
         return JSON.parse(JSON.stringify(src));
@@ -235,7 +234,6 @@ function createSetupWizard(core, callbacks) {
         }
 
         byId("cwWizardStartWindows").checked = Boolean(draft.general.startWithWindows);
-        byId("cwWizardLowMemory").checked = Boolean(draft.general.lowMemoryMode);
         byId("cwWizardStartMinimized").checked = Boolean(draft.general.startMinimized);
         byId("cwWizardMinTrayClose").checked = Boolean(draft.general.minimizeToTrayOnClose);
     }
@@ -344,7 +342,6 @@ function createSetupWizard(core, callbacks) {
     }
     for (const [id, key] of [
         ["cwWizardStartWindows", "startWithWindows"],
-        ["cwWizardLowMemory", "lowMemoryMode"],
         ["cwWizardStartMinimized", "startMinimized"],
         ["cwWizardMinTrayClose", "minimizeToTrayOnClose"]
     ]) {
@@ -411,7 +408,6 @@ function createSetupWizard(core, callbacks) {
                 telemetry: draft.telemetry,
                 general: nextGeneral,
                 startWithWindows: nextGeneral.startWithWindows,
-                lowMemoryMode: nextGeneral.lowMemoryMode,
                 runAsAdmin: nextGeneral.runAsAdmin,
                 onboardingCompleted: true,
                 modules: draft.modules
@@ -423,7 +419,6 @@ function createSetupWizard(core, callbacks) {
             if (!catalog?.smoke) {
                 const elevated = Boolean(catalog?.elevated);
                 const wantAdmin = Boolean(saved.general.runAsAdmin);
-                const lowMemChanged = bootLowMemory !== null && Boolean(saved.general.lowMemoryMode) !== bootLowMemory;
                 if (wantAdmin && !elevated) {
                     if (await askDashboard(
                         "Restart as Administrator?",
@@ -440,15 +435,6 @@ function createSetupWizard(core, callbacks) {
                         null, 0, "Restart as User"
                     )) {
                         await core.invoke("relaunch_unelevated").catch((e) => window.showToast?.(String(e), "warn", 4500));
-                        return;
-                    }
-                } else if (lowMemChanged) {
-                    if (await askDashboard(
-                        "Restart for Low-Memory Mode?",
-                        "Low-Memory Mode requires a quick restart to disable/enable WebView2 GPU compositing. Restart now?",
-                        null, 0, "Restart Now"
-                    )) {
-                        await core.invoke("relaunch_app").catch((e) => window.showToast?.(String(e), "warn", 4500));
                         return;
                     }
                 }
@@ -468,7 +454,6 @@ function createSetupWizard(core, callbacks) {
         savedSnapshot = cloneSettings(currentSettings);
         draft = cloneSettings(currentSettings);
         catalog = currentCatalog || catalog || { modules: [], elevated: false, hasLegacySettings: false, smoke: false };
-        if (bootLowMemory === null) bootLowMemory = Boolean(currentSettings.general.lowMemoryMode);
         if (legacyBanner) legacyBanner.hidden = !catalog.hasLegacySettings;
         renderAll();
         setStep(startStep);

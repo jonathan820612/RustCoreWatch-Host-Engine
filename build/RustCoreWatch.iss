@@ -1,6 +1,6 @@
 ; RustCoreWatch Modular Installer Script for Inno Setup 6.7+
 ; Modern Windows 11 dynamic Light/Dark UI, grouped 27-tab modular selection,
-; optional Hardware Sensor Helper & PawnIO, Low-Memory Mode, and Finish-page Start with Windows toggle.
+; optional Hardware Sensor Helper & PawnIO, and Finish-page Start with Windows toggle.
 
 #ifndef MyAppName
   #define MyAppName "RustCoreWatch"
@@ -76,6 +76,7 @@ SelectComponentsLabel2=Manage modules in Settings or by re-running Setup.
 Name: "full"; Description: "Full Suite — All 29 Tabs & Modules (Recommended)"
 Name: "essentials"; Description: "Home & Essentials — Telemetry, Diagnostics, Protection, Storage & RGB"
 Name: "gamer"; Description: "Gamer & RGB Enthusiast — Telemetry, RGB Studio, Profiles, Network & Alerts"
+Name: "creator"; Description: "Creator & Streamer — Creator Studio, Telemetry, Thermal Lab, RGB, Storage & Homelab"
 Name: "developer"; Description: "Developer Workstation — Full Dev & Work, Network, Diagnostics & RGB"
 Name: "itpro"; Description: "IT & SysAdmin Suite — Network, Diagnostics, Security, SSH, Homelab & Devices"
 Name: "custom"; Description: "Custom — Pick & Choose Individual Tabs"; Flags: iscustom
@@ -106,7 +107,8 @@ Name: "tabs\ops\battery"; Description: "Battery & Wireless Peripherals"; Types: 
 Name: "tabs\ops\phonelink"; Description: "Phone Link (Android Hub via ADB & scrcpy)"; Types: full essentials developer
 Name: "tabs\ops\security"; Description: "Security & Repair Toolkit"; Types: full essentials itpro
 
-Name: "tabs\gaming"; Description: "Gaming & RGB"; Types: full essentials gamer developer
+Name: "tabs\gaming"; Description: "Gaming & RGB"; Types: full essentials gamer creator developer
+Name: "tabs\gaming\creatorstudio"; Description: "Creator Studio (OBS WebSocket v5, Audio Guard, USB Map, Key Lights, Control Deck & Media)"; Types: full creator
 Name: "tabs\gaming\gameblackbox"; Description: "Gaming Capture & Compare (90s Rolling Buffer & A/B Compare)"; Types: full essentials gamer developer
 Name: "tabs\gaming\gameprofiles"; Description: "Per-Game Performance & Telemetry Profiles (Hybrid/X3D Routing & Proof Mode)"; Types: full essentials gamer developer
 Name: "tabs\gaming\steamprofile"; Description: "Steam Profile & Game Roulette (Owned vs Installed Library & 1-Click Install)"; Types: full essentials gamer
@@ -140,7 +142,6 @@ Name: "extras\agent"; Description: "CoreWatch Remote Fleet Companion Agent (core
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "Shortcuts:"
 Name: "priv_user"; Description: "Standard User mode (Recommended — no UAC prompt; GPU sensors & HID/NVAPI RGB)"; GroupDescription: "Launch Privilege Mode:"; Flags: exclusive
 Name: "priv_admin"; Description: "Administrator mode (Auto-elevate — CPU die temps via PawnIO, SMBus RAM RGB & System controls)"; GroupDescription: "Launch Privilege Mode:"; Flags: exclusive unchecked
-Name: "lowmemory"; Description: "Enable Low-Memory Mode (disables WebView2 GPU compositor; saves ~200 MB RAM)"; GroupDescription: "Performance:"; Flags: unchecked
 Name: "installpawnio"; Description: "Install PawnIO signed kernel driver via WinGet (Anti-Cheat & Defender safe — recommended for CPU die temps & SMBus RAM RGB)"; GroupDescription: "Hardware Drivers:"; Check: not IsPawnIoInstalled; Flags: unchecked
 Name: "installvigem"; Description: "Install ViGEmBus signed virtual controller driver via WinGet (optional — disable virtual controller bridge during competitive anti-cheat matches)"; GroupDescription: "Hardware Drivers:"; Check: not IsVigemInstalled; Flags: unchecked
 Name: "dev_path"; Description: "Add RustCoreWatch folder to User PATH (run --smoke-test, --sensor-status, --rgb-probe from terminal)"; GroupDescription: "Developer Options:"; Flags: unchecked
@@ -383,7 +384,6 @@ begin
   // avoids spawning a hidden child binary or schtasks.exe during Setup).
   JsonText := '{' + #13#10 +
     '  "applyManifest": true,' + #13#10 +
-    '  "lowMemoryMode": ' + BoolToJson(WizardIsTaskSelected('lowmemory')) + ',' + #13#10 +
     '  "runAsAdmin": ' + BoolToJson(RunAsAdmin);
   if IncludeStartup then
     JsonText := JsonText + ',' + #13#10 + '  "startWithWindows": ' + BoolToJson(StartupEnabled);
@@ -435,6 +435,7 @@ begin
     AppendModuleIfSelected('tabs\system\apps', 'appstore', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\diskmap', 'diskmap', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\writewatch', 'writewatch', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\gaming\creatorstudio', 'creatorstudio', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\gameblackbox', 'gameblackbox', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\gameprofiles', 'gameprofiles', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\steamprofile', 'steamprofile', ModList, NotFirst);
@@ -465,7 +466,7 @@ begin
     if WizardIsTaskSelected('dev_path') then
       AddDirToUserPath(ExpandConstant('{app}'));
 
-    // Apply manifest, Low-Memory Mode & Launch Privilege Mode (also handles /VERYSILENT with /STARTUP=0|1 and /ADMIN=0|1)
+    // Apply manifest & Launch Privilege Mode (also handles /VERYSILENT with /STARTUP=0|1 and /ADMIN=0|1)
     if WizardSilent() then begin
       StartupParam := GetSwitchValue('STARTUP');
       AdminParam := GetSwitchValue('ADMIN');

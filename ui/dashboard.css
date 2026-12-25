@@ -2036,7 +2036,7 @@ html[data-streamer-mode="on"] .cw-sensitive::selection {
     margin: 0 !important;
     padding: 0 !important;
 }
-.dashboard-card[data-card-header="compact"] > :is(.card-header-bar, .console-header-row) .card-ctrl-btn:not(.ctrl-collapse) {
+.dashboard-card[data-card-header="compact"] > :is(.card-header-bar, .console-header-row) .card-ctrl-btn:not(.ctrl-collapse):not(.ctrl-width) {
     padding: 0 3px !important;
     min-width: 14px !important;
     font-size: calc(9px * var(--cw-font-scale, 1)) !important;
@@ -2049,6 +2049,7 @@ html[data-streamer-mode="on"] .cw-sensitive::selection {
 }
 /* Keep collapse/expand toggles (+ / -) fixed regardless of font scale, family, density, or header mode */
 .dashboard-card .card-ctrl-btn.ctrl-collapse,
+.dashboard-card .card-ctrl-btn.ctrl-width,
 #dock-cards .card-ctrl-btn.ctrl-collapse {
     width: 18px !important;
     min-width: 18px !important;

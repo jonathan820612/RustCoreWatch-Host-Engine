@@ -48,6 +48,20 @@ Add `-UpdateWinGet` to sync `manifests/winget/` from the signed installer and ch
 
 ---
 
+## Interactive Custom Installer Builder (`Launch-CustomBuilder.cmd`)
+
+Want to package a tailored `Setup.exe` with only the modules and defaults you want? Double-click **`build\Launch-CustomBuilder.cmd`** (or run `build\Build-CustomInstaller.ps1`) to open the self-contained dark WPF builder:
+
+- **Visual Module Picker**: Pick and choose from all **33 catalog modules** grouped by category, with live search and per-group **All / None** toggles.
+- **1-Click Presets & `RCW1-` Stack Codes**: Apply *Core Only*, *Home & Essentials*, *Gamer & RGB*, *Creator & Streamer*, *Developer*, *IT / Homelab*, or *Full Suite*, and **Import / Copy** `RCW1-...` Stack Codes compatible with the in-app Module Hub.
+- **Installer Mode**:
+  - **Baked (Include Selected Only)**: Generates a custom Inno Setup script containing only your chosen modules.
+  - **Custom Preset (Keep All Optional)**: Pre-selects your chosen modules by default while keeping every module toggleable in Setup.
+- **Companion Tools & Defaults**: Toggle `corewatch-agent.exe`, Legacy Sensor Helper, PawnIO driver assets, default **Administrator Mode**, and optional Portable `.zip`.
+- **Self-Contained Live Build**: Always runs a fresh `cargo build --release --locked` and `ISCC.exe` silently with live output streamed into the builder log box, outputting `dist\custom\RustCoreWatch-<version>-<Tag>-Setup.exe` and `SHA256SUMS.txt`.
+
+---
+
 ## Manual Release & Development Commands
 
 ```powershell
@@ -81,7 +95,7 @@ cargo build --locked
 ```
 
 > [!TIP]
-> **Low-Memory Mode** can be enabled in **Settings → General** (or during Setup) to disable Chromium's WebView2 GPU compositor process, cutting committed RAM by ~58% (~177 MB Private RAM vs. ~334 MB with GPU acceleration enabled).
+> **Standard Always-On Memory Optimization:** WebView2 process consolidation (`--renderer-process-limit=1`, `--process-per-site`), V8 heap size optimization (`--optimize-for-size`), automatic focus/tray `SetMemoryUsageTargetLevel(LOW)` + working-set trimming, and inactive-tab DOM eviction are enabled automatically in Standard mode while keeping GPU compositing active for smooth charts and blur effects. Pass `--disable-gpu` on launch only if troubleshooting a buggy GPU driver.
 
 ---
 

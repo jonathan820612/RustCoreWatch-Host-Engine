@@ -15,7 +15,7 @@ use std::{
 };
 
 pub const ICON_SCHEME: &str = "corewatch-icon";
-const CACHE_LIMIT_NORMAL: usize = 512;
+const CACHE_LIMIT_NORMAL: usize = 128;
 const CACHE_LIMIT_LOW_MEM: usize = 64;
 
 static LOW_MEMORY: AtomicBool = AtomicBool::new(false);

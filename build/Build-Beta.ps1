@@ -531,7 +531,7 @@ Quick Tips:
 - On first launch, the in-app Setup Wizard lets you configure theme,
   dashboard layout, telemetry, Admin/User launch mode, and visible tabs.
 - Press Ctrl+K for the Quick Command Palette (50+ actions).
-- Press Ctrl+, for Settings (Launch Privilege Mode, General, Low-Memory Mode,
+- Press Ctrl+, for Settings (Launch Privilege Mode, General,
   Font Size, Directories, Telemetry, and Modules & Tabs).
 - To enable CPU die temperatures and SMBus DRAM RGB control, install
   the signed PawnIO driver (winget install namazso.PawnIO) and choose

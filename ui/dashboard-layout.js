@@ -412,9 +412,11 @@ function createDashboardLayout(save, panels) {
         else if (size === "quarter") quarter.push(id);
         void change({ ...layout, wide, quarter });
     }
-    function cycleCardSize(id) {
+    function cycleCardSize(id, reverse = false) {
         const current = cardSize(id);
-        const nextSize = current === "wide" ? "half" : current === "half" ? "quarter" : "wide";
+        const nextSize = reverse
+            ? (current === "quarter" ? "half" : current === "half" ? "wide" : "quarter")
+            : (current === "wide" ? "half" : current === "half" ? "quarter" : "wide");
         setCardSize(id, nextSize);
     }
     function toggle(key, id) {
@@ -650,11 +652,12 @@ function createDashboardLayout(save, panels) {
             const nextSym = wide ? "½" : quarter ? "↔" : "¼";
             const curName = wide ? "Wide" : quarter ? "Quarter" : "Half";
             const nextName = wide ? "Half (½)" : quarter ? "Wide (↔)" : "Quarter (¼)";
+            const prevName = wide ? "Quarter (¼)" : quarter ? "Half (½)" : "Wide (↔)";
             control.width.textContent = "";
             control.width.dataset.current = curSym;
             control.width.dataset.next = nextSym;
-            control.width.title = `${card.dataset.cardTitle}: ${curName} — Click to switch to ${nextName}`;
-            control.width.setAttribute("aria-label", `Switch ${card.dataset.cardTitle} width from ${curName} to ${nextName}`);
+            control.width.title = `${card.dataset.cardTitle}: ${curName} — Left-click: ${nextName} · Right-click: ${prevName}`;
+            control.width.setAttribute("aria-label", `Switch ${card.dataset.cardTitle} width from ${curName} (left-click: ${nextName}, right-click: ${prevName})`);
         }
         if (orderChanged) {
             const focused = document.activeElement;
@@ -739,7 +742,12 @@ function createDashboardLayout(save, panels) {
         grip.title = "Drag " + title;
         grip.setAttribute("aria-hidden", "true");
         const collapse = controlButton("-", "Collapse " + title, () => toggle("collapsed", id), "ctrl-collapse is-collapse");
-        const width = controlButton("↔", "Cycle width (Wide → Half → Quarter) for " + title, () => cycleCardSize(id), "ctrl-width");
+        const width = controlButton("↔", "Cycle width (Wide → Half → Quarter) for " + title, () => cycleCardSize(id, false), "ctrl-width");
+        width.addEventListener("contextmenu", (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            cycleCardSize(id, true);
+        });
         const hide = controlButton("×", "Hide " + title, () => place(id, "hide"), "ctrl-hide");
         const sendToDock = controlButton("◫", "Dock " + title, () => place(id, "dock"));
         const popOut = () => panels.open("card-" + id, title);

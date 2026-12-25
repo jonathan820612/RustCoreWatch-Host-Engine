@@ -1973,7 +1973,8 @@ html[data-popout-kind="card"] .card-edit-controls {
     background: #9b2c2c;
     border-color: #fc8181;
 }
-.card-ctrl-btn.ctrl-collapse {
+.card-ctrl-btn.ctrl-collapse,
+.card-ctrl-btn.ctrl-width {
     width: 18px !important;
     min-width: 18px !important;
     max-width: 18px !important;

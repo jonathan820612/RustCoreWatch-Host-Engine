@@ -43,6 +43,7 @@ mod network;
 mod network_test;
 mod night_light;
 mod obs_ws;
+mod opnsense;
 mod pdh;
 mod phone_link;
 mod plugins;
@@ -4599,6 +4600,20 @@ async fn truenas_action(
 }
 
 #[tauri::command]
+async fn opnsense_action(
+    mgr: State<'_, Arc<homelab::HomelabManager>>,
+    action: opnsense::OpnSenseAction,
+) -> Result<opnsense::OpnSenseResponse, String> {
+    let mgr = mgr.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = mgr.server_connection(action.node_id(), "opnsense", 443, "OPNsense")?;
+        opnsense::execute(&conn, action)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn home_assistant_action(
     mgr: State<'_, Arc<homelab::HomelabManager>>,
     rules: State<'_, Arc<home_assistant::HaRuleStore>>,
@@ -6338,9 +6353,10 @@ fn acquire_single_instance(handoff: bool) -> Option<SingleInstanceGuard> {
     None
 }
 
-fn build_webview2_memory_args(low_memory: bool) -> String {
-    // Tier 1 (always on, zero UI tradeoff): strip unused Edge/Chromium subsystems, cap renderer
-    // and disk/media cache sizes (UI assets are embedded in-binary), and disable metrics/crashpad disk churn.
+fn build_webview2_memory_args(disable_gpu: bool) -> String {
+    // Standard always-on WebView2 memory profile: strip unused Edge/Chromium subsystems,
+    // cap disk/media caches (UI assets are embedded), share renderer site processes, and
+    // optimize V8 heap for size while keeping GPU compositing enabled for smooth UI.
     let mut flags = String::from(
         "--disable-features=msSmartScreenProtection,msWebOOUI,msEdgeReadingView,Translate,MediaRouter \
          --disable-gpu-shader-disk-cache \
@@ -6351,6 +6367,8 @@ fn build_webview2_memory_args(low_memory: bool) -> String {
          --disable-metrics-reporting \
          --disable-domain-reliability \
          --renderer-process-limit=1 \
+         --process-per-site \
+         --js-flags=\"--max-old-space-size=192 --optimize-for-size\" \
          --disable-background-networking \
          --no-pings \
          --disable-extensions \
@@ -6358,31 +6376,22 @@ fn build_webview2_memory_args(low_memory: bool) -> String {
          --disable-sync \
          --disable-spell-checking",
     );
-    // Tier 2 (Settings -> General -> Low-Memory Mode, or --low-memory CLI flag):
-    // disables Chromium's dedicated GPU compositor process and caps V8 heap (~180-260 MB RAM saved).
-    if low_memory {
+    // Optional troubleshooting fallback (--disable-gpu / legacy --low-memory CLI flag).
+    if disable_gpu {
         flags.push_str(
             " --disable-gpu \
-              --disable-gpu-compositing \
-              --process-per-site \
-              --js-flags=\"--max-old-space-size=128 --optimize-for-size\"",
+              --disable-gpu-compositing",
         );
     }
     flags
 }
 
 fn configure_webview2_memory_args(
-    isolated_session: bool,
+    _isolated_session: bool,
     session_tag: &str,
-    force_low_memory: bool,
+    force_disable_gpu: bool,
 ) -> bool {
-    let low_memory = force_low_memory
-        || (!isolated_session
-            && std::env::var_os("LOCALAPPDATA")
-                .map(|root| std::path::PathBuf::from(root).join("com.corewatch.rust.dashboard"))
-                .is_some_and(|dir| preferences::read_low_memory_mode(&dir)));
-
-    let flags = build_webview2_memory_args(low_memory);
+    let flags = build_webview2_memory_args(force_disable_gpu);
     let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
     let merged = if existing.trim().is_empty() {
         flags
@@ -6394,16 +6403,16 @@ fn configure_webview2_memory_args(
         std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
         // Isolate smoke/benchmark WebView2 user-data folders so tests never collide (HRESULT 0x800700AA)
         // with a live RustCoreWatch instance running different browser flags on the same machine.
-        if isolated_session && std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
-            let folder = std::env::temp_dir().join(if low_memory {
-                format!("RustCoreWatch-{session_tag}-lowmem")
+        if _isolated_session && std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
+            let folder = std::env::temp_dir().join(if force_disable_gpu {
+                format!("RustCoreWatch-{session_tag}-nogpu")
             } else {
                 format!("RustCoreWatch-{session_tag}")
             });
             std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", folder);
         }
     }
-    low_memory
+    force_disable_gpu
 }
 
 fn main() {
@@ -6488,7 +6497,9 @@ fn main() {
         .iter()
         .any(|a| a == "--elevated" || a == "--no-auto-elevate");
     let autostart = all_args.iter().any(|a| a == "--autostart");
-    let force_low_memory = all_args.iter().any(|a| a == "--low-memory");
+    let force_low_memory = all_args
+        .iter()
+        .any(|a| a == "--disable-gpu" || a == "--low-memory");
 
     // If user enabled "Start as Administrator", elevate cleanly before mutex & WebView2 startup.
     // Declining UAC gracefully falls through and launches in Standard User mode without looping.
@@ -6687,6 +6698,7 @@ fn main() {
             homelab_action,
             proxmox_action,
             truenas_action,
+            opnsense_action,
             home_assistant_action,
             creator_studio_action,
             obs_action,
@@ -6863,6 +6875,11 @@ fn main() {
                     api.prevent_close();
                     initiate_app_exit(app_handle);
                 }
+            }
+            if let WindowEvent::Focused(focused) = event
+                && let Some(wv) = window.app_handle().get_webview_window("main")
+            {
+                webview_mem::set_memory_usage_target(&wv, !focused);
             }
             if matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
                 let bg_active = !state.smoke_test
@@ -7159,19 +7176,19 @@ mod tests {
     fn webview2_memory_args_include_tier1_and_conditional_low_memory_flags() {
         let normal = build_webview2_memory_args(false);
         assert!(normal.contains("--renderer-process-limit=1"));
+        assert!(normal.contains("--process-per-site"));
+        assert!(normal.contains("--js-flags=\"--max-old-space-size=192 --optimize-for-size\""));
         assert!(normal.contains("--disable-extensions"));
         assert!(normal.contains("--disable-spell-checking"));
         assert!(!normal.contains("--disable-gpu "));
-        assert!(!normal.contains("--js-flags="));
 
-        let low = build_webview2_memory_args(true);
-        assert!(low.contains("--disable-gpu"));
-        assert!(low.contains("--disable-gpu-compositing"));
-        assert!(low.contains("--disk-cache-size=1048576"));
-        assert!(low.contains("--media-cache-size=1048576"));
-        assert!(low.contains("--process-per-site"));
-        assert!(low.contains("--js-flags=\"--max-old-space-size=128 --optimize-for-size\""));
-        assert!(!low.contains("--disable-software-rasterizer"));
+        let no_gpu = build_webview2_memory_args(true);
+        assert!(no_gpu.contains("--disable-gpu"));
+        assert!(no_gpu.contains("--disable-gpu-compositing"));
+        assert!(no_gpu.contains("--disk-cache-size=1048576"));
+        assert!(no_gpu.contains("--media-cache-size=1048576"));
+        assert!(no_gpu.contains("--process-per-site"));
+        assert!(!no_gpu.contains("--disable-software-rasterizer"));
     }
 
     #[test]

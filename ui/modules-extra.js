@@ -2190,9 +2190,7 @@ function createExtraModules(invoke) {
                 byId("jira-rows")?.replaceChildren();
             } else if (viewName === "appstore") {
                 byId("appstore-search-rows")?.replaceChildren();
-                if (document.documentElement.dataset.lowMemory === "on") {
-                    byId("appstore-catalog-grid")?.replaceChildren();
-                }
+                byId("appstore-catalog-grid")?.replaceChildren();
             }
         }
     };
