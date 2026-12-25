@@ -129,7 +129,11 @@ Build a tailored `Setup.exe` containing only the modules, presets, companion too
 
 ### Option 2 — Full Release / Verification Pipeline
 ```powershell
-# All-in-one Anti-Cheat Audit + Clippy + Unit Tests + Release .exe + Portable .zip + Defender Audit
+# Full build: Anti-Cheat Audit + Clippy + Unit Tests + Release .exe + Portable .zip + Setup.exe Installer + Defender Audit
+# (Requires Inno Setup 6 — outputs to dist\dev\)
+.\build\Build-Beta.ps1
+
+# Same full build & audits, but skips creating Setup.exe (use if you only want the Portable .zip/.exe or don't have Inno Setup 6)
 .\build\Build-Beta.ps1 -SkipInstaller
 ```
 
