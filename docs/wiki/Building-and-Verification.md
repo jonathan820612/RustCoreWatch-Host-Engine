@@ -4,11 +4,30 @@ This guide covers building **RustCoreWatch** from source, running automated qual
 
 ---
 
-## Prerequisites
+## Prerequisites (First-Time Setup)
 
-- **Windows 10 / 11 (x64)** with Microsoft Edge WebView2 Evergreen Runtime (preinstalled on Windows 11)
-- **Rust MSVC toolchain** (`rustup`) + **Visual Studio C++ Build Tools** (*Desktop development with C++*)
-- *Optional:* **PawnIO signed driver** (`winget install namazso.PawnIO`) for Ryzen/Intel CPU die temperatures and SMBus DRAM RGB control (requires Administrator)
+If this is your first time building a Rust + Windows app from source, install these tools once (open **PowerShell** or **Terminal**):
+
+1. **Windows 10 / 11 (64-bit)** with Microsoft Edge WebView2 Runtime *(already preinstalled on Windows 11)*.
+2. **Git** *(to download and update the source code)*:
+   ```powershell
+   winget install Git.Git
+   ```
+3. **Visual Studio C++ Build Tools** *(gives Rust the Windows `link.exe` linker and Windows SDK)*:
+   ```powershell
+   winget install Microsoft.VisualStudio.2022.BuildTools
+   ```
+   When the Visual Studio Installer opens, check **"Desktop development with C++"** and click **Install**.
+4. **Rust Toolchain (`rustup`)**:
+   ```powershell
+   winget install Rustlang.Rustup
+   ```
+5. **Inno Setup 6** *(required to package the `Setup.exe` installer)*:
+   ```powershell
+   winget install JRSoftware.InnoSetup
+   ```
+6. **Restart your terminal** *(or reboot once)* after installing so `git`, `cargo`, and `ISCC.exe` are on your `PATH`.
+7. *Optional:* **PawnIO signed driver** (`winget install namazso.PawnIO`) for Ryzen/Intel CPU die temperatures and SMBus DRAM RGB control (requires running RustCoreWatch as Administrator).
 
 ---
 
@@ -50,15 +69,51 @@ Add `-UpdateWinGet` to sync `manifests/winget/` from the signed installer and ch
 
 ## Interactive Custom Installer Builder (`Launch-CustomBuilder.cmd`)
 
-Want to package a tailored `Setup.exe` with only the modules and defaults you want? Double-click **`build\Launch-CustomBuilder.cmd`** (or run `build\Build-CustomInstaller.ps1`) to open the self-contained dark WPF builder:
+If you want to build your own customized **`Setup.exe`** installer—picking only the exact modules, presets, companion tools, and launch defaults you want—follow these steps:
 
-- **Visual Module Picker**: Pick and choose from all **33 catalog modules** grouped by category, with live search and per-group **All / None** toggles.
-- **1-Click Presets & `RCW1-` Stack Codes**: Apply *Core Only*, *Home & Essentials*, *Gamer & RGB*, *Creator & Streamer*, *Developer*, *IT / Homelab*, or *Full Suite*, and **Import / Copy** `RCW1-...` Stack Codes compatible with the in-app Module Hub.
-- **Installer Mode**:
-  - **Baked (Include Selected Only)**: Generates a custom Inno Setup script containing only your chosen modules.
-  - **Custom Preset (Keep All Optional)**: Pre-selects your chosen modules by default while keeping every module toggleable in Setup.
-- **Companion Tools & Defaults**: Toggle `corewatch-agent.exe`, Legacy Sensor Helper, PawnIO driver assets, default **Administrator Mode**, and optional Portable `.zip`.
-- **Self-Contained Live Build**: Always runs a fresh `cargo build --release --locked` and `ISCC.exe` silently with live output streamed into the builder log box, outputting `dist\custom\RustCoreWatch-<version>-<Tag>-Setup.exe` and `SHA256SUMS.txt`.
+### Step 1: Get the Source Code
+Clone the repository (or click **Code → Download ZIP** on GitHub and extract it):
+```powershell
+git clone https://github.com/jonathan820612/RustCoreWatch-Host-Engine.git
+cd RustCoreWatch-Host-Engine
+```
+
+### Step 2: Open the Interactive Builder
+1. Open the **`build\`** folder inside `RustCoreWatch-Host-Engine`.
+2. **Double-click `Launch-CustomBuilder.cmd`** *(or run `.\build\Launch-CustomBuilder.cmd` from PowerShell)*.
+   > Why `.cmd` instead of `.ps1`? On Windows, double-clicking a `.ps1` file opens Notepad by default. `Launch-CustomBuilder.cmd` simply launches `Build-CustomInstaller.ps1` cleanly in hidden GUI mode with no extra console window.
+3. Check the bottom-left status bar of the builder window: it should show `Inno Setup 6: ...\ISCC.exe`.
+
+### Step 3: Pick Your Modules
+Choose what goes into your build using any combination of:
+- **Presets bar (top):** 1-click starting points (*Core Only*, *Home & Essentials*, *Gamer & RGB*, *Creator & Streamer*, *Developer*, *IT / Homelab*, or *Full Suite*).
+- **Module checkboxes:** Check/uncheck any of the **33 modules**, use the **Search Modules** bar to filter by name, or click **All / None** on any category card.
+- **Stack Code (`RCW1-...`):** Paste a Stack Code exported from RustCoreWatch's in-app **Module Hub** and click **Import**, or click **Copy** to share your selection.
+
+### Step 4: Choose Installer & Build Options (Right Panel)
+- **Installer Mode:**
+  - **Baked (Include Selected Only):** Your generated `Setup.exe` will *only* list and install the modules you checked.
+  - **Custom Preset (Keep All Optional):** Pre-selects your chosen modules by default in Setup while still letting anyone toggle other modules during installation.
+- **Output Tag / Name Suffix:** Names your output file (e.g. `Homelab` produces `RustCoreWatch-<version>-Homelab-Setup.exe`).
+- **Companion Tools & Drivers:**
+  - *Include `corewatch-agent.exe`* — bundles the headless LAN/homelab agent.
+  - *Include Legacy Sensor Helper* — only needed if you separately staged `target\release\sensors`.
+  - *Include PawnIO driver assets* — keep checked (default) for CPU die temps & SMBus RAM RGB.
+- **Install Launch Defaults:** Check *Default to Administrator Mode* if you want Setup to pre-select Admin launch.
+- **Build Options:** Check *Also create Portable `.zip`* if you want a zip alongside the installer.
+
+### Step 5: Build & Find Your Output
+1. Click **Build Custom Installer**.
+2. Watch progress live in the bottom log box *(first build takes ~2–5 minutes while Rust compiles dependencies; later builds are much faster)*.
+3. When the **"Custom installer created!"** popup appears, click **Open Output Folder** (or open `dist\custom\`):
+   - `dist\custom\RustCoreWatch-<version>-<Tag>-Setup.exe` — your custom Windows installer
+   - `dist\custom\RustCoreWatch-<version>-<Tag>-Portable.zip` — *(if checked)*
+   - `dist\custom\SHA256SUMS.txt` — SHA-256 verification checksums
+
+### Troubleshooting First-Time Builds
+- **`Inno Setup 6 not found` (orange text at bottom-left):** Run `winget install JRSoftware.InnoSetup`, then reopen `Launch-CustomBuilder.cmd`.
+- **`linker 'link.exe' not found` during `cargo build`:** Open **Visual Studio Installer**, modify **Build Tools**, and make sure **"Desktop development with C++"** is checked.
+- **`cargo` is not recognized:** Close and reopen your terminal (or restart Windows once) after installing `Rustlang.Rustup`.
 
 ---
 

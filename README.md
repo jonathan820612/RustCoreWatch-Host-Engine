@@ -115,18 +115,26 @@ Every module in RustCoreWatch has a dedicated guide in the **[Official Wiki](htt
 
 ---
 
-## Building from Source & Project Links
+## Building from Source & Custom Installer Builder
 
+**First-time prerequisites (install once on Windows 10/11):**
+`winget install Git.Git` · `winget install Rustlang.Rustup` · `winget install Microsoft.VisualStudio.2022.BuildTools` *(check **Desktop development with C++**)* · `winget install JRSoftware.InnoSetup` *(for `Setup.exe`)*
+
+### Option 1 — Interactive Custom Installer Builder (Recommended)
+Build a tailored `Setup.exe` containing only the modules, presets, companion tools, and defaults you want:
+1. **Clone or Download** this repository (`git clone https://github.com/jonathan820612/RustCoreWatch-Host-Engine.git` or **Code → Download ZIP**).
+2. Open the `build\` folder and **double-click [`Launch-CustomBuilder.cmd`](build/Launch-CustomBuilder.cmd)** *(or run `.\build\Launch-CustomBuilder.cmd`)*.
+3. Pick your **Presets**, individual **Modules**, or paste an **`RCW1-` Stack Code**, choose **Baked** vs. **Custom Preset**, and click **Build Custom Installer**.
+4. Find your finished `RustCoreWatch-<version>-<Tag>-Setup.exe` and `SHA256SUMS.txt` in `dist\custom\`.
+
+### Option 2 — Full Release / Verification Pipeline
 ```powershell
-# All-in-one Clippy + Unit Tests + Release .exe + Portable .zip + Defender Audit
+# All-in-one Anti-Cheat Audit + Clippy + Unit Tests + Release .exe + Portable .zip + Defender Audit
 .\build\Build-Beta.ps1 -SkipInstaller
-
-# Interactive Custom Installer Builder (pick & choose modules, presets, RCW1 Stack Codes & defaults)
-.\build\Launch-CustomBuilder.cmd
 ```
 
+- **[Step-by-Step Building, Signing & Verification Guide](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Building-and-Verification)** — Full first-time walkthrough, troubleshooting, CLI flags & SHA-256 verification
 - **[Wiki Home](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki)** — Full module-by-module documentation (`docs/wiki/`)
-- **[Building, Signing & Verification](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Building-and-Verification)** — Prerequisites, manual `cargo` commands, CLI flags & SHA-256 verification
 - **[Plugin SDK Guide](docs/PLUGIN-SDK.md)** — Build custom PowerShell, Python, Node, or auto-compiled Rust `.rs` plugins
 - **[Roadmap](ROADMAP.md)** · **[Security Policy](SECURITY.md)** · **[Privacy Policy](PRIVACY.md)** · **[Windows CI](https://github.com/jonathan820612/CoreWatch-Host-Engine/actions/workflows/windows.yml)**
 
