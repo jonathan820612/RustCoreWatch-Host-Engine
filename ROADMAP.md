@@ -82,6 +82,13 @@ For all shipped features and past changelogs, see **[Release Notes](https://gith
   - Clean toggleable `hosts` file editor (with automatic backup) and User/System `PATH` inspector that highlights missing or duplicate directories.
 - [ ] **📊 Pro Processes Workbench (Process Lasso–Inspired)**
   - Collapsible top telemetry strip (**CPU / GPU / RAM** live timeline graph + per-core/CCD utilization bars), **`All Processes` / `Active Processes`** filter tabs, compact dense table with real process icons + **Priority / Affinity / I/O Priority / Threads / Status** columns + right-click persistent rules (respecting **Anti-Cheat Safe Mode**), and a live bottom summary bar.
+- [ ] **💿 Disk Partitioner Pro Upgrades**
+  - **Pending Operations Queue & Visual Preview**: Queue multi-step partition edits (*Shrink*, *Create*, *Format*, *Set Letter*) with a live disk-bar layout preview, **Undo / Discard All**, and single-confirmation **Apply All** execution.
+  - **Interactive Resize Slider & 1-Click Split Partition Wizard**: Visual min/max resize slider backed by `Get-PartitionSupportedSize` (showing used floor, new size, and freed space) plus a single-dialog shrink-and-create **Split Partition** workflow.
+  - **Lossless MBR → GPT Pre-Flight & Converter (`mbr2gpt`)**: Run `mbr2gpt /validate` with a pass/fail readiness checklist before lossless conversion for UEFI / Secure Boot / Resizable BAR.
+  - **Partition Table Backup & Layout Snapshot**: Export and compare disk GUID/signature, partition offsets, sizes, types, and labels as `.json` receipts before making destructive edits.
+  - **Volume Health (`Repair-Volume`), 4K Alignment & Disk Map Jump**: Read-only online filesystem scan & spot-fix, SSD `Offset % 4096 == 0` alignment indicator, SMART health/temperature header badge, and 1-click jump into **Disk Map**.
+  - **BitLocker Awareness & Virtual Disk (`.vhdx`) Mounting**: Clear 🔒 BitLocker encryption badges on encrypted volumes plus **Create / Mount / Detach `.vhdx`** virtual disks.
 
 ---
 
