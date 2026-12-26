@@ -1599,6 +1599,27 @@
         </div>
         <p id="snapshots-status" class="mod-status" role="status">Capture lightweight native Rust snapshots of apps, startup, services, hosts, network, and signed drivers.</p>
         <div class="mod-scroll">
+            <div id="snap-auto-bar" class="mod-toolbar" style="margin-bottom:8px;">
+                <label class="settings-check"><input id="snap-auto-enabled" type="checkbox"> ⏱️ Auto-Snapshot</label>
+                <label>Frequency
+                    <select id="snap-auto-interval" class="tab-sort-select">
+                        <option value="6">Every 6 hours</option>
+                        <option value="12">Every 12 hours</option>
+                        <option value="24" selected>Daily (24h)</option>
+                        <option value="72">Every 3 days</option>
+                        <option value="168">Weekly (7 days)</option>
+                    </select>
+                </label>
+                <label>Keep
+                    <select id="snap-auto-keep" class="tab-sort-select">
+                        <option value="5">5</option>
+                        <option value="10" selected>10</option>
+                        <option value="20">20</option>
+                        <option value="30">30</option>
+                    </select>
+                </label>
+                <span id="snap-auto-status" class="diag-pill diag-neutral">Off</span>
+            </div>
             <div class="mod-table-wrap">
                 <table class="mod-table"><thead><tr><th>Label</th><th>Captured</th><th>Contents</th><th>Actions</th></tr></thead><tbody id="snapshots-rows"></tbody></table>
             </div>
@@ -1613,7 +1634,7 @@
                 <summary>📄 Raw Diff Text (Exportable Markdown)</summary>
                 <pre id="snap-diff-output" class="mod-pre" style="margin-top:6px;">Select two snapshots (or a snapshot vs. Current Live System) and click Compare Diff.</pre>
             </details>
-            <div class="mod-card" style="margin-top:10px;">
+            <div class="mod-card snap-timeline-wrap" style="margin-top:10px;">
                 <div class="mod-card-head">
                     <strong>🕒 System Change Timeline (&ldquo;What Changed?&rdquo;)</strong>
                     <div class="panel-actions">
@@ -1638,7 +1659,7 @@
                     <button type="button" class="mod-filter-pill" data-tl-cat="capture">Perf Captures</button>
                 </div>
                 <p id="snap-timeline-summary" class="mod-card-sub">Correlates Windows Updates, drivers, app installs, snapshot diffs, UltimaDiagX crashes &amp; Gaming Captures.</p>
-                <div id="snap-timeline-list" class="mod-grid" style="margin-top:6px;max-height:340px;overflow-y:auto;"></div>
+                <div id="snap-timeline-list" class="snap-timeline-grid" style="margin-top:6px;"></div>
             </div>
         </div>
     </section>
@@ -1777,6 +1798,27 @@
         </div>
         <p id="docker-status" class="mod-status" role="status">Ready.</p>
         <div class="mod-scroll">
+            <div id="snap-auto-bar" class="mod-toolbar" style="margin-bottom:8px;">
+                <label class="settings-check"><input id="snap-auto-enabled" type="checkbox"> ⏱️ Auto-Snapshot</label>
+                <label>Frequency
+                    <select id="snap-auto-interval" class="tab-sort-select">
+                        <option value="6">Every 6 hours</option>
+                        <option value="12">Every 12 hours</option>
+                        <option value="24" selected>Daily (24h)</option>
+                        <option value="72">Every 3 days</option>
+                        <option value="168">Weekly (7 days)</option>
+                    </select>
+                </label>
+                <label>Keep
+                    <select id="snap-auto-keep" class="tab-sort-select">
+                        <option value="5">5</option>
+                        <option value="10" selected>10</option>
+                        <option value="20">20</option>
+                        <option value="30">30</option>
+                    </select>
+                </label>
+                <span id="snap-auto-status" class="diag-pill diag-neutral">Off</span>
+            </div>
             <div class="mod-table-wrap">
                 <table class="mod-table"><thead><tr><th>Container</th><th>Image</th><th>State</th><th>Ports</th><th>Actions</th></tr></thead><tbody id="docker-containers-rows"></tbody></table>
             </div>
@@ -2713,6 +2755,27 @@
         <p id="wsl-status" class="mod-status" role="status">Ready.</p>
         <div id="wsl-kpi" class="mod-kpi-strip"></div>
         <div class="mod-scroll">
+            <div id="snap-auto-bar" class="mod-toolbar" style="margin-bottom:8px;">
+                <label class="settings-check"><input id="snap-auto-enabled" type="checkbox"> ⏱️ Auto-Snapshot</label>
+                <label>Frequency
+                    <select id="snap-auto-interval" class="tab-sort-select">
+                        <option value="6">Every 6 hours</option>
+                        <option value="12">Every 12 hours</option>
+                        <option value="24" selected>Daily (24h)</option>
+                        <option value="72">Every 3 days</option>
+                        <option value="168">Weekly (7 days)</option>
+                    </select>
+                </label>
+                <label>Keep
+                    <select id="snap-auto-keep" class="tab-sort-select">
+                        <option value="5">5</option>
+                        <option value="10" selected>10</option>
+                        <option value="20">20</option>
+                        <option value="30">30</option>
+                    </select>
+                </label>
+                <span id="snap-auto-status" class="diag-pill diag-neutral">Off</span>
+            </div>
             <div class="mod-table-wrap">
                 <table class="mod-table"><thead><tr><th>Distribution</th><th>State</th><th>Version</th><th>Disk (VHDX)</th><th>Actions</th></tr></thead><tbody id="wsl-rows"></tbody></table>
             </div>
@@ -2825,6 +2888,27 @@
             </div>
         </div>
         <div class="mod-scroll">
+            <div id="snap-auto-bar" class="mod-toolbar" style="margin-bottom:8px;">
+                <label class="settings-check"><input id="snap-auto-enabled" type="checkbox"> ⏱️ Auto-Snapshot</label>
+                <label>Frequency
+                    <select id="snap-auto-interval" class="tab-sort-select">
+                        <option value="6">Every 6 hours</option>
+                        <option value="12">Every 12 hours</option>
+                        <option value="24" selected>Daily (24h)</option>
+                        <option value="72">Every 3 days</option>
+                        <option value="168">Weekly (7 days)</option>
+                    </select>
+                </label>
+                <label>Keep
+                    <select id="snap-auto-keep" class="tab-sort-select">
+                        <option value="5">5</option>
+                        <option value="10" selected>10</option>
+                        <option value="20">20</option>
+                        <option value="30">30</option>
+                    </select>
+                </label>
+                <span id="snap-auto-status" class="diag-pill diag-neutral">Off</span>
+            </div>
             <div class="mod-table-wrap">
                 <table class="mod-table" id="devices-table"><thead><tr><th data-sort="name">Device Name</th><th data-sort="class">Class</th><th data-sort="manufacturer">Vendor</th><th data-sort="version">Version</th><th data-sort="date">Driver Date</th><th data-sort="status">Status</th><th>Actions</th></tr></thead><tbody id="devices-rows"></tbody></table>
             </div>

@@ -2,7 +2,25 @@
 
 ---
 
-## RustCoreWatch `v2.4.0-beta.5` *(Latest Release)*
+## RustCoreWatch `v2.4.0-beta.6` *(Latest Release)*
+
+- **🕸️ CoreWatch LAN Mesh Remote Shutdown & Timed Shutdown (`src/lan_mesh.rs`, `src/main.rs`, `ui/modules-hub.js`)**:
+  - Added **⏻ Shutdown** (immediate 5s graceful Windows shutdown) and **⏱️ Timed Shutdown** (specify a delay of `1–1440` minutes) directly on paired LAN Mesh peer cards.
+  - Enforces the peer's **Workspace** permission (`allow_workspace` / `403 Forbidden`), logs every request and denial in the **LAN Mesh Audit Log**, and raises an alert on the target PC.
+- **📸 Snapshots & Diff — Auto-Snapshot Schedule & Timeline Layout (`src/snapshots.rs`, `ui/index.html`, `ui/modules-hub.css`)**:
+  - Added a persisted **⏱️ Auto-Snapshot** schedule right inside **Snapshots & Diff** (*Every 6h / 12h / Daily / Every 3 days / Weekly*, retention of *5 / 10 / 20 / 30* auto-snapshots without touching manual snapshots).
+  - Removed per-card and nested scrollbars from the **System Change Timeline** so all cards expand naturally with wrapped correlation badges and only the main window scrolls.
+- **🕹️ Input & HID Lab — Controller Recognition & Live PlayStation Battery (`src/input_lab.rs`, `src/gamepad.rs`, `ui/gamepad-lab.js`)**:
+  - Fixed a `ReferenceError` in `buildUnifiedControllers()` that prevented PlayStation / Raw HID controllers from appearing.
+  - Added live **DualShock 4** (including Bluetooth `HidD_GetFeature` `0x02` extended report activation) and **DualSense / DualSense Edge** battery percentage + charging state parsing.
+- **📡 Bluetooth Devices — Live Battery Refresh on All Cards (`src/battery.rs`, `src/gamepad.rs`, `ui/gamepad-lab.js`)**:
+  - Added `bluetooth_peripherals_fresh()` so **↻ Refresh** always reads live Windows PnP battery levels, expanded PnP matching to `HID\{00001124...` / `HID\BTHLE...`, added 30s auto-refresh while the tab is open, and ensured every Bluetooth device card displays a battery status row.
+- **📚 Beginner-Friendly Build & Custom Installer Documentation (`README.md`, `docs/wiki/Building-and-Verification.md`)**:
+  - Added step-by-step first-time setup instructions (`winget` prerequisites, `Launch-CustomBuilder.cmd` walkthrough, troubleshooting) and clarified `Build-Beta.ps1` with and without `-SkipInstaller`.
+
+---
+
+## RustCoreWatch `v2.4.0-beta.5`
 
 - **🛠️ Interactive Custom Installer Builder (`build\Launch-CustomBuilder.cmd`)**:
   - Added a self-contained dark WPF GUI (`build\Build-CustomInstaller.ps1`) to pick and choose from all 33 catalog modules, apply 1-click role presets, import/export **`RCW1-` Stack Codes**, choose **Baked (Selected Only)** vs. **Custom Preset (All Optional)** mode, toggle companion tools (`corewatch-agent.exe`, Sensor Helper, PawnIO) and default Administrator launch, and stream live `cargo` + `ISCC.exe` build logs directly in the builder window (no second console window, always builds fresh binaries).

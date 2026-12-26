@@ -297,6 +297,11 @@ pub enum LanMeshAction {
     LockPeer {
         node_id: String,
     },
+    ShutdownPeer {
+        node_id: String,
+        #[serde(default)]
+        delay_minutes: u32,
+    },
     PullDiagx {
         node_id: String,
     },
@@ -322,6 +327,9 @@ pub trait MeshHostCallbacks: Send + Sync {
     fn on_file_received(&self, peer_name: &str, saved_path: &Path);
     fn on_chat_received(&self, _peer_name: &str, _text: &str) {}
     fn on_lock_requested(&self, _peer_name: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn on_shutdown_requested(&self, _peer_name: &str, _delay_seconds: u32) -> Result<(), String> {
         Ok(())
     }
 }
@@ -777,6 +785,10 @@ impl LanMeshEngine {
                 "Cleared LAN Mesh messenger history.".into()
             }
             LanMeshAction::LockPeer { node_id } => self.lock_peer(&node_id)?,
+            LanMeshAction::ShutdownPeer {
+                node_id,
+                delay_minutes,
+            } => self.shutdown_peer(&node_id, delay_minutes)?,
             LanMeshAction::PullDiagx { node_id } => self.pull_remote_diagx(&node_id)?,
             LanMeshAction::SyncRoom {
                 node_id,
@@ -1167,6 +1179,44 @@ impl LanMeshEngine {
             false,
         );
         Ok(format!("Locked '{}' workstation.", peer.name))
+    }
+
+    fn shutdown_peer(&self, node_id: &str, delay_minutes: u32) -> Result<String, String> {
+        let (my_id, peer) = self.peer_with_id(node_id)?;
+        let key = peer_key(&peer)?;
+        let mins = delay_minutes.min(1440);
+        let delay_secs = if mins == 0 { 5 } else { mins * 60 };
+        let body = serde_json::json!({ "delaySeconds": delay_secs }).to_string();
+        let (status, resp) = signed_peer_request(
+            &peer.host,
+            peer.port,
+            "POST",
+            "/mesh/shutdown",
+            &my_id,
+            &key,
+            body.as_bytes(),
+        )?;
+        if status >= 400 {
+            return Err(format!(
+                "Remote shutdown rejected by '{}' (HTTP {status}): {}",
+                peer.name,
+                String::from_utf8_lossy(&resp)
+            ));
+        }
+        let summary = if mins == 0 {
+            "Sent 5s graceful shutdown request".to_owned()
+        } else {
+            format!("Scheduled shutdown in {mins} minute(s)")
+        };
+        self.record_audit(&peer.name, "Remote Shutdown", &summary, true, false);
+        Ok(if mins == 0 {
+            format!(
+                "Sent shutdown request to '{}' (5s graceful shutdown).",
+                peer.name
+            )
+        } else {
+            format!("Scheduled shutdown on '{}' in {mins} minute(s).", peer.name)
+        })
     }
 
     fn pull_remote_diagx(&self, node_id: &str) -> Result<String, String> {
@@ -1607,6 +1657,51 @@ impl LanMeshEngine {
                     }
                     Err(e) => {
                         self.record_audit(&peer.name, "Remote Lock", &e, false, true);
+                        write_http(&mut stream, "500 Internal Server Error", e.as_bytes());
+                    }
+                }
+            }
+            ("POST", "/mesh/shutdown") => {
+                if !peer.allow_workspace {
+                    self.record_audit(
+                        &peer.name,
+                        "Remote Shutdown",
+                        "Denied (Workspace permission off)",
+                        false,
+                        true,
+                    );
+                    write_http(
+                        &mut stream,
+                        "403 Forbidden",
+                        b"Workspace permission disabled on peer.",
+                    );
+                    return;
+                }
+                #[derive(Deserialize, Default)]
+                #[serde(rename_all = "camelCase")]
+                struct ShutdownReq {
+                    delay_seconds: Option<u32>,
+                }
+                let delay_secs = serde_json::from_slice::<ShutdownReq>(&body)
+                    .ok()
+                    .and_then(|r| r.delay_seconds)
+                    .unwrap_or(5)
+                    .clamp(5, 86_400);
+                match self.callbacks.on_shutdown_requested(&peer.name, delay_secs) {
+                    Ok(()) => {
+                        let msg = if delay_secs >= 60 {
+                            format!(
+                                "Shutdown scheduled in {} minute(s) by peer",
+                                delay_secs / 60
+                            )
+                        } else {
+                            format!("Graceful {delay_secs}s shutdown scheduled by peer")
+                        };
+                        self.record_audit(&peer.name, "Remote Shutdown", &msg, true, true);
+                        write_http(&mut stream, "200 OK", b"{\"ok\":true}");
+                    }
+                    Err(e) => {
+                        self.record_audit(&peer.name, "Remote Shutdown", &e, false, true);
                         write_http(&mut stream, "500 Internal Server Error", e.as_bytes());
                     }
                 }
@@ -3143,6 +3238,7 @@ mod tests {
         struct ChatLockCapture {
             chats: Mutex<Vec<(String, String)>>,
             locked: AtomicBool,
+            shutdown_secs: std::sync::atomic::AtomicU32,
         }
         impl MeshHostCallbacks for ChatLockCapture {
             fn local_telemetry(&self) -> PeerTelemetrySnapshot {
@@ -3174,6 +3270,14 @@ mod tests {
                 self.locked.store(true, Ordering::SeqCst);
                 Ok(())
             }
+            fn on_shutdown_requested(
+                &self,
+                _peer_name: &str,
+                delay_seconds: u32,
+            ) -> Result<(), String> {
+                self.shutdown_secs.store(delay_seconds, Ordering::SeqCst);
+                Ok(())
+            }
         }
 
         let dir_a = tempfile::tempdir().unwrap();
@@ -3181,6 +3285,7 @@ mod tests {
         let cap_b = Arc::new(ChatLockCapture {
             chats: Mutex::new(Vec::new()),
             locked: AtomicBool::new(false),
+            shutdown_secs: std::sync::atomic::AtomicU32::new(0),
         });
         let node_a = LanMeshEngine::open_with_ports(
             Some(dir_a.path()),
@@ -3189,6 +3294,7 @@ mod tests {
             Arc::new(ChatLockCapture {
                 chats: Mutex::new(Vec::new()),
                 locked: AtomicBool::new(false),
+                shutdown_secs: std::sync::atomic::AtomicU32::new(0),
             }),
         );
         let node_b = LanMeshEngine::open_with_ports(Some(dir_b.path()), 0, 0, cap_b.clone());
@@ -3228,14 +3334,20 @@ mod tests {
         assert_eq!(node_b.snapshot().chat_messages.len(), 1);
         assert!(!node_b.snapshot().chat_messages[0].outgoing);
 
-        // Remote lock is denied when Workspace permission is off
+        // Remote lock & shutdown are denied when Workspace permission is off
         let denied = node_a.execute(LanMeshAction::LockPeer {
             node_id: state_b.node_id.clone(),
         });
         assert!(denied.is_err());
         assert!(!cap_b.locked.load(Ordering::SeqCst));
+        let denied_sd = node_a.execute(LanMeshAction::ShutdownPeer {
+            node_id: state_b.node_id.clone(),
+            delay_minutes: 0,
+        });
+        assert!(denied_sd.is_err());
+        assert_eq!(cap_b.shutdown_secs.load(Ordering::SeqCst), 0);
 
-        // Remote lock succeeds once Workspace permission is enabled
+        // Remote lock & shutdown succeed once Workspace permission is enabled
         node_b
             .execute(LanMeshAction::UpdatePermissions {
                 node_id: state_a.node_id,
@@ -3246,10 +3358,17 @@ mod tests {
             .unwrap();
         node_a
             .execute(LanMeshAction::LockPeer {
-                node_id: state_b.node_id,
+                node_id: state_b.node_id.clone(),
             })
             .unwrap();
         assert!(cap_b.locked.load(Ordering::SeqCst));
+        node_a
+            .execute(LanMeshAction::ShutdownPeer {
+                node_id: state_b.node_id,
+                delay_minutes: 15,
+            })
+            .unwrap();
+        assert_eq!(cap_b.shutdown_secs.load(Ordering::SeqCst), 900);
 
         node_a.stop();
         node_b.stop();

@@ -565,6 +565,41 @@
 [data-color-scheme="light"] .snap-diff-line.diff-rem { color: #9b2c2c; }
 [data-color-scheme="light"] .snap-diff-line.diff-chg { color: #744210; }
 
+/* System Change Timeline — full-height cards without nested scrollbars */
+#viewSnapshotsPanel .snap-timeline-wrap {
+    overflow: visible;
+    resize: none;
+    flex: 0 0 auto;
+    height: auto;
+}
+.snap-timeline-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 10px;
+    align-items: start;
+}
+.snap-timeline-grid .mod-card {
+    overflow: visible;
+    resize: none;
+    height: auto;
+    min-height: 0;
+    padding: 10px 12px;
+    gap: 6px;
+}
+.snap-timeline-grid .mod-card-head {
+    align-items: flex-start;
+    gap: 8px;
+}
+.snap-timeline-grid .mod-card-head .diag-pill {
+    flex-shrink: 0;
+}
+.snap-timeline-grid .snap-corr-pill {
+    display: inline-block;
+    white-space: normal;
+    line-height: 1.35;
+    margin-top: 2px;
+}
+
 /* File Organizer Known Folder Chips & Jira Issue Inspector */
 .org-folder-chips {
     display: flex;

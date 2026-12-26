@@ -73,6 +73,94 @@ pub struct SnapshotDiff {
     pub total_changes: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AutoSnapshotConfig {
+    pub enabled: bool,
+    pub interval_hours: u32,
+    pub max_keep: usize,
+    pub last_auto_ms: Option<u64>,
+}
+
+impl Default for AutoSnapshotConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_hours: 24,
+            max_keep: 10,
+            last_auto_ms: None,
+        }
+    }
+}
+
+fn auto_config_path(base: Option<&Path>) -> PathBuf {
+    snapshots_dir(base).join("auto-snapshot.json")
+}
+
+pub fn load_auto_config(base: Option<&Path>) -> AutoSnapshotConfig {
+    let path = auto_config_path(base);
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<AutoSnapshotConfig>(&raw).ok())
+        .map(|mut c| {
+            c.interval_hours = c.interval_hours.clamp(1, 720);
+            c.max_keep = c.max_keep.clamp(1, 50);
+            c
+        })
+        .unwrap_or_default()
+}
+
+pub fn save_auto_config(
+    base: Option<&Path>,
+    mut cfg: AutoSnapshotConfig,
+) -> Result<AutoSnapshotConfig, String> {
+    cfg.interval_hours = cfg.interval_hours.clamp(1, 720);
+    cfg.max_keep = cfg.max_keep.clamp(1, 50);
+    if cfg.last_auto_ms.is_none() {
+        cfg.last_auto_ms = load_auto_config(base).last_auto_ms;
+    }
+    let dir = snapshots_dir(base);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    secrets::write_json_atomic(&auto_config_path(base), &cfg);
+    Ok(cfg)
+}
+
+pub fn maybe_run_auto_snapshot(
+    base: Option<&Path>,
+) -> Result<Option<(SnapshotSummary, AutoSnapshotConfig)>, String> {
+    let mut cfg = load_auto_config(base);
+    if !cfg.enabled {
+        return Ok(None);
+    }
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let interval_ms = u64::from(cfg.interval_hours) * 3_600_000;
+    if let Some(last) = cfg.last_auto_ms
+        && now_ms.saturating_sub(last) < interval_ms
+    {
+        return Ok(None);
+    }
+    let label = format!("Auto-Snapshot {}", format_date_ms(now_ms));
+    let (summary, _) = save_snapshot(base, label, false)?;
+    cfg.last_auto_ms = Some(now_ms);
+    let dir = snapshots_dir(base);
+    let _ = fs::create_dir_all(&dir);
+    secrets::write_json_atomic(&auto_config_path(base), &cfg);
+
+    let mut autos: Vec<SnapshotSummary> = list_snapshots(base)
+        .into_iter()
+        .filter(|s| s.label.starts_with("Auto-Snapshot "))
+        .collect();
+    autos.sort_by_key(|s| s.created_ms);
+    while autos.len() > cfg.max_keep {
+        let oldest = autos.remove(0);
+        let _ = delete_snapshot(base, &oldest.id);
+    }
+    Ok(Some((summary, cfg)))
+}
+
 fn snapshots_dir(base: Option<&Path>) -> PathBuf {
     let root = base
         .map(Path::to_path_buf)
@@ -949,5 +1037,27 @@ mod tests {
                 .is_some_and(|c| c.contains("~5h after: NVIDIA Driver 566.14"))
         );
         assert!(summary.contains("1 issue(s) occurred within 72h"));
+    }
+
+    #[test]
+    fn auto_snapshot_config_roundtrips_and_clamps() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = save_auto_config(
+            Some(dir.path()),
+            AutoSnapshotConfig {
+                enabled: true,
+                interval_hours: 0,
+                max_keep: 999,
+                last_auto_ms: Some(1_700_000_000_000),
+            },
+        )
+        .unwrap();
+        assert!(saved.enabled);
+        assert_eq!(saved.interval_hours, 1);
+        assert_eq!(saved.max_keep, 50);
+        let loaded = load_auto_config(Some(dir.path()));
+        assert_eq!(loaded.interval_hours, 1);
+        assert_eq!(loaded.max_keep, 50);
+        assert_eq!(loaded.last_auto_ms, Some(1_700_000_000_000));
     }
 }

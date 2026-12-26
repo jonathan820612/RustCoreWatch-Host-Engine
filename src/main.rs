@@ -4194,6 +4194,39 @@ async fn snapshots_timeline_markdown(
 }
 
 #[tauri::command]
+async fn snapshots_get_auto_config(
+    store: State<'_, Arc<preferences::Store>>,
+) -> Result<snapshots::AutoSnapshotConfig, String> {
+    let dir = store.directory().map(std::path::Path::to_path_buf);
+    tauri::async_runtime::spawn_blocking(move || snapshots::load_auto_config(dir.as_deref()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn snapshots_set_auto_config(
+    store: State<'_, Arc<preferences::Store>>,
+    enabled: bool,
+    interval_hours: u32,
+    max_keep: usize,
+) -> Result<snapshots::AutoSnapshotConfig, String> {
+    let dir = store.directory().map(std::path::Path::to_path_buf);
+    tauri::async_runtime::spawn_blocking(move || {
+        snapshots::save_auto_config(
+            dir.as_deref(),
+            snapshots::AutoSnapshotConfig {
+                enabled,
+                interval_hours,
+                max_keep,
+                last_auto_ms: None,
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn ssh_certs_state() -> Result<ssh_certs::SshCertsState, String> {
     tauri::async_runtime::spawn_blocking(ssh_certs::load_state)
         .await
@@ -4869,6 +4902,35 @@ impl lan_mesh::MeshHostCallbacks for MainMeshHost {
             &format!("🔒 Workstation locked by {peer_name}"),
             "warn",
             "Remote lock executed via paired LAN Mesh peer.",
+        );
+        Ok(())
+    }
+
+    fn on_shutdown_requested(&self, peer_name: &str, delay_seconds: u32) -> Result<(), String> {
+        use std::os::windows::process::CommandExt;
+        let delay_secs = delay_seconds.clamp(5, 86_400);
+        let secs_str = delay_secs.to_string();
+        let comment = format!("RustCoreWatch LAN Mesh shutdown requested by {peer_name}");
+        let status = std::process::Command::new("shutdown.exe")
+            .args(["/s", "/t", &secs_str, "/c", &comment])
+            .creation_flags(0x0800_0000)
+            .status()
+            .map_err(|e| format!("Failed invoking shutdown.exe: {e}"))?;
+        if !status.success() {
+            return Err("shutdown.exe returned non-zero status.".into());
+        }
+        let detail = if delay_secs >= 60 {
+            format!(
+                "Windows shutdown scheduled in {} minute(s) via paired LAN Mesh peer.",
+                delay_secs / 60
+            )
+        } else {
+            format!("Graceful {delay_secs}s Windows shutdown initiated via paired LAN Mesh peer.")
+        };
+        self.alerts.record_external_alert(
+            &format!("⏻ Shutdown scheduled by {peer_name}"),
+            "crit",
+            &detail,
         );
         Ok(())
     }
@@ -6669,6 +6731,8 @@ fn main() {
             snapshots_delete,
             snapshots_timeline,
             snapshots_timeline_markdown,
+            snapshots_get_auto_config,
+            snapshots_set_auto_config,
             ssh_certs_state,
             ssh_certs_action,
             backup_state,
@@ -6905,6 +6969,7 @@ fn main() {
                     Some(app.path().local_data_dir()?.join("CoreWatch")),
                 )
             };
+            let store_dir_for_auto_snapshot = directory.clone();
             let store = Arc::new(preferences::Store::open(directory, legacy_directory));
             if !isolated {
                 if let Some(dir) = store.directory()
@@ -7046,6 +7111,16 @@ fn main() {
             }
             if !state.smoke_test {
                 state.sensors.start();
+                let auto_snap_dir = store_dir_for_auto_snapshot;
+                let _ = std::thread::Builder::new()
+                    .name("corewatch-auto-snapshot".into())
+                    .spawn(move || {
+                        std::thread::sleep(Duration::from_secs(60));
+                        loop {
+                            let _ = snapshots::maybe_run_auto_snapshot(auto_snap_dir.as_deref());
+                            std::thread::sleep(Duration::from_secs(900));
+                        }
+                    });
             }
             if let Some(window) = app.get_webview_window("main") {
                 let mut restored_maximized = false;

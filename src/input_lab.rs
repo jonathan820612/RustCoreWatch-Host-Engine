@@ -208,6 +208,32 @@ pub struct NormalizedHidGamepad {
     pub shell_style: String,
     pub model: String,
     pub has_touchpad: bool,
+    pub battery_percent: Option<u8>,
+    pub battery_charging: bool,
+}
+
+type HidBatteryMap = HashMap<(u16, u16), (u8, bool)>;
+static LIVE_HID_BATTERY: OnceLock<Mutex<HidBatteryMap>> = OnceLock::new();
+
+fn record_hid_battery(vid: u16, pid: u16, pct: u8, charging: bool) {
+    let map = LIVE_HID_BATTERY.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = map.lock() {
+        guard.insert((vid, pid), (pct.min(100), charging));
+    }
+}
+
+pub fn latest_hid_battery(vid: u16, pid: u16) -> Option<(u8, bool)> {
+    let map = LIVE_HID_BATTERY.get()?;
+    map.lock().ok()?.get(&(vid, pid)).copied()
+}
+
+pub fn any_live_sony_battery() -> Option<(u8, bool)> {
+    let map = LIVE_HID_BATTERY.get()?;
+    let guard = map.lock().ok()?;
+    guard
+        .iter()
+        .find(|((vid, _), _)| *vid == 0x054C)
+        .map(|(_, &v)| v)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1698,6 +1724,22 @@ fn decode_normalized_gamepad(
             if (b2 & 0x02) != 0 {
                 mask |= 1 << 17;
             } // Touchpad Click
+            let (battery_percent, battery_charging) = if report.len() > o + 29 {
+                let st = report[o + 29];
+                let charging = (st & 0x10) != 0;
+                let raw = st & 0x0F;
+                let pct = if charging {
+                    (raw.min(10) * 10).min(100)
+                } else {
+                    ((raw + 1).min(10) * 10).min(100)
+                };
+                record_hid_battery(vid, pid, pct, charging);
+                (Some(pct), charging)
+            } else {
+                latest_hid_battery(vid, pid)
+                    .map(|(p, c)| (Some(p), c))
+                    .unwrap_or((None, false))
+            };
             return Some(NormalizedHidGamepad {
                 lx: norm_u8_axis(report[o]),
                 ly: norm_u8_axis(report[o + 1]),
@@ -1709,6 +1751,8 @@ fn decode_normalized_gamepad(
                 shell_style: shell_style.into(),
                 model,
                 has_touchpad,
+                battery_percent,
+                battery_charging,
             });
         }
     }
@@ -1762,6 +1806,9 @@ fn decode_normalized_gamepad(
             if (b2 & 0x02) != 0 {
                 mask |= 1 << 17;
             }
+            let (battery_percent, battery_charging) = latest_hid_battery(vid, pid)
+                .map(|(p, c)| (Some(p), c))
+                .unwrap_or((None, false));
             return Some(NormalizedHidGamepad {
                 lx: norm_u8_axis(report[1]),
                 ly: norm_u8_axis(report[2]),
@@ -1773,6 +1820,8 @@ fn decode_normalized_gamepad(
                 shell_style: shell_style.into(),
                 model,
                 has_touchpad,
+                battery_percent,
+                battery_charging,
             });
         }
         let off = if report.first() == Some(&0x01) && report.len() >= 11 {
@@ -1832,6 +1881,23 @@ fn decode_normalized_gamepad(
             if (b2 & 0x04) != 0 {
                 mask |= 1 << 18;
             } // Mic Mute
+            let (battery_percent, battery_charging) = if report.len() > o + 52 {
+                let st = report[o + 52];
+                let state = (st >> 4) & 0x0F;
+                let raw = st & 0x0F;
+                let charging = matches!(state, 1 | 2);
+                let pct = if state == 2 {
+                    100
+                } else {
+                    (raw.min(10) * 10 + 5).min(100)
+                };
+                record_hid_battery(vid, pid, pct, charging);
+                (Some(pct), charging)
+            } else {
+                latest_hid_battery(vid, pid)
+                    .map(|(p, c)| (Some(p), c))
+                    .unwrap_or((None, false))
+            };
             return Some(NormalizedHidGamepad {
                 lx: norm_u8_axis(report[o]),
                 ly: norm_u8_axis(report[o + 1]),
@@ -1843,6 +1909,8 @@ fn decode_normalized_gamepad(
                 shell_style: shell_style.into(),
                 model,
                 has_touchpad,
+                battery_percent,
+                battery_charging,
             });
         }
     }
@@ -1913,6 +1981,8 @@ fn decode_normalized_gamepad(
         shell_style: shell_style.into(),
         model,
         has_touchpad,
+        battery_percent: None,
+        battery_charging: false,
     })
 }
 

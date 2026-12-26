@@ -427,6 +427,10 @@ function createGamepadLab(invoke) {
                     pressed: (ng.buttonsMask & (1 << i)) !== 0
                 });
             }
+            const batPct = ng.batteryPercent ?? hidMatch?.batteryPercent;
+            const batteryText = batPct != null
+                ? `🔋 ${batPct}%${ng.batteryCharging ? " ⚡" : ""} · ${transport}`
+                : transport;
             const deviceKey = `hid:${rv}:${rp}`;
             list.push({
                 deviceKey,
@@ -442,7 +446,7 @@ function createGamepadLab(invoke) {
                 lt: ng.lt,
                 rt: ng.rt,
                 btns,
-                batteryText: hid?.batteryPercent != null ? `🔋 ${hid.batteryPercent}% · ${transport}` : transport,
+                batteryText,
                 xinputSlot: null,
                 hardwareHz: rh.polling?.currentHz || 0,
                 hardwareAvgMs: rh.polling?.avgMs || 0,
@@ -1479,6 +1483,9 @@ function createGamepadLab(invoke) {
                 fill.style.width = `${Math.max(4, Math.min(100, dev.batteryPercent))}%`;
                 bar.append(fill);
                 card.append(batRow, bar);
+            } else {
+                const isDisc = dev.bluetoothConnected === false || String(dev.status || "").includes("Disconnected");
+                card.append(el("div", "mod-card-sub", isDisc ? "🔋 Battery: — (Disconnected)" : "🔋 Battery: Not reported by device"));
             }
             if (dev.issueDetail) {
                 card.append(el("div", "mod-card-sub", `⚠ ${dev.issueDetail}`));
@@ -1559,15 +1566,29 @@ function createGamepadLab(invoke) {
     }
 
     let gamingDevicesInFlight = false;
-    async function loadGamingDevices() {
+    let gdPollTimer = null;
+    function syncGdPollTimer() {
+        if (gdPollTimer) return;
+        gdPollTimer = setInterval(() => {
+            const panel = byId("viewGamingDevicesPanel");
+            if (!panel || panel.hidden) {
+                clearInterval(gdPollTimer);
+                gdPollTimer = null;
+                return;
+            }
+            void loadGamingDevices(true);
+        }, 30000);
+    }
+    async function loadGamingDevices(silent = false) {
         if (gamingDevicesInFlight) return;
         gamingDevicesInFlight = true;
-        show("gd-status", "Scanning Bluetooth devices, adapters, controllers, earbuds & audio endpoints…");
+        if (!silent) show("gd-status", "Scanning Bluetooth devices, adapters, controllers, earbuds & audio endpoints…");
         try {
             gamingDevicesData = await invoke("gaming_devices_snapshot");
             renderGamingDevices();
+            syncGdPollTimer();
         } catch (err) {
-            show("gd-status", String(err));
+            if (!silent) show("gd-status", String(err));
         } finally {
             gamingDevicesInFlight = false;
         }
@@ -1674,6 +1695,10 @@ function createGamepadLab(invoke) {
         showGamepad(vis) { setGamepadVisible(vis); },
         loadGamingDevices() { return loadGamingDevices(); },
         leaveGamingDevices() {
+            if (gdPollTimer) {
+                clearInterval(gdPollTimer);
+                gdPollTimer = null;
+            }
             gamingDevicesData = null;
             byId("gd-devices-grid")?.replaceChildren();
         }

@@ -35,7 +35,9 @@ CoreWatch LAN Mesh is **strictly opt-in (`OFF` by default)**:
 ### 4. External KVM, Streaming & Remote Launchers
 To keep `RustCoreWatch.exe` 100% free of `SendInput` / remote-control / RAT heuristics (protecting Windows Defender and Anti-Cheat trust), remote input and screen control delegate cleanly to signed external tools:
 - **Red / Green Installed Detection**: Each launcher button highlights **green** when the tool is installed or **red** when missing, with 1-click install available from **App Center → Curated Catalog**:
-  - **`⚡ Wake`**: Sends a **Wake-on-LAN** magic packet to the peer's MAC address.
+  - **`⚡ Wake`**: Sends a **Wake-on-LAN** magic packet to the peer's MAC address (or relays through another online peer via `WakeViaRelay` / OPNsense).
+  - **`🔒 Lock`**: Immediately locks the paired peer's Windows session (`LockWorkStation`, requires **Workspace** permission).
+  - **`⏻ Shutdown` & `⏱️ Timed Shutdown`**: Gracefully shuts down a paired peer (5s immediate or `1–1440` minute scheduled delay, requires **Workspace** permission and logs to the LAN Mesh Audit Log).
   - **`🖥️ RDP`**: Launches Windows Remote Desktop (`mstsc.exe`).
   - **`⌨️ SSH`**: Opens an SSH session in Windows Terminal.
   - **`🖱️ Deskflow`**: Launches **Deskflow / Input Leap** for seamless multi-PC mouse & keyboard sharing.

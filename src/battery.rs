@@ -208,26 +208,33 @@ pub fn extract_bt_mac_from_instance(instance_id: &str) -> Option<String> {
     None
 }
 
+type BtCache = std::sync::Mutex<Option<(std::time::Instant, Vec<PeripheralBattery>)>>;
+
+fn bt_cache() -> &'static BtCache {
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<BtCache> = OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
 pub fn bluetooth_peripherals_cached() -> Vec<PeripheralBattery> {
     bluetooth_peripherals_inner(false)
 }
 
-pub fn bluetooth_peripherals_ready() -> Vec<PeripheralBattery> {
-    bluetooth_peripherals_inner(true)
+pub fn bluetooth_peripherals_fresh() -> Vec<PeripheralBattery> {
+    let fresh = scan_bluetooth_peripherals();
+    if let Ok(mut guard) = bt_cache().lock() {
+        *guard = Some((std::time::Instant::now(), fresh.clone()));
+    }
+    fresh
 }
 
 fn bluetooth_peripherals_inner(sync_if_cold: bool) -> Vec<PeripheralBattery> {
-    use std::sync::{
-        Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    };
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    type BtCache = Mutex<Option<(Instant, Vec<PeripheralBattery>)>>;
-    static CACHE: OnceLock<BtCache> = OnceLock::new();
     static REFRESHING: AtomicBool = AtomicBool::new(false);
 
-    let lock = CACHE.get_or_init(|| Mutex::new(None));
+    let lock = bt_cache();
     let (cached, is_cold, stale) = if let Ok(guard) = lock.lock() {
         match *guard {
             Some((ts, ref list)) => (list.clone(), false, ts.elapsed() >= Duration::from_secs(20)),
@@ -246,7 +253,7 @@ fn bluetooth_peripherals_inner(sync_if_cold: bool) -> Vec<PeripheralBattery> {
     if stale && !REFRESHING.swap(true, Ordering::AcqRel) {
         std::thread::spawn(move || {
             let fresh = scan_bluetooth_peripherals();
-            if let Ok(mut guard) = CACHE.get_or_init(|| Mutex::new(None)).lock() {
+            if let Ok(mut guard) = bt_cache().lock() {
                 *guard = Some((Instant::now(), fresh));
             }
             REFRESHING.store(false, Ordering::Release);
@@ -262,7 +269,7 @@ fn scan_bluetooth_peripherals() -> Vec<PeripheralBattery> {
     let ps = sysdir.join(r"WindowsPowerShell\v1.0\powershell.exe");
     let script = r#"
 $ErrorActionPreference = 'SilentlyContinue'
-$devs = Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match '^(BTHENUM|BTHLE)' }
+$devs = Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match '^(BTHENUM|BTHLE|HID\\\{00001124|HID\\BTHLE)' }
 $out = @()
 foreach ($d in $devs) {
     $prop = Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2'

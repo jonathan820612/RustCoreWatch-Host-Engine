@@ -784,9 +784,61 @@ function createModulesHub(invoke, helpers) {
     // =========================================================================
     // 5. SYSTEM SNAPSHOTS & DIFF (6 Domains + Visual Diff Cards)
     // =========================================================================
+    function renderAutoSnapConfig(cfg) {
+        if (!cfg) return;
+        const en = byId("snap-auto-enabled");
+        const iv = byId("snap-auto-interval");
+        const kp = byId("snap-auto-keep");
+        const st = byId("snap-auto-status");
+        if (en) en.checked = Boolean(cfg.enabled);
+        if (iv && [...iv.options].some((o) => Number(o.value) === Number(cfg.intervalHours))) {
+            iv.value = String(cfg.intervalHours);
+        }
+        if (kp && [...kp.options].some((o) => Number(o.value) === Number(cfg.maxKeep))) {
+            kp.value = String(cfg.maxKeep);
+        }
+        if (st) {
+            if (cfg.enabled) {
+                st.className = "diag-pill diag-ok";
+                st.textContent = cfg.lastAutoMs
+                    ? `Active · Last: ${fmtTime(cfg.lastAutoMs)}`
+                    : "Active · Scheduled";
+            } else {
+                st.className = "diag-pill diag-neutral";
+                st.textContent = "Off";
+            }
+        }
+    }
+
+    async function saveAutoSnapConfig() {
+        const enabled = Boolean(byId("snap-auto-enabled")?.checked);
+        const intervalHours = Number(byId("snap-auto-interval")?.value || 24);
+        const maxKeep = Number(byId("snap-auto-keep")?.value || 10);
+        try {
+            const cfg = await invoke("snapshots_set_auto_config", { enabled, intervalHours, maxKeep });
+            renderAutoSnapConfig(cfg);
+            toast(
+                cfg.enabled
+                    ? `Auto-Snapshot enabled (every ${cfg.intervalHours}h, keep ${cfg.maxKeep})`
+                    : "Auto-Snapshot disabled",
+                "ok"
+            );
+        } catch (err) {
+            toast(String(err), "crit");
+        }
+    }
+
+    byId("snap-auto-enabled")?.addEventListener("change", () => void saveAutoSnapConfig());
+    byId("snap-auto-interval")?.addEventListener("change", () => void saveAutoSnapConfig());
+    byId("snap-auto-keep")?.addEventListener("change", () => void saveAutoSnapConfig());
+
     async function loadSnapshots() {
         try {
-            const list = await invoke("snapshots_list");
+            const [list, autoCfg] = await Promise.all([
+                invoke("snapshots_list"),
+                invoke("snapshots_get_auto_config").catch(() => null)
+            ]);
+            if (autoCfg) renderAutoSnapConfig(autoCfg);
             const tbody = byId("snapshots-rows");
             const selA = byId("snap-before");
             const selB = byId("snap-after");
@@ -856,7 +908,7 @@ function createModulesHub(invoke, helpers) {
             );
             if (ev.correlatedWith) {
                 const corr = pill(`🔗 ${ev.correlatedWith}`, "warn");
-                corr.style.marginTop = "4px";
+                corr.classList.add("snap-corr-pill");
                 card.append(corr);
             }
             listEl.append(card);
@@ -3091,6 +3143,54 @@ function createModulesHub(invoke, helpers) {
                     ))) return;
                     await runMeshAction({ kind: "lock_peer", node_id: p.nodeId }, b, { startMsg: `Sending lock request to ${p.name}…` });
                 }, "console-clear-btn btn-danger");
+                addAct("⏻ Shutdown", async (b) => {
+                    if (!(await confirmDashboardAction(
+                        `Shutdown ${p.name}?`,
+                        `This will gracefully shut down ${p.name} in 5 seconds (requires Workspace permission enabled on ${p.name}). Continue?`,
+                        "Shutdown PC"
+                    ))) return;
+                    await runMeshAction({ kind: "shutdown_peer", node_id: p.nodeId, delay_minutes: 0 }, b, { startMsg: `Sending shutdown request to ${p.name}…` });
+                }, "console-clear-btn btn-danger");
+                let timedBar = null;
+                addAct("⏱️ Timed Shutdown", () => {
+                    if (timedBar) {
+                        timedBar.hidden = !timedBar.hidden;
+                        if (!timedBar.hidden) timedBar.querySelector("input")?.focus();
+                        return;
+                    }
+                    timedBar = element("div", "panel-actions");
+                    timedBar.style.marginTop = "6px";
+                    const minsInput = document.createElement("input");
+                    minsInput.type = "number";
+                    minsInput.min = "1";
+                    minsInput.max = "1440";
+                    minsInput.value = "30";
+                    minsInput.className = "tab-search-input";
+                    minsInput.style.width = "76px";
+                    minsInput.title = "Minutes until shutdown (1–1440)";
+                    const unitLbl = element("span", "mod-card-sub", "min");
+                    const goBtn = actionButton("⏻ Schedule", async () => {
+                        const mins = Math.round(Number(minsInput.value));
+                        if (!Number.isFinite(mins) || mins < 1 || mins > 1440) {
+                            toast("Enter a shutdown delay between 1 and 1440 minutes.", "warn");
+                            return;
+                        }
+                        if (!(await confirmDashboardAction(
+                            `Timed Shutdown ${p.name}?`,
+                            `Schedule ${p.name} to shut down in ${mins} minute(s) (requires Workspace permission enabled on ${p.name})?`,
+                            "Schedule Shutdown"
+                        ))) return;
+                        await runMeshAction({ kind: "shutdown_peer", node_id: p.nodeId, delay_minutes: mins }, goBtn, {
+                            startMsg: `Scheduling ${mins}-minute shutdown on ${p.name}…`
+                        });
+                        timedBar.hidden = true;
+                    });
+                    goBtn.className = "console-clear-btn btn-danger";
+                    const cancelBtn = actionButton("✕", () => { timedBar.hidden = true; });
+                    cancelBtn.className = "console-clear-btn";
+                    timedBar.append(minsInput, unitLbl, goBtn, cancelBtn);
+                    card.append(timedBar);
+                });
                 addAct("🩺 DiagX", async (b) => {
                     const pre = byId("mesh-diagx-pre");
                     const res = await runMeshAction({ kind: "pull_diagx", node_id: p.nodeId }, b, { startMsg: `Pulling UltimaDiagX crash & health brief from ${p.name}…` });

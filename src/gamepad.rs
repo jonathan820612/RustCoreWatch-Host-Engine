@@ -760,6 +760,18 @@ fn scan_hid_controllers() -> Vec<HidControllerInfo> {
             }
             if is_gamepad && HidD_GetAttributes(handle, &mut attrs) {
                 let transport = hid_transport_from_path(&path_low, attrs.VendorID, attrs.ProductID);
+                if attrs.VendorID == 0x054C
+                    && matches!(attrs.ProductID, 0x05C4 | 0x09CC | 0x0BA0)
+                    && transport.contains("Bluetooth")
+                {
+                    let mut feat = [0u8; 37];
+                    feat[0] = 0x02;
+                    let _ = HidD_GetFeature(
+                        handle,
+                        feat.as_mut_ptr().cast::<c_void>(),
+                        feat.len() as u32,
+                    );
+                }
                 let key = (attrs.VendorID, attrs.ProductID, transport.clone());
                 if seen.insert(key) {
                     let mut pbuf = [0u16; 128];
@@ -782,22 +794,33 @@ fn scan_hid_controllers() -> Vec<HidControllerInfo> {
                         } else {
                             prod
                         };
-                    let hid_bat = if transport == "Bluetooth" || transport == "Wireless" {
-                        let norm = battery::normalize_bt_name(&name);
-                        let norm_model = battery::normalize_bt_name(&model);
-                        battery::bluetooth_peripherals_cached()
-                            .into_iter()
-                            .find(|p| {
-                                let pn = battery::normalize_bt_name(&p.name);
-                                (!norm.is_empty()
-                                    && (pn == norm || pn.contains(&norm) || norm.contains(&pn)))
-                                    || (!norm_model.is_empty()
-                                        && (pn == norm_model || pn.contains(&norm_model)))
-                            })
-                            .map(|p| p.battery_percent)
-                    } else {
-                        None
-                    };
+                    let hid_bat =
+                        crate::input_lab::latest_hid_battery(attrs.VendorID, attrs.ProductID)
+                            .map(|(p, _)| p)
+                            .or_else(|| {
+                                if transport == "Bluetooth"
+                                    || transport.starts_with("Bluetooth")
+                                    || transport == "Wireless"
+                                {
+                                    let norm = battery::normalize_bt_name(&name);
+                                    let norm_model = battery::normalize_bt_name(&model);
+                                    battery::bluetooth_peripherals_cached()
+                                        .into_iter()
+                                        .find(|p| {
+                                            let pn = battery::normalize_bt_name(&p.name);
+                                            (!norm.is_empty()
+                                                && (pn == norm
+                                                    || pn.contains(&norm)
+                                                    || norm.contains(&pn)))
+                                                || (!norm_model.is_empty()
+                                                    && (pn == norm_model
+                                                        || pn.contains(&norm_model)))
+                                        })
+                                        .map(|p| p.battery_percent)
+                                } else {
+                                    None
+                                }
+                            });
                     found.push(HidControllerInfo {
                         name,
                         vendor: vendor.into(),
@@ -1984,7 +2007,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
     // Run Bluetooth battery probe, native Win32 Bluetooth query, audio endpoint enumeration,
     // and Bluetooth PnP scan concurrently so Bluetooth Devices loads rapidly.
     let (bt_peripherals, bt_live_map, audio_res, pnp_rows) = thread::scope(|s| {
-        let h_bt = s.spawn(battery::bluetooth_peripherals_ready);
+        let h_bt = s.spawn(battery::bluetooth_peripherals_fresh);
         let h_bt_live = s.spawn(query_bluetooth_devices_native);
         let h_audio = s.spawn(devices::audio_devices);
         let h_pnp = s.spawn(|| {
@@ -2158,7 +2181,10 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
                 })?
             });
         let bt_addr = bt_addr.or_else(|| bt_live.map(|b| b.address_hex.clone()));
-        let bat = lookup_bt_battery(bt_addr.as_deref(), name);
+        let mut bat = lookup_bt_battery(bt_addr.as_deref(), name);
+        if bat.is_none() && cat == "controller" {
+            bat = crate::input_lab::any_live_sony_battery().map(|(p, _)| p);
+        }
         if let Some(ref mac) = bt_addr
             && !seen_macs.insert(mac.clone())
             && cm_err == 0

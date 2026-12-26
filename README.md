@@ -71,7 +71,14 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 
 ---
 
-## What's New in `v2.4.0-beta.5`
+## What's New in `v2.4.0-beta.6`
+
+- **🕸️ CoreWatch LAN Mesh Remote & Timed Shutdown**: Added **⏻ Shutdown** (5s graceful) and **⏱️ Timed Shutdown** (`1–1440` minutes) on paired LAN Mesh peer cards, enforced by per-peer **Workspace** permissions and logged in the LAN Mesh Audit Log.
+- **📸 Snapshots & Diff Auto-Snapshot & Timeline Fix**: Added a persisted **⏱️ Auto-Snapshot** schedule (*6h / 12h / 24h / 3d / Weekly* + auto-retention) and fixed the **System Change Timeline** so cards expand cleanly with zero nested scrollbars.
+- **🕹️ Input & HID Lab + Bluetooth Devices Battery Fixes**: Restored PlayStation / Raw HID controller recognition, added live **DualShock 4** (Bluetooth extended report wake) & **DualSense** HID battery + charging parsing, added fresh 30s Bluetooth battery polling, and ensured every Bluetooth card shows battery status.
+- **📚 First-Time Build & Custom Installer Docs**: Added zero-assumption `winget` prerequisites, a 5-step **Interactive Custom Installer Builder** walkthrough, and clear `Build-Beta.ps1` / `-SkipInstaller` documentation.
+
+### Previous Highlights (`v2.4.0-beta.5`)
 
 - **🛠️ Interactive Custom Installer Builder (`build\Launch-CustomBuilder.cmd`)**: Self-contained dark WPF GUI to visually pick and choose any of the 33 modules, apply 1-click role presets, import/export **`RCW1-` Stack Codes**, choose **Baked (Selected Only)** vs. **Custom Preset (All Optional)** mode, toggle companion tools (`corewatch-agent.exe`, Sensor Helper, PawnIO) and default Administrator launch, and stream live `cargo` + Inno Setup build logs directly in the builder window.
 - **🧱 OPNsense Router Workspace & WireGuard Homelab (`src/opnsense.rs`)**: Native OPNsense REST API integration (`key:secret` encrypted via Windows DPAPI) with **Wake-on-LAN** hosts, **WireGuard** tunnel & peer handshake status, **DHCP / Kea leases** with 1-click Wake, **Service Control** (start/stop/restart), and **Firmware Check** — plus LAN Mesh `100.64.0.0/10` VPN subnet support and `WakeViaRelay`.
@@ -97,7 +104,7 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 > [!NOTE]
 > **🛡️ Anti-Cheat Safe by Design:** RustCoreWatch uses zero DLL injection, zero game memory hooks, and ETW-based Micro-HUD FPS (`Microsoft-Windows-DXGI`). See the **[Anti-Cheat Safety & Guardrails Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** for PawnIO vs. legacy WinRing0 and ViGEmBus guidance.
 
-For full changelogs (`v2.4.0-beta.5` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Release-Notes)**.
+For full changelogs (`v2.4.0-beta.6` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Release-Notes)**.
 
 ---
 
