@@ -9,12 +9,19 @@ updates:
       timezone: "America/Los_Angeles"
     open-pull-requests-limit: 5
     groups:
+      windows-ecosystem:
+        patterns:
+          - "windows*"
       cargo-minor-patch:
         patterns:
           - "*"
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      - dependency-name: "windows*"
+        update-types:
+          - "version-update:semver-major"
     labels:
       - "dependencies"
       - "rust"
