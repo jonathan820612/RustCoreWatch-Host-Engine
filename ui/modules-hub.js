@@ -3155,7 +3155,7 @@ function createModulesHub(invoke, helpers) {
                 const peerSdExp = (() => {
                     const fromMap = Number(state.peerShutdowns?.[p.nodeId] || 0);
                     if (fromMap > Date.now()) return fromMap;
-                    const fromTel = Number(t?.pendingShutdownRemainingSec || 0);
+                    const fromTel = Number(tel?.pendingShutdownRemainingSec || 0);
                     return fromTel > 0 ? Date.now() + fromTel * 1000 : 0;
                 })();
                 if (peerSdExp > Date.now()) {
