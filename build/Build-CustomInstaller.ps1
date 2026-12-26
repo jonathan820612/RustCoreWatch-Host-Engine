@@ -1068,7 +1068,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="DotRust" Text="●" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="#94A3B8"/>
+                                    <TextBlock x:Name="DotRust" Text="&#x25CF;" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="#94A3B8"/>
                                     <TextBlock x:Name="TxtRustStatus" Grid.Column="1" Text="Rust Compiler (1.85+): Checking..." FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap"/>
                                 </Grid>
                                 <Grid Margin="0,2,0,2">
@@ -1076,7 +1076,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="DotMsvc" Text="●" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="#94A3B8"/>
+                                    <TextBlock x:Name="DotMsvc" Text="&#x25CF;" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="#94A3B8"/>
                                     <TextBlock x:Name="TxtMsvcStatus" Grid.Column="1" Text="C++ Build Tools &amp; SDK: Checking..." FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap"/>
                                 </Grid>
                                 <Grid Margin="0,2,0,6">
@@ -1084,7 +1084,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="DotIscc" Text="●" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="#94A3B8"/>
+                                    <TextBlock x:Name="DotIscc" Text="&#x25CF;" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="#94A3B8"/>
                                     <TextBlock x:Name="TxtIsccStatus" Grid.Column="1" Text="Inno Setup 6: Checking..." FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap"/>
                                 </Grid>
                                 <Button x:Name="BtnInstallDeps" Content="Install Missing Requirements" Margin="0,2,0,0" Padding="10,6" FontWeight="SemiBold" HorizontalContentAlignment="Center" Background="#D97706" BorderBrush="#F59E0B" Foreground="#FFFFFF" ToolTip="Automatically download and install any missing build tools using Windows Package Manager (winget)"/>
@@ -1186,36 +1186,39 @@ $brushReadyBd = [Windows.Media.BrushConverter]::new().ConvertFromString("#22C55E
 $brushNeedBg  = [Windows.Media.BrushConverter]::new().ConvertFromString("#B45309")
 $brushNeedBd  = [Windows.Media.BrushConverter]::new().ConvertFromString("#F59E0B")
 
+$symCheck = [string][char]0x2713
+$symCross = [string][char]0x2717
+
 $script:LastPrereqs = $null
 $RefreshPrerequisites = {
     $p = Get-BuilderPrerequisites
     $script:LastPrereqs = $p
 
-    $DotRust.Text = if ($p.RustOk) { "✓" } else { "✗" }
+    $DotRust.Text = if ($p.RustOk) { $symCheck } else { $symCross }
     $DotRust.Foreground = if ($p.RustOk) { $brushOk } else { $brushWarn }
     $TxtRustStatus.Text = "Rust Compiler (1.85+): $($p.RustLabel)"
 
-    $DotMsvc.Text = if ($p.MsvcOk) { "✓" } else { "✗" }
+    $DotMsvc.Text = if ($p.MsvcOk) { $symCheck } else { $symCross }
     $DotMsvc.Foreground = if ($p.MsvcOk) { $brushOk } else { $brushWarn }
     $TxtMsvcStatus.Text = "C++ Build Tools & SDK: $($p.MsvcLabel)"
 
-    $DotIscc.Text = if ($p.IsccOk) { "✓" } else { "✗" }
+    $DotIscc.Text = if ($p.IsccOk) { $symCheck } else { $symCross }
     $DotIscc.Foreground = if ($p.IsccOk) { $brushOk } else { $brushWarn }
     $TxtIsccStatus.Text = "Inno Setup 6: $($p.IsccLabel)"
 
     if ($p.AllReady) {
-        $BtnInstallDeps.Content = "All Requirements Ready ✓"
+        $BtnInstallDeps.Content = "All Requirements Ready $symCheck"
         $BtnInstallDeps.IsEnabled = $false
         $BtnInstallDeps.Background = $brushReadyBg
         $BtnInstallDeps.BorderBrush = $brushReadyBd
-        $IsccStatusText.Text = "All build tools ready (Rust v$($p.RustVersion) · C++ Build Tools · Inno Setup 6)"
+        $IsccStatusText.Text = "All build tools ready (Rust v$($p.RustVersion) | C++ Build Tools | Inno Setup 6)"
         $IsccStatusText.Foreground = $brushOk
     } else {
         $BtnInstallDeps.Content = "Install Missing Requirements ($($p.MissingNames.Count))"
         $BtnInstallDeps.IsEnabled = ($null -eq $script:BuildState -and $null -eq $script:InstallState)
         $BtnInstallDeps.Background = $brushNeedBg
         $BtnInstallDeps.BorderBrush = $brushNeedBd
-        $IsccStatusText.Text = "Missing: $($p.MissingNames -join ', ') — click 'Install Missing Requirements' to set up automatically."
+        $IsccStatusText.Text = "Missing: $($p.MissingNames -join ', ') - click 'Install Missing Requirements' to set up automatically."
         $IsccStatusText.Foreground = $brushWarn
     }
 }
