@@ -317,7 +317,7 @@ $BuildEngineScript = {
             "Not installed"
         }
 
-        # 3. Inno Setup 6 (6.4+ required for light/dark wizard artwork)
+        # 3. Inno Setup 6 (6.7+ required for Windows 11 dynamic light/dark PNG artwork)
         $isccPath = Resolve-IsccPath
         $isccOk = $false
         $isccNeedsUpdate = $false
@@ -353,7 +353,7 @@ $BuildEngineScript = {
             if ($isccVerStr -match '^(\d+)\.(\d+)') {
                 $iMaj = [int]$Matches[1]
                 $iMin = [int]$Matches[2]
-                if ($iMaj -gt 6 -or ($iMaj -eq 6 -and $iMin -ge 4)) {
+                if ($iMaj -gt 6 -or ($iMaj -eq 6 -and $iMin -ge 7)) {
                     $isccOk = $true
                 } else {
                     $isccNeedsUpdate = $true
@@ -366,7 +366,7 @@ $BuildEngineScript = {
         $isccLabel = if ($isccOk) {
             if ($isccVerStr) { "Ready (v$isccVerStr)" } else { "Ready" }
         } elseif ($isccNeedsUpdate) {
-            "Update needed (v$isccVerStr found, 6.4+ required)"
+            "Update needed (v$isccVerStr found, 6.7+ required)"
         } else {
             "Not installed"
         }
@@ -583,6 +583,146 @@ $BuildEngineScript = {
             & $Log "Still missing after setup: $($after.MissingNames -join ', '). If a tool just finished installing, try restarting this window or restarting Windows."
         }
         return $after
+    }
+
+    function Ensure-WizardArtwork {
+        param(
+            [hashtable]$Ctx,
+            [System.Collections.Concurrent.ConcurrentQueue[string]]$LogQueue
+        )
+        $sideDark  = Join-Path $Ctx.BuildDir "wizard-side-dark.png"
+        $sideLight = Join-Path $Ctx.BuildDir "wizard-side-light.png"
+        $headDark  = Join-Path $Ctx.BuildDir "wizard-header-dark.png"
+        $headLight = Join-Path $Ctx.BuildDir "wizard-header-light.png"
+
+        $allExist = (Test-Path -LiteralPath $sideDark) -and (Test-Path -LiteralPath $sideLight) -and `
+                    (Test-Path -LiteralPath $headDark) -and (Test-Path -LiteralPath $headLight)
+        if ($allExist) { return }
+
+        $sourcePng = Join-Path $Ctx.ProjectRoot "images\Icon.png"
+        if (-not (Test-Path -LiteralPath $sourcePng)) {
+            $sourcePng = Join-Path $Ctx.ProjectRoot "icons\icon.png"
+        }
+        if (-not (Test-Path -LiteralPath $sourcePng)) {
+            throw "Missing source icon for installer artwork: expected images\Icon.png"
+        }
+
+        $LogQueue.Enqueue("Generating Light & Dark installer artwork PNGs (first-time setup on this PC)...")
+        Add-Type -AssemblyName System.Drawing
+
+        $renderSide = {
+            param([string]$OutPath, [string]$IconPath, [string]$VersionText, [bool]$DarkMode)
+            $w = 328; $h = 628
+            $bmp = New-Object System.Drawing.Bitmap($w, $h, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.SmoothingMode     = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
+            try {
+                $rect = New-Object System.Drawing.Rectangle(0, 0, $w, $h)
+                $cTop = if ($DarkMode) { [System.Drawing.Color]::FromArgb(255, 13, 18, 30) } else { [System.Drawing.Color]::FromArgb(255, 233, 240, 250) }
+                $cBot = if ($DarkMode) { [System.Drawing.Color]::FromArgb(255, 24, 35, 56) } else { [System.Drawing.Color]::FromArgb(255, 212, 226, 246) }
+                $grad = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $cTop, $cBot, 90.0)
+                $g.FillRectangle($grad, $rect)
+                $grad.Dispose()
+
+                $accentA = [System.Drawing.Color]::FromArgb(255, 56, 189, 248)
+                $accentB = [System.Drawing.Color]::FromArgb(255, 59, 130, 246)
+                $topBarRect = New-Object System.Drawing.Rectangle(0, 0, $w, 6)
+                $topGrad = New-Object System.Drawing.Drawing2D.LinearGradientBrush($topBarRect, $accentA, $accentB, 0.0)
+                $g.FillRectangle($topGrad, $topBarRect)
+                $topGrad.Dispose()
+
+                $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
+                $gp.AddEllipse(44, 52, 240, 240)
+                $glow = New-Object System.Drawing.Drawing2D.PathGradientBrush($gp)
+                $glow.CenterColor = if ($DarkMode) { [System.Drawing.Color]::FromArgb(72, 56, 189, 248) } else { [System.Drawing.Color]::FromArgb(55, 49, 130, 206) }
+                $glow.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 56, 189, 248))
+                $g.FillEllipse($glow, 44, 52, 240, 240)
+                $glow.Dispose()
+                $gp.Dispose()
+
+                $iconImg = [System.Drawing.Image]::FromFile($IconPath)
+                try { $g.DrawImage($iconImg, 94, 96, 140, 140) } finally { $iconImg.Dispose() }
+
+                $fgMain  = if ($DarkMode) { [System.Drawing.Color]::FromArgb(255, 247, 250, 252) } else { [System.Drawing.Color]::FromArgb(255, 15, 23, 42) }
+                $fgSub   = if ($DarkMode) { [System.Drawing.Color]::FromArgb(255, 148, 163, 184) } else { [System.Drawing.Color]::FromArgb(255, 71, 85, 105) }
+                $fgPill  = if ($DarkMode) { [System.Drawing.Color]::FromArgb(255, 125, 211, 252) } else { [System.Drawing.Color]::FromArgb(255, 29, 78, 216) }
+                $pillBg  = if ($DarkMode) { [System.Drawing.Color]::FromArgb(46, 56, 189, 248) } else { [System.Drawing.Color]::FromArgb(30, 37, 99, 235) }
+                $pillPenColor = if ($DarkMode) { [System.Drawing.Color]::FromArgb(120, 56, 189, 248) } else { [System.Drawing.Color]::FromArgb(110, 37, 99, 235) }
+
+                $sfCenter = New-Object System.Drawing.StringFormat
+                $sfCenter.Alignment = [System.Drawing.StringAlignment]::Center
+
+                $fTitle = New-Object System.Drawing.Font("Segoe UI", 18, [System.Drawing.FontStyle]::Bold)
+                $bMain  = New-Object System.Drawing.SolidBrush($fgMain)
+                $g.DrawString("RUSTCOREWATCH", $fTitle, $bMain, [System.Drawing.RectangleF]::new(12, 258, ($w - 24), 34), $sfCenter)
+                $fTitle.Dispose(); $bMain.Dispose()
+
+                $pillW = $w - 152
+                $pillRect = New-Object System.Drawing.Rectangle(76, 300, $pillW, 28)
+                $bPillBg  = New-Object System.Drawing.SolidBrush($pillBg)
+                $pPill    = New-Object System.Drawing.Pen($pillPenColor, 1.5)
+                $g.FillRectangle($bPillBg, $pillRect)
+                $g.DrawRectangle($pPill, $pillRect)
+                $fVer = New-Object System.Drawing.Font("Segoe UI Semibold", 10, [System.Drawing.FontStyle]::Bold)
+                $bPillFg = New-Object System.Drawing.SolidBrush($fgPill)
+                $g.DrawString("v$VersionText", $fVer, $bPillFg, [System.Drawing.RectangleF]::new(76, 304, $pillW, 22), $sfCenter)
+                $bPillBg.Dispose(); $pPill.Dispose(); $fVer.Dispose(); $bPillFg.Dispose()
+
+                $fFeat = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Regular)
+                $bSub  = New-Object System.Drawing.SolidBrush($fgSub)
+                $feats = @(
+                    "Zero-.NET Pure-Rust Telemetry Engine",
+                    "Thermal Lab, Historian & USB AIO HID",
+                    "Unified Automation Scenes & Micro-HUD",
+                    "Remote Fleet Agent & Plugin SDK",
+                    "Standalone Native Hardware RGB"
+                )
+                $y = 376
+                foreach ($line in $feats) {
+                    $g.DrawString($line, $fFeat, $bSub, [System.Drawing.RectangleF]::new(18, $y, ($w - 36), 24), $sfCenter)
+                    $y += 30
+                }
+                $fFeat.Dispose()
+
+                $fFoot = New-Object System.Drawing.Font("Segoe UI", 8.5, [System.Drawing.FontStyle]::Regular)
+                $g.DrawString("Windows 10 / 11 (x64)", $fFoot, $bSub, [System.Drawing.RectangleF]::new(12, ($h - 42), ($w - 24), 22), $sfCenter)
+                $fFoot.Dispose(); $bSub.Dispose(); $sfCenter.Dispose()
+
+                $bmp.Save($OutPath, [System.Drawing.Imaging.ImageFormat]::Png)
+            } finally {
+                $g.Dispose()
+                $bmp.Dispose()
+            }
+        }
+
+        $renderSmall = {
+            param([string]$OutPath, [string]$IconPath, [bool]$DarkMode)
+            $sz = 110
+            $bmp = New-Object System.Drawing.Bitmap($sz, $sz, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.SmoothingMode     = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            try {
+                $bg = if ($DarkMode) { [System.Drawing.Color]::FromArgb(255, 20, 25, 35) } else { [System.Drawing.Color]::FromArgb(255, 244, 247, 251) }
+                $g.Clear($bg)
+                $iconImg = [System.Drawing.Image]::FromFile($IconPath)
+                try {
+                    $inner = $sz - 18
+                    $g.DrawImage($iconImg, 9, 9, $inner, $inner)
+                } finally { $iconImg.Dispose() }
+                $bmp.Save($OutPath, [System.Drawing.Imaging.ImageFormat]::Png)
+            } finally {
+                $g.Dispose()
+                $bmp.Dispose()
+            }
+        }
+
+        if (-not (Test-Path -LiteralPath $sideDark))  { & $renderSide  $sideDark  $sourcePng $Ctx.AppVersion $true }
+        if (-not (Test-Path -LiteralPath $sideLight)) { & $renderSide  $sideLight $sourcePng $Ctx.AppVersion $false }
+        if (-not (Test-Path -LiteralPath $headDark))  { & $renderSmall $headDark  $sourcePng $true }
+        if (-not (Test-Path -LiteralPath $headLight)) { & $renderSmall $headLight $sourcePng $false }
     }
 
     function New-CustomIssScript {
@@ -864,6 +1004,8 @@ $BuildEngineScript = {
         "RustCoreWatch v$($Ctx.AppVersion) ($safeTag Custom Build)`r`nStack Code: $stackCode`r`nSelected Modules ($($selectedOrdered.Count)): $($selectedOrdered -join ', ')`r`n" |
             Set-Content -LiteralPath (Join-Path $stageDir "README.txt") -Encoding UTF8
 
+        Ensure-WizardArtwork -Ctx $Ctx -LogQueue $LogQueue
+
         & $Log "Generating custom Inno Setup script: $issOut"
         New-CustomIssScript `
             -Ctx $Ctx `
@@ -904,7 +1046,12 @@ $BuildEngineScript = {
 
         $isccRes = Invoke-HiddenProcess -FilePath $iscc -Arguments $setupArgs -WorkingDirectory $Ctx.BuildDir -LogQueue $LogQueue
         if ($isccRes.ExitCode -ne 0) {
-            $detail = if ($isccRes.Tail.Count -gt 0) { "`n`n" + ($isccRes.Tail -join "`n") } else { "" }
+            $errLines = New-Object System.Collections.Generic.List[string]
+            foreach ($e in $isccRes.FirstErrors) { $errLines.Add($e) }
+            foreach ($t in $isccRes.Tail) {
+                if (-not $errLines.Contains($t)) { $errLines.Add($t) }
+            }
+            $detail = if ($errLines.Count -gt 0) { "`n`n" + ($errLines -join "`n") } else { "" }
             throw "ISCC.exe failed with exit code $($isccRes.ExitCode)$detail"
         }
         if (-not (Test-Path -LiteralPath $setupOut)) {
