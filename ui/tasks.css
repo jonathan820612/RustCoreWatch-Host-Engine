@@ -10,7 +10,7 @@
 .tasks-toolbar select { width: auto; }
 .tasks-scroll { min-height: 100px; flex: 1; overflow: auto; border: 1px solid var(--cw-border); background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha)); }
 .tasks-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: calc(11px * var(--cw-font-scale, 1)); }
-.tasks-table th, .tasks-table td { padding: 6px 8px; border-bottom: 1px solid var(--cw-border); }
+.tasks-table th, .tasks-table td { padding: 4px 7px; border-bottom: 1px solid var(--cw-border); }
 .tasks-table th { text-align: left; position: sticky; top: 0; background: var(--cw-bg-control); color: var(--cw-accent-soft); white-space: nowrap; z-index: 1; }
 .tasks-table td { white-space: nowrap; }
 .tasks-table .tasks-number { text-align: right; font-variant-numeric: tabular-nums; }
@@ -140,4 +140,173 @@
     gap: 5px;
     max-height: 68px;
     overflow-y: auto;
+}
+
+/* Telemetry Strip (Graph + Per-Core Bars) */
+.tasks-telemetry-strip {
+    display: grid;
+    grid-template-columns: minmax(0, 1.85fr) minmax(220px, 1fr);
+    gap: 8px;
+    flex-shrink: 0;
+}
+.tasks-telemetry-strip[hidden] { display: none; }
+@media (max-width: 860px) {
+    .tasks-telemetry-strip { grid-template-columns: minmax(0, 1fr); }
+}
+.tasks-graph-card, .tasks-meters-card {
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+    border: 1px solid var(--cw-border);
+    border-radius: 5px;
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+}
+.tasks-graph-legend {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    font-size: calc(10.5px * var(--cw-font-scale, 1));
+    color: var(--cw-text-muted);
+}
+.tasks-leg-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-variant-numeric: tabular-nums;
+}
+.tasks-leg-item strong { color: var(--cw-text-primary); }
+.tasks-leg-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    display: inline-block;
+    flex-shrink: 0;
+}
+.tasks-leg-dot.is-cpu { background: #48bb78; }
+.tasks-leg-dot.is-ram { background: #63b3ed; }
+.tasks-leg-dot.is-gpu { background: #f6ad55; }
+.tasks-leg-hint {
+    margin-left: auto;
+    font-size: calc(10px * var(--cw-font-scale, 1));
+    color: var(--cw-text-muted);
+}
+.tasks-graph-canvas {
+    width: 100%;
+    height: 76px;
+    display: block;
+}
+.tasks-core-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 76px;
+    padding-top: 2px;
+    min-width: 0;
+}
+.tasks-bar-col {
+    flex: 1 1 4px;
+    max-width: 18px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 2px;
+    min-width: 3px;
+}
+.tasks-bar-track {
+    width: 100%;
+    flex: 1;
+    background: rgba(128, 128, 128, 0.16);
+    border-radius: 2px;
+    overflow: hidden;
+    display: flex;
+    align-items: flex-end;
+}
+.tasks-bar-fill {
+    width: 100%;
+    height: 0%;
+    background: #48bb78;
+    border-radius: 2px 2px 0 0;
+    transition: height 180ms ease;
+}
+.tasks-bar-fill.is-warn { background: #f6ad55; }
+.tasks-bar-fill.is-crit { background: #fc8181; }
+.tasks-bar-fill.is-gpu { background: #f6ad55; }
+.tasks-bar-fill.is-ram { background: #63b3ed; }
+.tasks-bar-sep {
+    width: 1px;
+    height: 82%;
+    background: var(--cw-border);
+    margin: 0 3px;
+    flex-shrink: 0;
+}
+.tasks-bar-lbl {
+    font-size: 9px;
+    line-height: 1;
+    color: var(--cw-text-muted);
+    user-select: none;
+    white-space: nowrap;
+}
+
+/* Priority Badge */
+.tasks-prio-badge {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-size: calc(10px * var(--cw-font-scale, 1));
+    font-weight: 600;
+    border: 1px solid var(--cw-border);
+    background: rgba(128, 128, 128, 0.12);
+    color: var(--cw-text-muted);
+    white-space: nowrap;
+}
+.tasks-prio-badge.is-high {
+    background: rgba(252, 129, 129, 0.18);
+    border-color: rgba(252, 129, 129, 0.45);
+    color: #fc8181;
+}
+.tasks-prio-badge.is-above {
+    background: rgba(246, 173, 85, 0.18);
+    border-color: rgba(246, 173, 85, 0.45);
+    color: #f6ad55;
+}
+.tasks-prio-badge.is-normal {
+    color: var(--cw-text-primary);
+}
+.tasks-prio-badge.is-below {
+    background: rgba(99, 179, 237, 0.15);
+    border-color: rgba(99, 179, 237, 0.40);
+    color: #63b3ed;
+}
+.tasks-prio-badge.is-idle {
+    background: rgba(160, 174, 192, 0.14);
+    color: var(--cw-text-muted);
+}
+
+/* Compact Bottom Telemetry Footer */
+.tasks-footer-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 5px 8px;
+    border: 1px solid var(--cw-border);
+    border-radius: 4px;
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+    font-size: calc(11px * var(--cw-font-scale, 1));
+    font-variant-numeric: tabular-nums;
+    color: var(--cw-text-muted);
+    flex-shrink: 0;
+}
+.tasks-footer-bar[hidden] { display: none; }
+.tasks-footer-bar strong { color: var(--cw-text-primary); }
+.tasks-footer-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
 }

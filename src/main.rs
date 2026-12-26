@@ -1543,8 +1543,13 @@ async fn disk_map_recycle(
 }
 
 #[tauri::command]
-async fn tasks_snapshot() -> Result<tasks::Snapshot, String> {
-    tauri::async_runtime::spawn_blocking(tasks::snapshot)
+async fn tasks_snapshot(dashboard: State<'_, Arc<Dashboard>>) -> Result<tasks::Snapshot, String> {
+    let gpu_pct = dashboard
+        .sensors
+        .latest()
+        .and_then(|r| r.gpu_load)
+        .map(|v| (v as f32).clamp(0.0, 100.0));
+    tauri::async_runtime::spawn_blocking(move || tasks::snapshot(gpu_pct))
         .await
         .map_err(|error| error.to_string())
 }
@@ -1555,6 +1560,11 @@ enum TasksAction {
     Terminate {
         pid: u32,
         token: String,
+    },
+    SetPriority {
+        pid: u32,
+        token: String,
+        level: String,
     },
     Folder {
         pid: u32,
@@ -1575,6 +1585,7 @@ async fn tasks_action(
     }
     tauri::async_runtime::spawn_blocking(move || match action {
         TasksAction::Terminate { pid, token } => tasks::terminate(pid, &token),
+        TasksAction::SetPriority { pid, token, level } => tasks::set_priority(pid, &token, &level),
         TasksAction::Folder { pid } => tasks::process_folder(pid),
         TasksAction::Service { name, action } => tasks::control_service(&name, action),
     })

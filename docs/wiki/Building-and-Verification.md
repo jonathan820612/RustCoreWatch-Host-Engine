@@ -69,6 +69,8 @@ Add `-UpdateWinGet` to sync `manifests/winget/` from the signed installer and ch
 
 ## Interactive Custom Installer Builder (`Launch-CustomBuilder.cmd`)
 
+![Interactive Custom Installer Builder](assets/custom-installer-builder.png)
+
 If you want to build your own customized **`Setup.exe`** installer—picking only the exact modules, presets, companion tools, and launch defaults you want—follow these steps:
 
 ### Step 1: Get the Source Code

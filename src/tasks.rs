@@ -24,10 +24,24 @@ use windows_sys::Win32::{
 use wmi::WMIConnection;
 
 #[derive(Serialize)]
+pub struct ProcessTelemetry {
+    cpu_pct: f32,
+    per_core_cpu: Vec<f32>,
+    ram_used: u64,
+    ram_total: u64,
+    gpu_pct: Option<f32>,
+    uptime_secs: u64,
+    total_processes: usize,
+    total_threads: u32,
+    total_handles: u32,
+}
+
+#[derive(Serialize)]
 pub struct Snapshot {
     processes: Vec<Process>,
     services: Vec<ServiceRow>,
     sockets: Vec<Socket>,
+    telemetry: ProcessTelemetry,
     elevated: bool,
     errors: Vec<String>,
 }
@@ -38,6 +52,7 @@ struct Process {
     parent_pid: Option<u32>,
     name: String,
     status: String,
+    priority: &'static str,
     cpu: f32,
     ram: u64,
     handles: Option<u32>,
@@ -291,8 +306,10 @@ fn cached_wmi_counts() -> HashMap<u32, Counts> {
     fresh
 }
 
-pub fn snapshot() -> Snapshot {
+pub fn snapshot(gpu_pct: Option<f32>) -> Snapshot {
     let mut system = System::new();
+    system.refresh_cpu_usage();
+    system.refresh_memory();
     system.refresh_processes(ProcessesToUpdate::All, true);
     let start = Instant::now();
 
@@ -312,9 +329,13 @@ pub fn snapshot() -> Snapshot {
     });
 
     std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL.saturating_sub(start.elapsed()));
+    system.refresh_cpu_usage();
+    system.refresh_memory();
     system.refresh_processes(ProcessesToUpdate::All, true);
     let cpus = std::thread::available_parallelism().map_or(1, |cpus| cpus.get()) as f32;
     let mut seen_pids = std::collections::HashSet::with_capacity(system.processes().len() + 16);
+    let mut total_threads: u32 = 0;
+    let mut total_handles: u32 = 0;
     let mut processes: Vec<Process> = system
         .processes()
         .values()
@@ -326,8 +347,16 @@ pub fn snapshot() -> Snapshot {
             seen_pids.insert(pid);
             let name = process.name().to_string_lossy().into_owned();
             let info = counts.get(&pid);
-            let token = process_token(process);
+            let (token, priority) = inspect_process_win32(process);
             let disk = process.disk_usage();
+            let handles = info.map(|row| row.handle_count);
+            let threads = info.map(|row| row.thread_count);
+            if let Some(h) = handles {
+                total_handles = total_handles.saturating_add(h);
+            }
+            if let Some(t) = threads {
+                total_threads = total_threads.saturating_add(t);
+            }
             let cmd = info
                 .and_then(|row| row.command_line.clone())
                 .filter(|s| !s.trim().is_empty())
@@ -355,12 +384,13 @@ pub fn snapshot() -> Snapshot {
                     .or_else(|| process.parent().map(|p| p.as_u32())),
                 name,
                 status: format!("{:?}", process.status()),
+                priority,
                 cpu: (process.cpu_usage() / cpus).clamp(0.0, 100.0),
                 ram: process.memory(),
                 path,
                 cmd_line: cmd,
-                handles: info.map(|row| row.handle_count),
-                threads: info.map(|row| row.thread_count),
+                handles,
+                threads,
                 start_time: process.start_time(),
                 disk_read: disk.total_read_bytes,
                 disk_written: disk.total_written_bytes,
@@ -377,11 +407,14 @@ pub fn snapshot() -> Snapshot {
         let Some(name) = info.name.as_deref().filter(|n| !n.trim().is_empty()) else {
             continue;
         };
+        total_handles = total_handles.saturating_add(info.handle_count);
+        total_threads = total_threads.saturating_add(info.thread_count);
         processes.push(Process {
             pid: *pid,
             parent_pid: info.parent_process_id,
             name: name.to_owned(),
             status: "Run".into(),
+            priority: "—",
             cpu: 0.0,
             ram: info.working_set_size.unwrap_or(0),
             handles: Some(info.handle_count),
@@ -402,6 +435,21 @@ pub fn snapshot() -> Snapshot {
             token: None,
         });
     }
+    let telemetry = ProcessTelemetry {
+        cpu_pct: system.global_cpu_usage().clamp(0.0, 100.0),
+        per_core_cpu: system
+            .cpus()
+            .iter()
+            .map(|c| c.cpu_usage().clamp(0.0, 100.0))
+            .collect(),
+        ram_used: system.used_memory(),
+        ram_total: system.total_memory(),
+        gpu_pct,
+        uptime_secs: System::uptime(),
+        total_processes: processes.len(),
+        total_threads,
+        total_handles,
+    };
     let mut errors = Vec::new();
     if counts.is_empty() {
         errors.push("Windows process handle and thread counts are unavailable.".into());
@@ -415,6 +463,7 @@ pub fn snapshot() -> Snapshot {
         processes,
         services,
         sockets,
+        telemetry,
         elevated: native::elevated(),
         errors,
     }
@@ -445,19 +494,53 @@ fn identity(handle: &ProcessHandle) -> Option<u64> {
         .then(|| (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime))
 }
 
-pub(crate) fn process_token(process: &sysinfo::Process) -> Option<String> {
+fn priority_class_label(class: u32) -> &'static str {
+    match class {
+        IDLE_PRIORITY_CLASS => "Idle",
+        BELOW_NORMAL_PRIORITY_CLASS => "Below Normal",
+        NORMAL_PRIORITY_CLASS => "Normal",
+        ABOVE_NORMAL_PRIORITY_CLASS => "Above Normal",
+        HIGH_PRIORITY_CLASS => "High",
+        REALTIME_PRIORITY_CLASS => "Realtime",
+        _ => "—",
+    }
+}
+
+fn parse_priority_class(level: &str) -> Result<u32, String> {
+    match level.trim().to_ascii_lowercase().as_str() {
+        "idle" => Ok(IDLE_PRIORITY_CLASS),
+        "below_normal" => Ok(BELOW_NORMAL_PRIORITY_CLASS),
+        "normal" => Ok(NORMAL_PRIORITY_CLASS),
+        "above_normal" => Ok(ABOVE_NORMAL_PRIORITY_CLASS),
+        "high" => Ok(HIGH_PRIORITY_CLASS),
+        "realtime" => Err("Refusing to set Realtime priority to prevent system lockups.".into()),
+        other => Err(format!("Unsupported priority level '{other}'.")),
+    }
+}
+
+fn inspect_process_win32(process: &sysinfo::Process) -> (Option<String>, &'static str) {
     let pid = process.pid().as_u32();
     let name = process.name().to_string_lossy();
-    if protected(pid, &name) {
-        return None;
-    }
-    ProcessHandle::open(pid, PROCESS_QUERY_LIMITED_INFORMATION)
-        .ok()
-        .and_then(|handle| identity(&handle))
-        .filter(|&created| {
-            (created.saturating_sub(116_444_736_000_000_000) / 10_000_000) == process.start_time()
-        })
-        .map(|value| value.to_string())
+    let Ok(handle) = ProcessHandle::open(pid, PROCESS_QUERY_LIMITED_INFORMATION) else {
+        return (None, "—");
+    };
+    let class = unsafe { GetPriorityClass(handle.0) };
+    let priority = priority_class_label(class);
+    let token = if protected(pid, &name) {
+        None
+    } else {
+        identity(&handle)
+            .filter(|&created| {
+                (created.saturating_sub(116_444_736_000_000_000) / 10_000_000)
+                    == process.start_time()
+            })
+            .map(|value| value.to_string())
+    };
+    (token, priority)
+}
+
+pub(crate) fn process_token(process: &sysinfo::Process) -> Option<String> {
+    inspect_process_win32(process).0
 }
 
 fn protected(pid: u32, name: &str) -> bool {
@@ -553,6 +636,33 @@ pub fn terminate(pid: u32, token: &str) -> Result<(), String> {
         return Err("This Windows or CoreWatch process is protected.".into());
     }
     if unsafe { TerminateProcess(handle.0, 1) } == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(())
+}
+
+pub fn set_priority(pid: u32, token: &str, level: &str) -> Result<(), String> {
+    let class = parse_priority_class(level)?;
+    let handle =
+        ProcessHandle::open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION)?;
+    if !identity(&handle).is_some_and(|creation| token.parse::<u64>() == Ok(creation)) {
+        return Err(
+            "That process has exited or the PID has been reused. Refresh the snapshot.".into(),
+        );
+    }
+    let (mut critical, mut size) = (0, 32768);
+    let mut path = vec![0u16; size as usize];
+    if unsafe { IsProcessCritical(handle.0, &mut critical) } == 0
+        || critical != 0
+        || unsafe { QueryFullProcessImageNameW(handle.0, 0, path.as_mut_ptr(), &mut size) } == 0
+    {
+        return Err("Windows protects this process or its identity could not be verified.".into());
+    }
+    let path = String::from_utf16_lossy(&path[..size as usize]);
+    if protected(pid, path.rsplit('\\').next().unwrap_or(&path)) {
+        return Err("This Windows, CoreWatch, or anti-cheat process is protected.".into());
+    }
+    if unsafe { SetPriorityClass(handle.0, class) } == 0 {
         return Err(std::io::Error::last_os_error().to_string());
     }
     Ok(())
@@ -832,5 +942,45 @@ mod tests {
         assert!(super::protected(9999, "services.exe"));
         assert!(super::protected(9999, "svchost.exe"));
         assert!(!super::protected(9999, "myservice.exe"));
+    }
+
+    #[test]
+    fn priority_labels_and_parsing_reject_realtime() {
+        use super::{parse_priority_class, priority_class_label};
+        use windows_sys::Win32::System::Threading::{
+            ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, HIGH_PRIORITY_CLASS,
+            IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, REALTIME_PRIORITY_CLASS,
+        };
+
+        assert_eq!(priority_class_label(IDLE_PRIORITY_CLASS), "Idle");
+        assert_eq!(
+            priority_class_label(BELOW_NORMAL_PRIORITY_CLASS),
+            "Below Normal"
+        );
+        assert_eq!(priority_class_label(NORMAL_PRIORITY_CLASS), "Normal");
+        assert_eq!(
+            priority_class_label(ABOVE_NORMAL_PRIORITY_CLASS),
+            "Above Normal"
+        );
+        assert_eq!(priority_class_label(HIGH_PRIORITY_CLASS), "High");
+        assert_eq!(priority_class_label(REALTIME_PRIORITY_CLASS), "Realtime");
+        assert_eq!(priority_class_label(0), "—");
+
+        assert_eq!(parse_priority_class("idle").unwrap(), IDLE_PRIORITY_CLASS);
+        assert_eq!(
+            parse_priority_class("below_normal").unwrap(),
+            BELOW_NORMAL_PRIORITY_CLASS
+        );
+        assert_eq!(
+            parse_priority_class("normal").unwrap(),
+            NORMAL_PRIORITY_CLASS
+        );
+        assert_eq!(
+            parse_priority_class("above_normal").unwrap(),
+            ABOVE_NORMAL_PRIORITY_CLASS
+        );
+        assert_eq!(parse_priority_class("high").unwrap(), HIGH_PRIORITY_CLASS);
+        assert!(parse_priority_class("realtime").is_err());
+        assert!(parse_priority_class("bogus").is_err());
     }
 }

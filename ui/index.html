@@ -1124,21 +1124,40 @@
     <section id="viewTasksPortsPanel" class="tab-view-panel tasks-panel" hidden aria-labelledby="tasks-title">
         <header class="tasks-header">
             <h2 id="tasks-title">🧭 Tasks, Windows Services &amp; Open Ports Inspector</h2>
-            <div class="panel-actions"><button id="tasks-slowdown-btn" type="button" class="console-clear-btn" title="Run on-demand Why is my PC slow? diagnostic">🐢 Slowdown Check</button><span id="tasks-stamp">Snapshot: —</span><button id="tasks-live" type="button" class="console-clear-btn" aria-pressed="false">Live: OFF</button><button id="tasks-refresh" type="button" class="console-clear-btn btn-accent-action">Refresh Snapshot</button></div>
+            <div class="panel-actions"><button id="tasks-slowdown-btn" type="button" class="console-clear-btn" title="Run on-demand Why is my PC slow? diagnostic">🐢 Slowdown Check</button><span id="tasks-stamp">Snapshot: —</span><button id="tasks-graph-toggle" type="button" class="console-clear-btn active" aria-pressed="true" title="Show or hide live CPU/RAM/GPU telemetry graph">📊 Hide Graph</button><button id="tasks-live" type="button" class="console-clear-btn" aria-pressed="false">Live: OFF</button><button id="tasks-refresh" type="button" class="console-clear-btn btn-accent-action">Refresh Snapshot</button></div>
         </header>
         <p class="tasks-intro">Inspect local process resources, stopped automatic services, and TCP or UDP sockets by owning process.</p>
         <div id="tasks-summary" class="tasks-summary"></div>
+        <div id="tasks-telemetry-strip" class="tasks-telemetry-strip">
+            <div class="tasks-graph-card">
+                <div class="tasks-graph-legend">
+                    <span class="tasks-leg-item"><span class="tasks-leg-dot is-cpu"></span>CPU <strong id="tasks-leg-cpu">—</strong></span>
+                    <span class="tasks-leg-item"><span class="tasks-leg-dot is-ram"></span>RAM <strong id="tasks-leg-ram">—</strong></span>
+                    <span class="tasks-leg-item"><span class="tasks-leg-dot is-gpu"></span>GPU <strong id="tasks-leg-gpu">—</strong></span>
+                    <span class="tasks-leg-hint" id="tasks-leg-hint">Live timeline (enable Live for auto-scroll)</span>
+                </div>
+                <canvas id="tasks-graph-canvas" class="tasks-graph-canvas" aria-label="CPU, RAM, and GPU usage timeline"></canvas>
+            </div>
+            <div class="tasks-meters-card">
+                <div class="tasks-graph-legend">
+                    <span class="tasks-leg-item">Logical Cores · GPU · RAM</span>
+                    <span class="tasks-leg-hint" id="tasks-cores-count">—</span>
+                </div>
+                <div id="tasks-core-bars" class="tasks-core-bars" aria-label="Per-core CPU, GPU, and RAM load meters"></div>
+            </div>
+        </div>
         <div class="tasks-toolbar">
             <div id="tasks-panes" class="panel-actions" aria-label="Task inspector view">
                 <button type="button" class="filter-pill active" data-task-pane="process">⚙️ Processes</button><button type="button" class="filter-pill" data-task-pane="service">🛠 Windows Services</button><button type="button" class="filter-pill" data-task-pane="socket">🔌 Ports &amp; Sockets</button>
             </div>
             <input id="tasks-search" class="tab-search-input" type="search" aria-label="Search tasks, services or sockets" placeholder="Search process, PID, service, port, IP, or path…">
-            <select id="tasks-sort" class="tab-sort-select" aria-label="Sort processes"><option value="ram">RAM ↓</option><option value="cpu">CPU ↓</option><option value="handles">Handles ↓</option><option value="threads">Threads ↓</option><option value="pid">PID ↑</option><option value="name">Name A–Z</option></select>
+            <select id="tasks-sort" class="tab-sort-select" aria-label="Sort processes"><option value="ram">RAM ↓</option><option value="cpu">CPU ↓</option><option value="priority">Priority ↓</option><option value="handles">Handles ↓</option><option value="threads">Threads ↓</option><option value="pid">PID ↑</option><option value="name">Name A–Z</option></select>
         </div>
         <div id="tasks-filters" class="panel-actions" hidden></div>
         <p id="tasks-status" class="sharing-status" role="status">Loading local snapshot…</p>
         <div id="tasks-detail-panel" class="tasks-detail-card" hidden></div>
         <div class="tasks-scroll" tabindex="0" aria-label="Task inspector results"><table class="tasks-table"><thead id="tasks-columns"></thead><tbody id="tasks-rows"></tbody></table></div>
+        <footer id="tasks-footer-bar" class="tasks-footer-bar" aria-label="Live system telemetry summary"></footer>
     </section>
     </template>
     <template id="tpl-viewUltimaDiagXPanel">

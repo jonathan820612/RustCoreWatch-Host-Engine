@@ -134,6 +134,10 @@ Build a tailored `Setup.exe` containing only the modules, presets, companion too
 3. Pick your **Presets**, individual **Modules**, or paste an **`RCW1-` Stack Code**, choose **Baked** vs. **Custom Preset**, and click **Build Custom Installer**.
 4. Find your finished `RustCoreWatch-<version>-<Tag>-Setup.exe` and `SHA256SUMS.txt` in `dist\custom\`.
 
+<p align="center">
+  <img src="images/custom-installer-builder.png" alt="RustCoreWatch Interactive Custom Installer Builder" width="880" />
+</p>
+
 ### Option 2 — Full Release / Verification Pipeline
 ```powershell
 # Full build: Anti-Cheat Audit + Clippy + Unit Tests + Release .exe + Portable .zip + Setup.exe Installer + Defender Audit

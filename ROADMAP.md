@@ -68,7 +68,24 @@ For all shipped features and past changelogs, see **[Release Notes](https://gith
 
 ---
 
-## 6. Cross-Platform Engine (Windows 10 & Linux)
+## 6. Power-User Utilities & Process Workbench
+
+- [ ] **🔓 File Locksmith ("Who's Locking This File?")**
+  - Uses the native Win32 Restart Manager API (`RmStartSession` / `RmGetList`, zero kernel drivers) inside **Tasks & Ports** / **Disk Map** to show which processes lock a file or folder, with safe termination (protecting OS & anti-cheat processes).
+- [ ] **📦 App Center: Pin / Ignore Versions & Package Bundle Export/Import**
+  - Let users **Pin** or **Skip Version** on noisy apps in Updates, and **Export / Import a Package Bundle (`.json`)** to 1-click reinstall their software stack on a fresh Windows setup.
+- [ ] **🗑️ App Center: Bulk Uninstall & Post-Uninstall Leftover Folder Scanner**
+  - Multi-select checkboxes for sequential **Bulk Uninstall**, plus an optional post-uninstall scan of `AppData`, `ProgramData`, and `Program Files` for leftover app folders (sent safely to the **Recycle Bin** — zero snake-oil registry cleaners).
+- [ ] **🧹 Safe Disk & Cache Cleaner**
+  - Dry-run preview of real GB-level caches (`%TEMP%`, Windows Update cache, crash minidumps, DirectX/NVIDIA/AMD shader caches, and Discord/Steam/VS Code caches) integrated with **Disk Map**.
+- [ ] **📝 Hosts File & Environment Variables (`PATH`) Editor**
+  - Clean toggleable `hosts` file editor (with automatic backup) and User/System `PATH` inspector that highlights missing or duplicate directories.
+- [ ] **📊 Pro Processes Workbench (Process Lasso–Inspired)**
+  - Collapsible top telemetry strip (**CPU / GPU / RAM** live timeline graph + per-core/CCD utilization bars), **`All Processes` / `Active Processes`** filter tabs, compact dense table with real process icons + **Priority / Affinity / I/O Priority / Threads / Status** columns + right-click persistent rules (respecting **Anti-Cheat Safe Mode**), and a live bottom summary bar.
+
+---
+
+## 7. Cross-Platform Engine (Windows 10 & Linux)
 
 - [ ] **`corewatch-platform` Trait Abstraction & First-Class Windows 10 (22H2+) Support** — **`🔐 Requires Signed Installer`** *(for signed Win10/Win11 installer & MSIX parity)*
   - Extract OS-specific Win32/WMI/COM code behind clean Rust traits (`PlatformTelemetry`, `PlatformSensors`, `PlatformNetwork`, `PlatformDevices`, `PlatformAudio`, `PlatformBluetooth`, `PlatformPower`, `PlatformStorage`, `PlatformPrivileges`) with a runtime OS-build capability matrix and Windows 10 + Windows 11 verification.

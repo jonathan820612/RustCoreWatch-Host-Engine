@@ -3,6 +3,11 @@
 function createTasksView(invoke) {
     const search = byId("tasks-search");
     const sort = byId("tasks-sort");
+    const graphToggle = byId("tasks-graph-toggle");
+    const telemetryStrip = byId("tasks-telemetry-strip");
+    const graphCanvas = byId("tasks-graph-canvas");
+    const coreBarsEl = byId("tasks-core-bars");
+    const footerBar = byId("tasks-footer-bar");
     const liveButton = byId("tasks-live");
     const refreshButton = byId("tasks-refresh");
     const filters = byId("tasks-filters");
@@ -14,6 +19,10 @@ function createTasksView(invoke) {
     let owners = new Map();
     let active = false;
     let live = false;
+    let graphVisible = localStorage.getItem("cw.tasks.graphVisible") !== "false";
+    const telemetryHistory = [];
+    const MAX_GRAPH_POINTS = 60;
+    let prevDiskIo = new Map();
     let timer;
     let refreshing = null;
     let changing = false;
@@ -37,7 +46,7 @@ function createTasksView(invoke) {
 
     const tabs = [...byId("tasks-panes").querySelectorAll("button")];
     const ruleSets = {
-        process: [["grouped", "🌳 Grouped Families"], ["flat", "☰ Flat List"]],
+        process: [["grouped", "🌳 Grouped Families"], ["active", "⚡ Active Processes"], ["flat", "☰ Flat List"]],
         service: [["all", "All Services"], ["auto", "⚠ Stopped Auto"], ["running", "Running"], ["stopped", "Stopped"], ["disabled", "Disabled"]],
         socket: [["listen", "TCP Listening"], ["established", "Established TCP"], ["udp", "UDP Endpoints"], ["all", "All Sockets"]]
     };
@@ -137,6 +146,190 @@ function createTasksView(invoke) {
 
     function formatRam(bytes) {
         return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GiB` : `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+    }
+
+    const PRIORITY_OPTIONS = [
+        ["high", "High"],
+        ["above_normal", "Above Normal"],
+        ["normal", "Normal"],
+        ["below_normal", "Below Normal"],
+        ["idle", "Idle"]
+    ];
+
+    function priorityRank(prio) {
+        switch (prio) {
+            case "Realtime": return 6;
+            case "High": return 5;
+            case "Above Normal": return 4;
+            case "Normal": return 3;
+            case "Below Normal": return 2;
+            case "Idle": return 1;
+            default: return 0;
+        }
+    }
+
+    function priorityClassMod(prio) {
+        switch (prio) {
+            case "Realtime":
+            case "High": return "is-high";
+            case "Above Normal": return "is-above";
+            case "Normal": return "is-normal";
+            case "Below Normal": return "is-below";
+            case "Idle": return "is-idle";
+            default: return "";
+        }
+    }
+
+    function priorityBadge(prio) {
+        const label = prio || "—";
+        const mod = priorityClassMod(label);
+        return element("span", "tasks-prio-badge" + (mod ? ` ${mod}` : ""), label);
+    }
+
+    function formatSystemUptime(secs) {
+        if (!secs) return "—";
+        const d = Math.floor(secs / 86400);
+        const h = Math.floor((secs % 86400) / 3600);
+        const m = Math.floor((secs % 3600) / 60);
+        if (d > 0) return `${d}d ${h}h ${m}m`;
+        if (h > 0) return `${h}h ${m}m`;
+        return `${m}m ${secs % 60}s`;
+    }
+
+    function updateTelemetryStripVisibility() {
+        const showStrip = pane === "process" && graphVisible;
+        if (telemetryStrip) telemetryStrip.hidden = !showStrip;
+        if (graphToggle) {
+            graphToggle.hidden = pane !== "process";
+            boolButton(graphToggle, graphVisible);
+            graphToggle.textContent = graphVisible ? "📊 Hide Graph" : "📊 Show Graph";
+        }
+    }
+
+    function drawTelemetryGraph() {
+        if (!graphCanvas || !telemetryStrip || telemetryStrip.hidden) return;
+        const rect = graphCanvas.getBoundingClientRect();
+        const w = Math.max(120, Math.floor(rect.width));
+        const h = Math.max(60, Math.floor(rect.height || 76));
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if (graphCanvas.width !== Math.floor(w * dpr) || graphCanvas.height !== Math.floor(h * dpr)) {
+            graphCanvas.width = Math.floor(w * dpr);
+            graphCanvas.height = Math.floor(h * dpr);
+        }
+        const ctx = graphCanvas.getContext("2d");
+        if (!ctx) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        // Subtle horizontal 25% / 50% / 75% grid lines
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
+        ctx.lineWidth = 1;
+        for (const pct of [0.25, 0.5, 0.75]) {
+            const y = Math.round(h - pct * (h - 6) - 3) + 0.5;
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(w, y);
+            ctx.stroke();
+        }
+
+        if (!telemetryHistory.length) return;
+        const count = MAX_GRAPH_POINTS;
+        const stepX = w / Math.max(1, count - 1);
+        const startIdx = count - telemetryHistory.length;
+
+        const plotLine = (getter, color, fillColor = null) => {
+            const pts = [];
+            telemetryHistory.forEach((pt, idx) => {
+                const v = getter(pt);
+                if (v == null || Number.isNaN(v)) return;
+                const x = (startIdx + idx) * stepX;
+                const y = h - 3 - (Math.max(0, Math.min(100, v)) / 100) * (h - 6);
+                pts.push([x, y]);
+            });
+            if (!pts.length) return;
+            if (pts.length === 1) {
+                pts.unshift([Math.max(0, pts[0][0] - stepX), pts[0][1]]);
+            }
+            if (fillColor) {
+                ctx.beginPath();
+                ctx.moveTo(pts[0][0], h - 2);
+                for (const [x, y] of pts) ctx.lineTo(x, y);
+                ctx.lineTo(pts[pts.length - 1][0], h - 2);
+                ctx.closePath();
+                ctx.fillStyle = fillColor;
+                ctx.fill();
+            }
+            ctx.beginPath();
+            pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.6;
+            ctx.lineJoin = "round";
+            ctx.stroke();
+        };
+
+        plotLine((p) => p.ramPct, "#63b3ed");
+        plotLine((p) => p.gpu, "#f6ad55");
+        plotLine((p) => p.cpu, "#48bb78", "rgba(72, 187, 120, 0.18)");
+    }
+
+    function renderCoreBars(tel) {
+        if (!tel || !coreBarsEl) return;
+        const ramPct = tel.ram_total ? (tel.ram_used / tel.ram_total) * 100 : 0;
+        const legCpu = byId("tasks-leg-cpu");
+        const legRam = byId("tasks-leg-ram");
+        const legGpu = byId("tasks-leg-gpu");
+        const coresCount = byId("tasks-cores-count");
+        if (legCpu) legCpu.textContent = `${tel.cpu_pct.toFixed(1)}%`;
+        if (legRam) legRam.textContent = `${ramPct.toFixed(0)}%`;
+        if (legGpu) legGpu.textContent = tel.gpu_pct != null ? `${tel.gpu_pct.toFixed(0)}%` : "N/A";
+        const cores = tel.per_core_cpu || [];
+        if (coresCount) coresCount.textContent = `${cores.length} logical`;
+
+        const frag = document.createDocumentFragment();
+        const makeBar = (pct, title, cls = "", label = "") => {
+            const col = element("div", "tasks-bar-col");
+            col.title = title;
+            const track = element("div", "tasks-bar-track");
+            const fill = element("div", "tasks-bar-fill" + (cls ? ` ${cls}` : ""));
+            fill.style.height = `${Math.max(2, Math.min(100, pct)).toFixed(0)}%`;
+            track.append(fill);
+            col.append(track);
+            if (label) col.append(element("span", "tasks-bar-lbl", label));
+            return col;
+        };
+
+        cores.forEach((pct, i) => {
+            const tone = pct >= 85 ? "is-crit" : pct >= 60 ? "is-warn" : "";
+            frag.append(makeBar(pct, `Core ${i}: ${pct.toFixed(1)}%`, tone));
+        });
+        frag.append(element("div", "tasks-bar-sep"));
+        frag.append(makeBar(tel.gpu_pct ?? 0, tel.gpu_pct != null ? `GPU: ${tel.gpu_pct.toFixed(1)}%` : "GPU: N/A", "is-gpu", "GPU"));
+        frag.append(makeBar(ramPct, `RAM: ${ramPct.toFixed(1)}% (${formatRam(tel.ram_used)} / ${formatRam(tel.ram_total)})`, "is-ram", "RAM"));
+        coreBarsEl.replaceChildren(frag);
+    }
+
+    function renderFooter(tel) {
+        if (!footerBar) return;
+        if (!tel) {
+            footerBar.hidden = true;
+            return;
+        }
+        footerBar.hidden = false;
+        const ramPct = tel.ram_total ? ((tel.ram_used / tel.ram_total) * 100).toFixed(0) : "0";
+        const items = [
+            ["CPU", `${tel.cpu_pct.toFixed(1)}%`],
+            ["GPU", tel.gpu_pct != null ? `${tel.gpu_pct.toFixed(0)}%` : "N/A"],
+            ["RAM", `${formatRam(tel.ram_used)} / ${formatRam(tel.ram_total)} (${ramPct}%)`],
+            ["Processes", locale.format(tel.total_processes)],
+            ["Threads", locale.format(tel.total_threads)],
+            ["Handles", locale.format(tel.total_handles)],
+            ["Uptime", formatSystemUptime(tel.uptime_secs)]
+        ];
+        footerBar.replaceChildren(...items.map(([k, v]) => {
+            const span = element("span", "tasks-footer-item", `${k} `);
+            span.append(element("strong", "", v));
+            return span;
+        }));
     }
 
     function attachProcessIcon(procCell, path, prefixNodes = []) {
@@ -268,6 +461,7 @@ function createTasksView(invoke) {
         }
         kpi.append(
             parentChip,
+            addChip("Priority", proc.priority || "—"),
             addChip("CPU", `${proc.cpu.toFixed(1)}%`, proc.cpu >= 25 ? "crit" : proc.cpu >= 10 ? "warn" : ""),
             addChip("RAM", formatRam(proc.ram), proc.ram >= 4 * 1024 ** 3 ? "crit" : proc.ram >= 1024 ** 3 ? "warn" : ""),
             addChip("Handles", proc.handles != null ? locale.format(proc.handles) : "—"),
@@ -334,6 +528,8 @@ function createTasksView(invoke) {
             row.classList.add("tasks-row-selected");
             renderProcessDetail(process);
         });
+        const prioTd = element("td", "");
+        prioTd.append(priorityBadge(process.priority));
         const cpuTd = element("td", "tasks-number" + (process.cpu >= 25 ? " task-sev-crit" : process.cpu >= 10 ? " task-sev-warn" : ""), process.cpu.toFixed(1) + "%");
         const ramTd = element("td", "tasks-number" + (process.ram >= 4 * 1024 ** 3 ? " task-sev-crit" : process.ram >= 1024 ** 3 ? " task-sev-warn" : ""), ram);
         const hdlTd = element("td", "tasks-number" + ((process.handles ?? 0) >= 15000 ? " task-sev-crit" : (process.handles ?? 0) >= 5000 ? " task-sev-warn" : ""), process.handles != null ? locale.format(process.handles) : "—");
@@ -342,7 +538,7 @@ function createTasksView(invoke) {
         if (treeBranch) procCell.classList.add("tasks-child-cell");
         const prefix = treeBranch ? [element("span", "tasks-tree-branch", treeBranch)] : [];
         attachProcessIcon(procCell, process.path, prefix);
-        row.append(procCell, element("td", "tasks-number", locale.format(process.pid)), cpuTd, ramTd, hdlTd, thrTd, actions);
+        row.append(procCell, element("td", "tasks-number", locale.format(process.pid)), prioTd, cpuTd, ramTd, hdlTd, thrTd, actions);
         if (typeof bindContextMenu === "function") {
             bindContextMenu(row, `${process.name} (PID ${process.pid})`, () => {
                 const items = [
@@ -366,6 +562,15 @@ function createTasksView(invoke) {
                     items.push({ id: "services", name: `🛠 View Hosted Services (${svcCount})`, run: () => { search.value = String(process.pid); select("service"); } });
                 }
                 if (process.token) {
+                    items.push({ kind: "separator" });
+                    for (const [level, label] of PRIORITY_OPTIONS) {
+                        const isCur = process.priority === label;
+                        items.push({
+                            id: `prio-${level}`,
+                            name: `${isCur ? "✓ " : "   "}Priority: ${label}`,
+                            run: () => act({ kind: "set_priority", pid: process.pid, token: process.token, level }, `Set ${process.name} priority to ${label}`)
+                        });
+                    }
                     items.push(
                         { kind: "separator" },
                         { id: "end", name: `🛑 End ${process.name} (PID ${process.pid})`, tone: "danger", run: () => act({ kind: "terminate", pid: process.pid, token: process.token }, `End ${process.name} (PID ${process.pid})`, true) }
@@ -393,6 +598,8 @@ function createTasksView(invoke) {
         if (titleEl) {
             titleEl.append(element("span", "tasks-group-count", `${group.children.length}`));
         }
+        const prioTd = element("td", "");
+        prioTd.append(priorityBadge(group.priority));
         const cpuTd = element("td", "tasks-number" + (group.cpu >= 25 ? " task-sev-crit" : group.cpu >= 10 ? " task-sev-warn" : ""), group.cpu.toFixed(1) + "%");
         const ramTd = element("td", "tasks-number" + (group.ram >= 4 * 1024 ** 3 ? " task-sev-crit" : group.ram >= 1024 ** 3 ? " task-sev-warn" : ""), formatRam(group.ram));
         const hdlTd = element("td", "tasks-number" + (group.handles >= 15000 ? " task-sev-crit" : group.handles >= 5000 ? " task-sev-warn" : ""), locale.format(group.handles));
@@ -406,12 +613,13 @@ function createTasksView(invoke) {
             bar.append(button("End All", () => void terminateFamily(group), true));
         }
         actsCell.append(bar);
-        row.append(procCell, element("td", "tasks-number", `${group.children.length} procs`), cpuTd, ramTd, hdlTd, thrTd, actsCell);
+        row.append(procCell, element("td", "tasks-number", `${group.children.length} procs`), prioTd, cpuTd, ramTd, hdlTd, thrTd, actsCell);
         return row;
     }
 
     function compareProcesses(a, b, key, dir) {
         if (key === "name") return dir * a.name.localeCompare(b.name) || a.pid - b.pid;
+        if (key === "priority") return dir * (priorityRank(a.priority) - priorityRank(b.priority)) || a.pid - b.pid;
         return dir * ((a[key] ?? -1) - (b[key] ?? -1)) || a.pid - b.pid;
     }
 
@@ -433,12 +641,15 @@ function createTasksView(invoke) {
                 const handles = children.reduce((s, p) => s + (p.handles ?? 0), 0);
                 const threads = children.reduce((s, p) => s + (p.threads ?? 0), 0);
                 const path = children.find((p) => p.path)?.path || "";
+                const prios = new Set(children.map((p) => p.priority).filter((v) => v && v !== "—"));
+                const priority = prios.size === 1 ? [...prios][0] : prios.size > 1 ? "Mixed" : "—";
                 entries.push({
                     isGroup: true,
                     key: k,
                     name: children[0].name,
                     path,
                     pid: children[0].pid,
+                    priority,
                     cpu,
                     ram,
                     handles,
@@ -588,6 +799,8 @@ function createTasksView(invoke) {
         sort.hidden = pane !== "process";
         filters.hidden = false;
         for (const button of filters.children) boolButton(button, button.dataset.taskFilter === filter);
+        updateTelemetryStripVisibility();
+        if (pane === "process" && graphVisible) drawTelemetryGraph();
         if (!snapshot) return;
         if (inspectedPid != null) {
             const currentProc = owners.get(inspectedPid) || null;
@@ -601,8 +814,8 @@ function createTasksView(invoke) {
             const matched = snapshot.processes.filter((p) => searchMatch(p.name, p.pid, p.path));
             const key = curSort.key;
             const dir = curSort.dir;
-            columns = [["name", "Process / Path"], ["pid", "PID"], ["cpu", "CPU"], ["ram", "RAM"], ["handles", "Handles"], ["threads", "Threads"], [null, "Actions"]];
-            if (filter !== "flat") {
+            columns = [["name", "Process / Path"], ["pid", "PID"], ["priority", "Priority"], ["cpu", "CPU"], ["ram", "RAM"], ["handles", "Handles"], ["threads", "Threads"], [null, "Actions"]];
+            if (filter === "grouped") {
                 const grouped = groupProcessRows(matched, key, dir);
                 totalMatchedRows = grouped.length;
                 const slice = grouped.slice(0, visibleLimit);
@@ -634,8 +847,13 @@ function createTasksView(invoke) {
                 status.textContent = [notice, customStatus, ...snapshot.errors].filter(Boolean).join(" ");
                 return;
             }
-            rows = matched.sort((a, b) => compareProcesses(a, b, key, dir));
-            [makeRow, total, name] = [processRow, snapshot.processes.length, "processes"];
+            let activeSource = matched;
+            if (filter === "active") {
+                activeSource = matched.filter((p) => p.cpu >= 0.3 || (p._diskDelta || 0) > 4096);
+                if (!activeSource.length) activeSource = matched.filter((p) => p.cpu >= 0.1);
+            }
+            rows = activeSource.sort((a, b) => compareProcesses(a, b, key, dir));
+            [makeRow, total, name] = [processRow, snapshot.processes.length, filter === "active" ? "active processes" : "processes"];
         } else if (pane === "service") {
             rows = snapshot.services.filter((s) => serviceMatches(s) && searchMatch(s.name, s.display_name, s.start_name, s.binary_path, s.process_id));
             const key = curSort.key;
@@ -739,6 +957,22 @@ function createTasksView(invoke) {
         clearTimeout(timer);
         refreshButton.disabled = true;
         refreshing = invoke("tasks_snapshot").then((data) => {
+            const nextDisk = new Map();
+            for (const p of data.processes) {
+                const io = (p.disk_read || 0) + (p.disk_written || 0);
+                const prev = prevDiskIo.get(p.pid);
+                p._diskDelta = prev != null ? Math.max(0, io - prev) : 0;
+                nextDisk.set(p.pid, io);
+            }
+            prevDiskIo = nextDisk;
+            if (data.telemetry) {
+                const tel = data.telemetry;
+                const ramPct = tel.ram_total ? (tel.ram_used / tel.ram_total) * 100 : 0;
+                telemetryHistory.push({ cpu: tel.cpu_pct, ramPct, gpu: tel.gpu_pct });
+                if (telemetryHistory.length > MAX_GRAPH_POINTS) telemetryHistory.shift();
+                renderCoreBars(tel);
+                renderFooter(tel);
+            }
             snapshot = data;
             owners = new Map(data.processes.map((process) => [process.pid, process]));
             show("tasks-stamp", "Snapshot: " + new Date().toLocaleTimeString());
@@ -754,6 +988,15 @@ function createTasksView(invoke) {
     }
 
     tabs.forEach((tab) => tab.addEventListener("click", () => select(tab.dataset.taskPane)));
+    graphToggle?.addEventListener("click", () => {
+        graphVisible = !graphVisible;
+        localStorage.setItem("cw.tasks.graphVisible", String(graphVisible));
+        updateTelemetryStripVisibility();
+        if (graphVisible && pane === "process") drawTelemetryGraph();
+    });
+    window.addEventListener("resize", () => {
+        if (active && pane === "process" && graphVisible) drawTelemetryGraph();
+    });
     search.addEventListener("input", () => {
         clearTimeout(searchTimer);
         searchTimer = setTimeout(() => requestRender(true), 120);
