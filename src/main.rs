@@ -4790,6 +4790,7 @@ impl lan_mesh::MeshHostCallbacks for MainMeshHost {
             active_alerts_count: self.alerts.unread_count(),
             rustdesk_id: lan_mesh::local_rustdesk_id(),
             rustdesk_direct_ip: lan_mesh::local_rustdesk_direct_ip(),
+            pending_shutdown_remaining_sec: None,
         }
     }
 
@@ -4943,6 +4944,30 @@ impl lan_mesh::MeshHostCallbacks for MainMeshHost {
             "crit",
             &detail,
         );
+        let _ = tauri::Emitter::emit_to(&self.app, "main", "lan-mesh-shutdown-changed", ());
+        Ok(())
+    }
+
+    fn on_shutdown_cancel_requested(&self, actor: &str) -> Result<(), String> {
+        use std::os::windows::process::CommandExt;
+        let status = std::process::Command::new("shutdown.exe")
+            .args(["/a"])
+            .creation_flags(0x0800_0000)
+            .status()
+            .map_err(|e| format!("Failed invoking shutdown.exe /a: {e}"))?;
+        // Exit code 1116 (ERROR_NO_SHUTDOWN_IN_PROGRESS) is safe to treat as already aborted.
+        if !status.success() && status.code() != Some(1116) {
+            return Err(format!(
+                "shutdown.exe /a returned exit code {:?}.",
+                status.code()
+            ));
+        }
+        self.alerts.record_external_alert(
+            "✅ Scheduled shutdown cancelled",
+            "ok",
+            &format!("Windows shutdown timer aborted by {actor}."),
+        );
+        let _ = tauri::Emitter::emit_to(&self.app, "main", "lan-mesh-shutdown-changed", ());
         Ok(())
     }
 }
@@ -4957,6 +4982,13 @@ fn lan_mesh_active_peer(
     mesh: State<'_, Arc<lan_mesh::LanMeshEngine>>,
 ) -> Option<lan_mesh::ActivePeerNotice> {
     mesh.active_peer_banner()
+}
+
+#[tauri::command]
+fn lan_mesh_pending_shutdown(
+    mesh: State<'_, Arc<lan_mesh::LanMeshEngine>>,
+) -> Option<lan_mesh::PendingShutdownNotice> {
+    mesh.pending_shutdown_banner()
 }
 
 #[tauri::command]
@@ -6780,6 +6812,7 @@ fn main() {
             creator_on_air_orchestrate,
             lan_mesh_state,
             lan_mesh_active_peer,
+            lan_mesh_pending_shutdown,
             lan_mesh_action,
             wsl_state,
             wsl_action,

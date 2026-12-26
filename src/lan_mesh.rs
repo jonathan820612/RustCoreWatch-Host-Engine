@@ -134,6 +134,8 @@ pub struct PeerTelemetrySnapshot {
     pub rustdesk_id: Option<String>,
     #[serde(default)]
     pub rustdesk_direct_ip: bool,
+    #[serde(default)]
+    pub pending_shutdown_remaining_sec: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -163,6 +165,16 @@ pub struct ActivePeerNotice {
     pub peer_name: String,
     pub action: String,
     pub expires_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingShutdownNotice {
+    pub requested_by: String,
+    pub scheduled_at_ms: u64,
+    pub execute_at_ms: u64,
+    pub total_seconds: u32,
+    pub remaining_seconds: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -227,6 +239,8 @@ pub struct LanMeshState {
     pub audit_log: Vec<MeshAuditEntry>,
     pub chat_messages: Vec<MeshChatMessage>,
     pub active_peer: Option<ActivePeerNotice>,
+    pub pending_shutdown: Option<PendingShutdownNotice>,
+    pub peer_shutdowns: HashMap<String, u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -302,6 +316,10 @@ pub enum LanMeshAction {
         #[serde(default)]
         delay_minutes: u32,
     },
+    CancelPeerShutdown {
+        node_id: String,
+    },
+    CancelLocalShutdown,
     PullDiagx {
         node_id: String,
     },
@@ -332,6 +350,9 @@ pub trait MeshHostCallbacks: Send + Sync {
     fn on_shutdown_requested(&self, _peer_name: &str, _delay_seconds: u32) -> Result<(), String> {
         Ok(())
     }
+    fn on_shutdown_cancel_requested(&self, _actor: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 struct RuntimeState {
@@ -343,6 +364,8 @@ struct RuntimeState {
     peer_errors: HashMap<String, String>,
     chat_messages: Vec<MeshChatMessage>,
     active_peer: Option<ActivePeerNotice>,
+    pending_shutdown: Option<PendingShutdownNotice>,
+    peer_shutdowns: HashMap<String, u64>,
     pair_rate: HashMap<String, Instant>,
 }
 
@@ -411,6 +434,8 @@ impl LanMeshEngine {
                 peer_errors: HashMap::new(),
                 chat_messages: Vec::new(),
                 active_peer: None,
+                pending_shutdown: None,
+                peer_shutdowns: HashMap::new(),
                 pair_rate: HashMap::new(),
             }),
             servers: Mutex::new(None),
@@ -446,6 +471,19 @@ impl LanMeshEngine {
         rt.active_peer.clone()
     }
 
+    pub fn pending_shutdown_banner(&self) -> Option<PendingShutdownNotice> {
+        let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        let now = now_ms();
+        if let Some(ref mut ps) = rt.pending_shutdown {
+            if ps.execute_at_ms <= now {
+                rt.pending_shutdown = None;
+            } else {
+                ps.remaining_seconds = ps.execute_at_ms.saturating_sub(now).div_ceil(1000) as u32;
+            }
+        }
+        rt.pending_shutdown.clone()
+    }
+
     pub fn snapshot(&self) -> LanMeshState {
         let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_ms();
@@ -456,6 +494,14 @@ impl LanMeshEngine {
         if rt.active_peer.as_ref().is_some_and(|n| n.expires_ms <= now) {
             rt.active_peer = None;
         }
+        if let Some(ref mut ps) = rt.pending_shutdown {
+            if ps.execute_at_ms <= now {
+                rt.pending_shutdown = None;
+            } else {
+                ps.remaining_seconds = ps.execute_at_ms.saturating_sub(now).div_ceil(1000) as u32;
+            }
+        }
+        rt.peer_shutdowns.retain(|_, &mut exp| exp > now);
         let paired_ids: Vec<String> = rt.config.peers.iter().map(|p| p.node_id.clone()).collect();
         let mut discovered: Vec<DiscoveredPeer> = rt
             .discovered
@@ -488,6 +534,8 @@ impl LanMeshEngine {
             audit_log: rt.config.audit_log.clone(),
             chat_messages: rt.chat_messages.clone(),
             active_peer: rt.active_peer.clone(),
+            pending_shutdown: rt.pending_shutdown.clone(),
+            peer_shutdowns: rt.peer_shutdowns.clone(),
         }
     }
 
@@ -789,6 +837,8 @@ impl LanMeshEngine {
                 node_id,
                 delay_minutes,
             } => self.shutdown_peer(&node_id, delay_minutes)?,
+            LanMeshAction::CancelPeerShutdown { node_id } => self.cancel_peer_shutdown(&node_id)?,
+            LanMeshAction::CancelLocalShutdown => self.cancel_local_shutdown()?,
             LanMeshAction::PullDiagx { node_id } => self.pull_remote_diagx(&node_id)?,
             LanMeshAction::SyncRoom {
                 node_id,
@@ -1009,7 +1059,16 @@ impl LanMeshEngine {
             ) {
                 Ok((200, body)) => {
                     if let Ok(snap) = serde_json::from_slice::<PeerTelemetrySnapshot>(&body) {
+                        let now = now_ms();
                         let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(rem) = snap.pending_shutdown_remaining_sec
+                            && rem > 0
+                        {
+                            rt.peer_shutdowns
+                                .insert(peer.node_id.clone(), now + (rem as u64) * 1000);
+                        } else {
+                            rt.peer_shutdowns.remove(&peer.node_id);
+                        }
                         rt.peer_telemetry.insert(peer.node_id.clone(), snap);
                         rt.peer_errors.remove(&peer.node_id);
                         if let Some(p) = rt
@@ -1018,7 +1077,7 @@ impl LanMeshEngine {
                             .iter_mut()
                             .find(|p| p.node_id == peer.node_id)
                         {
-                            p.last_seen_ms = Some(now_ms());
+                            p.last_seen_ms = Some(now);
                         }
                         ok_count += 1;
                     }
@@ -1208,6 +1267,11 @@ impl LanMeshEngine {
         } else {
             format!("Scheduled shutdown in {mins} minute(s)")
         };
+        {
+            let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+            rt.peer_shutdowns
+                .insert(peer.node_id.clone(), now_ms() + (delay_secs as u64) * 1000);
+        }
         self.record_audit(&peer.name, "Remote Shutdown", &summary, true, false);
         Ok(if mins == 0 {
             format!(
@@ -1217,6 +1281,59 @@ impl LanMeshEngine {
         } else {
             format!("Scheduled shutdown on '{}' in {mins} minute(s).", peer.name)
         })
+    }
+
+    fn cancel_peer_shutdown(&self, node_id: &str) -> Result<String, String> {
+        let (my_id, peer) = self.peer_with_id(node_id)?;
+        let key = peer_key(&peer)?;
+        let (status, resp) = signed_peer_request(
+            &peer.host,
+            peer.port,
+            "POST",
+            "/mesh/shutdown-cancel",
+            &my_id,
+            &key,
+            b"{}",
+        )?;
+        if status >= 400 {
+            return Err(format!(
+                "Cancel shutdown rejected by '{}' (HTTP {status}): {}",
+                peer.name,
+                String::from_utf8_lossy(&resp)
+            ));
+        }
+        {
+            let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+            rt.peer_shutdowns.remove(&peer.node_id);
+            if let Some(tel) = rt.peer_telemetry.get_mut(&peer.node_id) {
+                tel.pending_shutdown_remaining_sec = None;
+            }
+        }
+        self.record_audit(
+            &peer.name,
+            "Cancel Shutdown",
+            "Cancelled scheduled remote shutdown",
+            true,
+            false,
+        );
+        Ok(format!("Cancelled scheduled shutdown on '{}'.", peer.name))
+    }
+
+    fn cancel_local_shutdown(&self) -> Result<String, String> {
+        self.callbacks.on_shutdown_cancel_requested("Local User")?;
+        let requester = {
+            let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+            rt.pending_shutdown.take().map(|p| p.requested_by)
+        };
+        let label = requester.as_deref().unwrap_or("Local PC");
+        self.record_audit(
+            label,
+            "Cancel Shutdown",
+            "Cancelled scheduled shutdown locally",
+            true,
+            false,
+        );
+        Ok("Cancelled scheduled Windows shutdown.".into())
     }
 
     fn pull_remote_diagx(&self, node_id: &str) -> Result<String, String> {
@@ -1384,7 +1501,9 @@ impl LanMeshEngine {
                     );
                     return;
                 }
-                let snap = self.callbacks.local_telemetry();
+                let mut snap = self.callbacks.local_telemetry();
+                snap.pending_shutdown_remaining_sec =
+                    self.pending_shutdown_banner().map(|p| p.remaining_seconds);
                 let bytes = serde_json::to_vec(&snap).unwrap_or_default();
                 write_http(&mut stream, "200 OK", &bytes);
             }
@@ -1689,6 +1808,17 @@ impl LanMeshEngine {
                     .clamp(5, 86_400);
                 match self.callbacks.on_shutdown_requested(&peer.name, delay_secs) {
                     Ok(()) => {
+                        let now = now_ms();
+                        {
+                            let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+                            rt.pending_shutdown = Some(PendingShutdownNotice {
+                                requested_by: peer.name.clone(),
+                                scheduled_at_ms: now,
+                                execute_at_ms: now + (delay_secs as u64) * 1000,
+                                total_seconds: delay_secs,
+                                remaining_seconds: delay_secs,
+                            });
+                        }
                         let msg = if delay_secs >= 60 {
                             format!(
                                 "Shutdown scheduled in {} minute(s) by peer",
@@ -1702,6 +1832,43 @@ impl LanMeshEngine {
                     }
                     Err(e) => {
                         self.record_audit(&peer.name, "Remote Shutdown", &e, false, true);
+                        write_http(&mut stream, "500 Internal Server Error", e.as_bytes());
+                    }
+                }
+            }
+            ("POST", "/mesh/shutdown-cancel") => {
+                if !peer.allow_workspace {
+                    self.record_audit(
+                        &peer.name,
+                        "Cancel Shutdown",
+                        "Denied (Workspace permission off)",
+                        false,
+                        true,
+                    );
+                    write_http(
+                        &mut stream,
+                        "403 Forbidden",
+                        b"Workspace permission disabled on peer.",
+                    );
+                    return;
+                }
+                match self.callbacks.on_shutdown_cancel_requested(&peer.name) {
+                    Ok(()) => {
+                        {
+                            let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+                            rt.pending_shutdown = None;
+                        }
+                        self.record_audit(
+                            &peer.name,
+                            "Cancel Shutdown",
+                            "Scheduled shutdown cancelled by peer",
+                            true,
+                            true,
+                        );
+                        write_http(&mut stream, "200 OK", b"{\"ok\":true}");
+                    }
+                    Err(e) => {
+                        self.record_audit(&peer.name, "Cancel Shutdown", &e, false, true);
                         write_http(&mut stream, "500 Internal Server Error", e.as_bytes());
                     }
                 }
@@ -3239,6 +3406,7 @@ mod tests {
             chats: Mutex<Vec<(String, String)>>,
             locked: AtomicBool,
             shutdown_secs: std::sync::atomic::AtomicU32,
+            shutdown_cancelled: std::sync::atomic::AtomicBool,
         }
         impl MeshHostCallbacks for ChatLockCapture {
             fn local_telemetry(&self) -> PeerTelemetrySnapshot {
@@ -3278,6 +3446,11 @@ mod tests {
                 self.shutdown_secs.store(delay_seconds, Ordering::SeqCst);
                 Ok(())
             }
+            fn on_shutdown_cancel_requested(&self, _actor: &str) -> Result<(), String> {
+                self.shutdown_cancelled.store(true, Ordering::SeqCst);
+                self.shutdown_secs.store(0, Ordering::SeqCst);
+                Ok(())
+            }
         }
 
         let dir_a = tempfile::tempdir().unwrap();
@@ -3286,6 +3459,7 @@ mod tests {
             chats: Mutex::new(Vec::new()),
             locked: AtomicBool::new(false),
             shutdown_secs: std::sync::atomic::AtomicU32::new(0),
+            shutdown_cancelled: std::sync::atomic::AtomicBool::new(false),
         });
         let node_a = LanMeshEngine::open_with_ports(
             Some(dir_a.path()),
@@ -3295,6 +3469,7 @@ mod tests {
                 chats: Mutex::new(Vec::new()),
                 locked: AtomicBool::new(false),
                 shutdown_secs: std::sync::atomic::AtomicU32::new(0),
+                shutdown_cancelled: std::sync::atomic::AtomicBool::new(false),
             }),
         );
         let node_b = LanMeshEngine::open_with_ports(Some(dir_b.path()), 0, 0, cap_b.clone());
@@ -3364,11 +3539,46 @@ mod tests {
         assert!(cap_b.locked.load(Ordering::SeqCst));
         node_a
             .execute(LanMeshAction::ShutdownPeer {
-                node_id: state_b.node_id,
+                node_id: state_b.node_id.clone(),
                 delay_minutes: 15,
             })
             .unwrap();
         assert_eq!(cap_b.shutdown_secs.load(Ordering::SeqCst), 900);
+        assert!(node_b.pending_shutdown_banner().is_some());
+        assert!(
+            node_a
+                .snapshot()
+                .peer_shutdowns
+                .contains_key(&state_b.node_id)
+        );
+
+        // Remote cancel clears countdown on both peers
+        node_a
+            .execute(LanMeshAction::CancelPeerShutdown {
+                node_id: state_b.node_id.clone(),
+            })
+            .unwrap();
+        assert!(cap_b.shutdown_cancelled.load(Ordering::SeqCst));
+        assert!(node_b.pending_shutdown_banner().is_none());
+        assert!(
+            !node_a
+                .snapshot()
+                .peer_shutdowns
+                .contains_key(&state_b.node_id)
+        );
+
+        // Re-schedule and test local cancel on target PC
+        cap_b.shutdown_cancelled.store(false, Ordering::SeqCst);
+        node_a
+            .execute(LanMeshAction::ShutdownPeer {
+                node_id: state_b.node_id,
+                delay_minutes: 10,
+            })
+            .unwrap();
+        assert!(node_b.pending_shutdown_banner().is_some());
+        node_b.execute(LanMeshAction::CancelLocalShutdown).unwrap();
+        assert!(cap_b.shutdown_cancelled.load(Ordering::SeqCst));
+        assert!(node_b.pending_shutdown_banner().is_none());
 
         node_a.stop();
         node_b.stop();

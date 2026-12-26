@@ -2240,3 +2240,35 @@ html[data-color-scheme="light"] .header-calendar-popover {
     color: var(--cw-text-muted);
     text-align: center;
 }
+.mesh-shutdown-banner:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 7px 14px;
+    background: linear-gradient(90deg, rgba(220, 38, 38, 0.28), rgba(185, 28, 28, 0.16));
+    border-bottom: 1px solid rgba(248, 113, 113, 0.72);
+    color: var(--cw-text-primary);
+    font-size: calc(12px * var(--cw-font-scale, 1));
+    z-index: 40;
+}
+.mesh-shutdown-info {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+.mesh-shutdown-icon {
+    font-size: 15px;
+    color: #f87171;
+}
+.mesh-shutdown-text {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.mesh-shutdown-cancel-btn {
+    flex-shrink: 0;
+    font-weight: 700;
+    padding: 4px 12px !important;
+}

@@ -643,8 +643,10 @@ pub fn terminate(pid: u32, token: &str) -> Result<(), String> {
 
 pub fn set_priority(pid: u32, token: &str, level: &str) -> Result<(), String> {
     let class = parse_priority_class(level)?;
-    let handle =
-        ProcessHandle::open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION)?;
+    let handle = ProcessHandle::open(
+        pid,
+        PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION,
+    )?;
     if !identity(&handle).is_some_and(|creation| token.parse::<u64>() == Ok(creation)) {
         return Err(
             "That process has exited or the PID has been reused. Refresh the snapshot.".into(),

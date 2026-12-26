@@ -1110,10 +1110,13 @@ function createExtraModules(invoke) {
                     launchTarget: app.launchTarget,
                 };
 
-            const card = element("div", "mod-card appstore-card" + (selectedPkgIds.has(activeVer.id) ? " is-active" : ""));
+            const card = element("div", "mod-card appstore-card" + (selectedPkgIds.has(activeVer.id) ? " is-active" : "") + (activeVer.installed ? " is-installed" : ""));
             const head = element("div", "mod-card-head appstore-card-head");
             const cb = document.createElement("input");
             cb.type = "checkbox";
+            cb.className = "appstore-card-check";
+            cb.title = `Select ${app.name} for batch install/uninstall`;
+            cb.setAttribute("aria-label", `Select ${app.name}`);
             cb.checked = selectedPkgIds.has(activeVer.id);
             cb.addEventListener("change", () => {
                 if (cb.checked) selectedPkgIds.add(activeVer.id);
@@ -1121,9 +1124,13 @@ function createExtraModules(invoke) {
                 card.classList.toggle("is-active", cb.checked);
                 updateBatchBtn();
             });
-            const right = element("span", "panel-actions appstore-card-badges");
-            head.append(element("strong", "appstore-card-title", app.name), right);
-            card.append(head, element("div", "mod-card-sub", app.description));
+            const titleEl = element("strong", "appstore-card-title", app.name);
+            titleEl.title = app.name;
+            head.append(titleEl, cb);
+
+            const badges = element("div", "appstore-card-badges");
+            const descEl = element("div", "mod-card-sub appstore-card-desc", app.description);
+            card.append(head, badges, descEl);
 
             let verSel = null;
             if (versions) {
@@ -1145,23 +1152,27 @@ function createExtraModules(invoke) {
 
             const foot = element("div", "mod-card-head appstore-card-foot");
             const renderCardState = () => {
-                right.replaceChildren();
+                badges.replaceChildren();
                 if (activeVer.installed) {
                     const instPill = pill("✓ Installed", "ok");
                     if (activeVer.installedVersion) instPill.title = `Installed version: ${activeVer.installedVersion}`;
-                    right.append(instPill);
+                    badges.append(instPill);
                 } else if (app.essential) {
-                    right.append(pill("★", "ok"));
+                    const essPill = pill("★ Recommended", "ok");
+                    essPill.title = "Recommended essential tool";
+                    badges.append(essPill);
                 }
-                right.append(pill(app.category, "neutral"), cb);
+                badges.append(pill(app.category, "neutral"));
                 cb.checked = selectedPkgIds.has(activeVer.id);
                 card.classList.toggle("is-active", cb.checked);
+                card.classList.toggle("is-installed", Boolean(activeVer.installed));
 
                 foot.replaceChildren();
                 const pkgText = activeVer.installedVersion ? `${activeVer.id} · v${activeVer.installedVersion}` : activeVer.id;
                 const pkgLabel = element("div", "mod-card-sub mod-mono appstore-pkg-id", pkgText);
                 pkgLabel.title = pkgText;
-                foot.append(pkgLabel);
+                const footBtns = element("div", "appstore-foot-actions");
+                foot.append(pkgLabel, footBtns);
                 if (activeVer.launchTarget) {
                     const launchBtn = actionButton("▶ Launch", (ev) => {
                         ev.preventDefault();
@@ -1178,7 +1189,7 @@ function createExtraModules(invoke) {
                     });
                     launchBtn.className = "console-clear-btn btn-accent-action appstore-launch-btn";
                     launchBtn.title = `Launch ${app.name} (${activeVer.launchTarget})`;
-                    foot.append(launchBtn);
+                    footBtns.append(launchBtn);
                 }
                 if (activeVer.installed) {
                     const unBtn = actionButton("🗑 Uninstall", async (ev) => {
@@ -1215,7 +1226,7 @@ function createExtraModules(invoke) {
                     });
                     unBtn.className = "console-clear-btn btn-danger appstore-launch-btn";
                     unBtn.title = `Uninstall ${app.name}`;
-                    foot.append(unBtn);
+                    footBtns.append(unBtn);
                 } else {
                     const instBtn = actionButton("⬇ Install", async (ev) => {
                         ev.preventDefault();
@@ -1247,7 +1258,7 @@ function createExtraModules(invoke) {
                     });
                     instBtn.className = "console-clear-btn btn-accent-action appstore-launch-btn";
                     instBtn.title = `Install ${app.name} (${activeVer.id}) using the newest available package (WinGet / Choco / Scoop)`;
-                    foot.append(instBtn);
+                    footBtns.append(instBtn);
                 }
             };
             if (verSel) {

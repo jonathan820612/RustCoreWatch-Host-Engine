@@ -1784,7 +1784,7 @@ async function start() {
         return diagnostics;
     });
     const ensureDiskPartitioner = () => diskPartitionerCtrl ? Promise.resolve(diskPartitionerCtrl) : loadOnce("diskpart", async () => {
-        await ensureScript("disk-partitioner.js");
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureScript("disk-partitioner.js")]);
         diskPartitionerCtrl = createDiskPartitioner(invoke);
         return diskPartitionerCtrl;
     });
@@ -2043,8 +2043,72 @@ async function start() {
                     if (lbl) lbl.textContent = ` Peer: ${notice.peerName}`;
                 }
             }
+            await refreshPendingShutdownBanner();
         } catch { /* ignore when command unavailable */ }
     }
+
+    let pendingShutdownInfo = null;
+    let pendingShutdownTick = null;
+    function formatShutdownCountdown(totalSec) {
+        const s = Math.max(0, Math.ceil(Number(totalSec) || 0));
+        const hrs = Math.floor(s / 3600);
+        const mins = Math.floor((s % 3600) / 60);
+        const secs = s % 60;
+        const pad = (v) => String(v).padStart(2, "0");
+        return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+    }
+    function renderPendingShutdownBanner() {
+        const banner = byId("meshShutdownBanner");
+        const txt = byId("meshShutdownText");
+        if (!banner || !txt) return;
+        if (!pendingShutdownInfo) {
+            banner.hidden = true;
+            if (pendingShutdownTick) { clearInterval(pendingShutdownTick); pendingShutdownTick = null; }
+            return;
+        }
+        const remSec = Math.max(0, Math.ceil((pendingShutdownInfo.executeAtMs - Date.now()) / 1000));
+        if (remSec <= 0) {
+            pendingShutdownInfo = null;
+            banner.hidden = true;
+            if (pendingShutdownTick) { clearInterval(pendingShutdownTick); pendingShutdownTick = null; }
+            return;
+        }
+        const who = pendingShutdownInfo.requestedBy || "LAN Mesh Peer";
+        txt.textContent = `Timed Shutdown scheduled by ${who} — Shutting down in ${formatShutdownCountdown(remSec)}`;
+        banner.hidden = false;
+        if (!pendingShutdownTick) {
+            pendingShutdownTick = setInterval(renderPendingShutdownBanner, 1000);
+        }
+    }
+    async function refreshPendingShutdownBanner() {
+        const info = await invoke("lan_mesh_pending_shutdown").catch(() => null);
+        if (info && Number(info.remainingSeconds) > 0) {
+            pendingShutdownInfo = {
+                requestedBy: info.requestedBy || "LAN Mesh Peer",
+                executeAtMs: Date.now() + Number(info.remainingSeconds) * 1000
+            };
+        } else {
+            pendingShutdownInfo = null;
+        }
+        renderPendingShutdownBanner();
+    }
+    byId("btnCancelLocalShutdown")?.addEventListener("click", async (ev) => {
+        const btn = ev.currentTarget;
+        if (btn) btn.disabled = true;
+        try {
+            const [, msg] = await invoke("lan_mesh_action", { action: { kind: "cancel_local_shutdown" } });
+            pendingShutdownInfo = null;
+            renderPendingShutdownBanner();
+            showToast(`✅ ${msg || "Scheduled shutdown cancelled."}`, "ok", 4000);
+        } catch (err) {
+            showToast(`Cancel shutdown failed: ${String(err)}`, "crit", 5000);
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    });
+    window.__TAURI__?.event?.listen("lan-mesh-shutdown-changed", () => {
+        void refreshPendingShutdownBanner();
+    }).catch(() => {});
     byId("btnHeaderAntiCheatSafe")?.addEventListener("click", () => {
         showToast(lastAntiCheatSummary, "ok");
     });
@@ -5492,9 +5556,22 @@ async function start() {
                         await new Promise((r) => setTimeout(r, 50));
                     }
                     const pausedSnap = await invoke("snapshot", { after: revision });
-                    if (!pausedSnap.telemetryPaused || !byId("diskPartitionerModal").matches(":popover-open")) {
+                    const dpModal = byId("diskPartitionerModal");
+                    if (!pausedSnap.telemetryPaused || !dpModal.matches(":popover-open")) {
                         throw new Error("Disk Partitioner button did not lazy-load and pause live telemetry while open.");
                     }
+                    const dpRect = dpModal.getBoundingClientRect();
+                    if (window.innerWidth >= 900 && dpRect.width < 700) {
+                        throw new Error(`Disk Partitioner opened too narrow (${Math.round(dpRect.width)}px) — modules-hub.css failed to apply.`);
+                    }
+                    if (!dpModal.querySelector(".dp-resize-se") || !byId("dpMaximizeBtn")) {
+                        throw new Error("Disk Partitioner resize handle or Expand button missing.");
+                    }
+                    byId("dpMaximizeBtn").click();
+                    if (!dpModal.classList.contains("is-maximized")) {
+                        throw new Error("Disk Partitioner Expand button did not maximize modal.");
+                    }
+                    byId("dpMaximizeBtn").click();
                     await diskPartitioner.close();
                     const resumedSnap = await invoke("snapshot", { after: revision });
                     if (resumedSnap.telemetryPaused) {

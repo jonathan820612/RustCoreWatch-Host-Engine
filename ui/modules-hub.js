@@ -3152,6 +3152,54 @@ function createModulesHub(invoke, helpers) {
                     await runMeshAction({ kind: "shutdown_peer", node_id: p.nodeId, delay_minutes: 0 }, b, { startMsg: `Sending shutdown request to ${p.name}…` });
                 }, "console-clear-btn btn-danger");
                 let timedBar = null;
+                const peerSdExp = (() => {
+                    const fromMap = Number(state.peerShutdowns?.[p.nodeId] || 0);
+                    if (fromMap > Date.now()) return fromMap;
+                    const fromTel = Number(t?.pendingShutdownRemainingSec || 0);
+                    return fromTel > 0 ? Date.now() + fromTel * 1000 : 0;
+                })();
+                if (peerSdExp > Date.now()) {
+                    const fmtPeerCd = (expMs) => {
+                        const s = Math.max(0, Math.ceil((expMs - Date.now()) / 1000));
+                        const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+                        const pad = (v) => String(v).padStart(2, "0");
+                        return h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
+                    };
+                    const sdRow = element("div", "panel-actions");
+                    sdRow.style.marginTop = "4px";
+                    const sdBadge = pill(`⏱️ Shutting down in ${fmtPeerCd(peerSdExp)}`, "crit");
+                    sdBadge.dataset.peerSdExp = String(peerSdExp);
+                    sdBadge.style.fontVariantNumeric = "tabular-nums";
+                    const stopSdBtn = actionButton("🛑 Cancel Shutdown", async () => {
+                        await runMeshAction({ kind: "cancel_peer_shutdown", node_id: p.nodeId }, stopSdBtn, {
+                            startMsg: `Cancelling scheduled shutdown on ${p.name}…`
+                        });
+                    });
+                    stopSdBtn.className = "console-clear-btn btn-danger";
+                    sdRow.append(sdBadge, stopSdBtn);
+                    card.append(sdRow);
+                    if (!window._cwPeerSdTicker) {
+                        window._cwPeerSdTicker = setInterval(() => {
+                            const badges = document.querySelectorAll("[data-peer-sd-exp]");
+                            if (!badges.length) {
+                                clearInterval(window._cwPeerSdTicker);
+                                window._cwPeerSdTicker = null;
+                                return;
+                            }
+                            for (const el of badges) {
+                                const exp = Number(el.dataset.peerSdExp || 0);
+                                const rem = Math.max(0, Math.ceil((exp - Date.now()) / 1000));
+                                if (rem <= 0) {
+                                    el.closest(".panel-actions")?.remove();
+                                } else {
+                                    const h = Math.floor(rem / 3600), m = Math.floor((rem % 3600) / 60), sec = rem % 60;
+                                    const pad = (v) => String(v).padStart(2, "0");
+                                    el.textContent = `⏱️ Shutting down in ${h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`}`;
+                                }
+                            }
+                        }, 1000);
+                    }
+                }
                 addAct("⏱️ Timed Shutdown", () => {
                     if (timedBar) {
                         timedBar.hidden = !timedBar.hidden;

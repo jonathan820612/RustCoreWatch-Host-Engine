@@ -452,6 +452,131 @@ function createDiskPartitioner(invoke) {
         inspectorEl.append(card);
     }
 
+    const DP_SIZE_KEY = "cw.dp.size.v1";
+    const maxBtn = byId("dpMaximizeBtn");
+
+    function headerBottom() {
+        const hdr = document.querySelector("header.header-deck, header");
+        const h = hdr?.getBoundingClientRect().height || 55;
+        return Math.max(40, Math.round(h) + 6);
+    }
+
+    function clampModalToViewport() {
+        if (!modal || modal.classList.contains("is-maximized")) return;
+        const topMin = headerBottom();
+        const maxW = Math.max(320, window.innerWidth - 16);
+        const maxH = Math.max(240, window.innerHeight - topMin - 10);
+        const minW = Math.min(440, maxW);
+        const minH = Math.min(340, maxH);
+
+        let w = parseFloat(modal.style.width) || 0;
+        let h = parseFloat(modal.style.height) || 0;
+        if (!w || !h) {
+            try {
+                const saved = JSON.parse(localStorage.getItem(DP_SIZE_KEY) || "null");
+                if (saved && Number(saved.w) > 0 && Number(saved.h) > 0) {
+                    w = Number(saved.w);
+                    h = Number(saved.h);
+                }
+            } catch { /* ignore */ }
+        }
+        if (w > 0) {
+            w = Math.max(minW, Math.min(maxW, Math.round(w)));
+            modal.style.width = `${w}px`;
+        }
+        if (h > 0) {
+            h = Math.max(minH, Math.min(maxH, Math.round(h)));
+            modal.style.height = `${h}px`;
+        }
+
+        if (modal.style.left) {
+            const rect = modal.getBoundingClientRect();
+            const curW = rect.width || w || Math.min(1020, maxW);
+            const curH = rect.height || h || Math.min(680, maxH);
+            const left = Math.max(8, Math.min(window.innerWidth - curW - 8, parseFloat(modal.style.left) || 8));
+            const top = Math.max(topMin, Math.min(window.innerHeight - curH - 8, parseFloat(modal.style.top) || topMin));
+            modal.style.left = `${Math.round(left)}px`;
+            modal.style.top = `${Math.round(top)}px`;
+        }
+    }
+
+    function setMaximized(on) {
+        const active = Boolean(on);
+        modal.classList.toggle("is-maximized", active);
+        if (maxBtn) {
+            maxBtn.setAttribute("aria-pressed", String(active));
+            maxBtn.textContent = active ? "🗗 Restore" : "⛶ Expand";
+        }
+        if (!active) clampModalToViewport();
+    }
+
+    function bindResizeHandles() {
+        for (const handle of modal.querySelectorAll("[data-dp-resize]")) {
+            handle.addEventListener("pointerdown", (ev) => {
+                if (ev.button !== 0 || modal.classList.contains("is-maximized")) return;
+                ev.preventDefault();
+                ev.stopPropagation();
+                const dir = handle.dataset.dpResize || "se";
+                const rect = modal.getBoundingClientRect();
+                const startX = ev.clientX;
+                const startY = ev.clientY;
+                const startW = rect.width;
+                const startH = rect.height;
+                const startL = rect.left;
+                const startT = rect.top;
+                const topMin = headerBottom();
+                const maxW = Math.max(320, window.innerWidth - 16);
+                const maxH = Math.max(240, window.innerHeight - topMin - 10);
+                const minW = Math.min(440, maxW);
+                const minH = Math.min(340, maxH);
+
+                // Pin explicit left/top so transform: translateX(-50%) doesn't fight edge resizing
+                modal.style.left = `${Math.round(startL)}px`;
+                modal.style.top = `${Math.round(startT)}px`;
+                modal.style.right = "auto";
+                modal.style.bottom = "auto";
+                modal.style.width = `${Math.round(startW)}px`;
+                modal.style.height = `${Math.round(startH)}px`;
+
+                handle.setPointerCapture?.(ev.pointerId);
+                const onMove = (m) => {
+                    const dx = m.clientX - startX;
+                    const dy = m.clientY - startY;
+                    let nextW = startW;
+                    let nextH = startH;
+                    let nextL = startL;
+
+                    if (dir.includes("e")) {
+                        nextW = Math.max(minW, Math.min(window.innerWidth - startL - 8, startW + dx));
+                    }
+                    if (dir.includes("w")) {
+                        const clampedW = Math.max(minW, Math.min(startL + startW - 8, startW - dx));
+                        nextL = startL + (startW - clampedW);
+                        nextW = clampedW;
+                    }
+                    if (dir.includes("s")) {
+                        nextH = Math.max(minH, Math.min(window.innerHeight - startT - 8, startH + dy));
+                    }
+                    modal.style.left = `${Math.round(nextL)}px`;
+                    modal.style.width = `${Math.round(nextW)}px`;
+                    modal.style.height = `${Math.round(nextH)}px`;
+                };
+                const onUp = () => {
+                    window.removeEventListener("pointermove", onMove);
+                    window.removeEventListener("pointerup", onUp);
+                    window.removeEventListener("pointercancel", onUp);
+                    const r = modal.getBoundingClientRect();
+                    try {
+                        localStorage.setItem(DP_SIZE_KEY, JSON.stringify({ w: Math.round(r.width), h: Math.round(r.height) }));
+                    } catch { /* ignore */ }
+                };
+                window.addEventListener("pointermove", onMove);
+                window.addEventListener("pointerup", onUp);
+                window.addEventListener("pointercancel", onUp);
+            });
+        }
+    }
+
     async function open() {
         if (opening || modal.matches(":popover-open")) return;
         opening = true;
@@ -460,6 +585,7 @@ function createDiskPartitioner(invoke) {
             await invoke("set_telemetry_paused", { paused: true }).catch(() => {});
             setPausedUi(true);
             modal.showPopover();
+            clampModalToViewport();
             await loadDisks(false);
         } finally {
             opening = false;
@@ -480,6 +606,14 @@ function createDiskPartitioner(invoke) {
     byId("dpCloseBtn")?.addEventListener("click", close);
     byId("dpRescanBtn")?.addEventListener("click", () => loadDisks(true));
     byId("dpDiskMgmtBtn")?.addEventListener("click", () => runAction({ kind: "open_disk_mgmt" }));
+    maxBtn?.addEventListener("click", () => setMaximized(!modal.classList.contains("is-maximized")));
+    modal.querySelector(".dashboard-panel-header")?.addEventListener("dblclick", (ev) => {
+        if (ev.target.closest("button")) return;
+        setMaximized(!modal.classList.contains("is-maximized"));
+    });
+    window.addEventListener("resize", () => {
+        if (modal.matches(":popover-open")) clampModalToViewport();
+    });
     document.addEventListener("keydown", (event) => {
         if (event.key === "Escape" && modal.matches(":popover-open") && !document.querySelector("dialog[open]")) {
             event.preventDefault();
@@ -492,6 +626,7 @@ function createDiskPartitioner(invoke) {
         }
     });
     enablePanelDrag(modal);
+    bindResizeHandles();
 
     return { open, close, isOpen: () => modal.matches(":popover-open"), isBusy: () => busy || scanning };
 }

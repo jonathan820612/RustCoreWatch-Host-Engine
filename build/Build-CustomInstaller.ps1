@@ -163,6 +163,27 @@ $BuildEngineScript = {
         return $clean
     }
 
+    function Update-ProcessPathFromRegistry {
+        $parts = New-Object System.Collections.Generic.List[string]
+        $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+        $sources = @(
+            [Environment]::GetEnvironmentVariable("Path", "Machine"),
+            [Environment]::GetEnvironmentVariable("Path", "User"),
+            (Join-Path $env:USERPROFILE ".cargo\bin"),
+            $env:PATH
+        )
+        foreach ($src in $sources) {
+            if ([string]::IsNullOrWhiteSpace($src)) { continue }
+            foreach ($p in ($src -split ';')) {
+                $t = $p.Trim()
+                if (-not [string]::IsNullOrWhiteSpace($t) -and $seen.Add($t)) {
+                    $parts.Add($t)
+                }
+            }
+        }
+        $env:PATH = ($parts -join ';')
+    }
+
     function Resolve-IsccPath {
         $candidates = @(
             "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
@@ -182,7 +203,202 @@ $BuildEngineScript = {
         if ($cmd) { return $cmd.Source }
         $fallback = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
         if (Test-Path -LiteralPath $fallback) { return $fallback }
-        return "cargo.exe"
+        return $null
+    }
+
+    function Resolve-RustcPath {
+        $cmd = Get-Command "rustc.exe" -ErrorAction SilentlyContinue
+        if ($cmd) { return $cmd.Source }
+        $fallback = Join-Path $env:USERPROFILE ".cargo\bin\rustc.exe"
+        if (Test-Path -LiteralPath $fallback) { return $fallback }
+        return $null
+    }
+
+    function Resolve-RustupPath {
+        $cmd = Get-Command "rustup.exe" -ErrorAction SilentlyContinue
+        if ($cmd) { return $cmd.Source }
+        $fallback = Join-Path $env:USERPROFILE ".cargo\bin\rustup.exe"
+        if (Test-Path -LiteralPath $fallback) { return $fallback }
+        return $null
+    }
+
+    function Resolve-WingetPath {
+        $cmd = Get-Command "winget.exe" -ErrorAction SilentlyContinue
+        if ($cmd) { return $cmd.Source }
+        $fallback = Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\winget.exe"
+        if (Test-Path -LiteralPath $fallback) { return $fallback }
+        return $null
+    }
+
+    function Get-BuilderPrerequisites {
+        Update-ProcessPathFromRegistry
+
+        # 1. Rust Compiler (1.85+ required for Rust Edition 2024) + Cargo
+        $cargoPath = Resolve-CargoPath
+        $rustcPath = Resolve-RustcPath
+        $rustupPath = Resolve-RustupPath
+        $rustInstalled = $false
+        $rustOk = $false
+        $rustNeedsUpdate = $false
+        $rustVerStr = ""
+        if ($cargoPath -and $rustcPath) {
+            try {
+                $verOut = (& $rustcPath --version 2>$null | Out-String).Trim()
+                if ($verOut -match 'rustc\s+(\d+)\.(\d+)\.(\d+)') {
+                    $rustInstalled = $true
+                    $rMaj = [int]$Matches[1]
+                    $rMin = [int]$Matches[2]
+                    $rPat = [int]$Matches[3]
+                    $rustVerStr = "$rMaj.$rMin.$rPat"
+                    if ($rMaj -gt 1 -or ($rMaj -eq 1 -and $rMin -ge 85)) {
+                        $rustOk = $true
+                    } else {
+                        $rustNeedsUpdate = $true
+                    }
+                }
+            } catch {}
+        }
+        $rustLabel = if ($rustOk) {
+            "Ready (v$rustVerStr)"
+        } elseif ($rustNeedsUpdate) {
+            "Update needed (v$rustVerStr found, 1.85+ required)"
+        } elseif ($rustupPath) {
+            "Toolchain setup needed"
+        } else {
+            "Not installed"
+        }
+
+        # 2. Microsoft C++ Build Tools (MSVC linker) + Windows 10/11 SDK
+        $hasLinker = $false
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+        if (Test-Path -LiteralPath $vswhere) {
+            try {
+                $vsInstall = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null | Select-Object -First 1)
+                if (-not [string]::IsNullOrWhiteSpace($vsInstall)) {
+                    $hasLinker = $true
+                }
+            } catch {}
+        }
+        if (-not $hasLinker) {
+            $vcRoots = @(
+                (Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio"),
+                (Join-Path $env:ProgramFiles "Microsoft Visual Studio")
+            )
+            foreach ($root in $vcRoots) {
+                if (Test-Path -LiteralPath $root) {
+                    $foundLink = Get-ChildItem -Path $root -Filter "link.exe" -Recurse -Depth 6 -ErrorAction SilentlyContinue |
+                        Where-Object { $_.FullName -match 'VC\\Tools\\MSVC\\.+\\bin\\Hostx64\\x64\\link\.exe$' } |
+                        Select-Object -First 1
+                    if ($foundLink) {
+                        $hasLinker = $true
+                        break
+                    }
+                }
+            }
+        }
+
+        $hasWindowsSdk = $false
+        $sdkLibRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Lib"
+        if (Test-Path -LiteralPath $sdkLibRoot) {
+            $sdkDir = Get-ChildItem -Path $sdkLibRoot -Directory -ErrorAction SilentlyContinue |
+                Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "um\x64\kernel32.lib") } |
+                Select-Object -First 1
+            if ($sdkDir) { $hasWindowsSdk = $true }
+        }
+
+        $msvcOk = ($hasLinker -and $hasWindowsSdk)
+        $msvcLabel = if ($msvcOk) {
+            "Ready"
+        } elseif ($hasLinker -and -not $hasWindowsSdk) {
+            "Windows SDK missing"
+        } elseif (-not $hasLinker -and $hasWindowsSdk) {
+            "C++ compiler/linker missing"
+        } else {
+            "Not installed"
+        }
+
+        # 3. Inno Setup 6 (6.4+ required for light/dark wizard artwork)
+        $isccPath = Resolve-IsccPath
+        $isccOk = $false
+        $isccNeedsUpdate = $false
+        $isccVerStr = ""
+        if ($isccPath) {
+            try {
+                $isccDir = Split-Path -Parent $isccPath
+                $uninsPath = Join-Path $isccDir "unins000.exe"
+                if (Test-Path -LiteralPath $uninsPath) {
+                    $pv = ((Get-Item -LiteralPath $uninsPath).VersionInfo.ProductVersion).Trim()
+                    if ($pv -match '^(\d+)\.(\d+)(?:\.(\d+))?') {
+                        $isccVerStr = $Matches[0]
+                    }
+                }
+                if (-not $isccVerStr) {
+                    $regPaths = @(
+                        "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1",
+                        "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1",
+                        "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1"
+                    )
+                    foreach ($rp in $regPaths) {
+                        if (Test-Path -LiteralPath $rp) {
+                            $dv = (Get-ItemProperty -LiteralPath $rp -Name DisplayVersion -ErrorAction SilentlyContinue).DisplayVersion
+                            if ($dv -match '^(\d+)\.(\d+)(?:\.(\d+))?') {
+                                $isccVerStr = $Matches[0]
+                                break
+                            }
+                        }
+                    }
+                }
+            } catch {}
+
+            if ($isccVerStr -match '^(\d+)\.(\d+)') {
+                $iMaj = [int]$Matches[1]
+                $iMin = [int]$Matches[2]
+                if ($iMaj -gt 6 -or ($iMaj -eq 6 -and $iMin -ge 4)) {
+                    $isccOk = $true
+                } else {
+                    $isccNeedsUpdate = $true
+                }
+            } else {
+                # Portable/custom Inno Setup 6 install without uninstall metadata
+                $isccOk = $true
+            }
+        }
+        $isccLabel = if ($isccOk) {
+            if ($isccVerStr) { "Ready (v$isccVerStr)" } else { "Ready" }
+        } elseif ($isccNeedsUpdate) {
+            "Update needed (v$isccVerStr found, 6.4+ required)"
+        } else {
+            "Not installed"
+        }
+
+        $wingetPath = Resolve-WingetPath
+        $missing = New-Object System.Collections.Generic.List[string]
+        if (-not $rustOk) { $missing.Add("Rust Compiler (1.85+)") }
+        if (-not $msvcOk) { $missing.Add("Microsoft C++ Build Tools & Windows SDK") }
+        if (-not $isccOk) { $missing.Add("Inno Setup 6") }
+
+        return [pscustomobject]@{
+            RustOk          = $rustOk
+            RustInstalled   = $rustInstalled
+            RustNeedsUpdate = $rustNeedsUpdate
+            RustVersion     = $rustVerStr
+            RustLabel       = $rustLabel
+            CargoPath       = $cargoPath
+            RustupPath      = $rustupPath
+            MsvcOk          = $msvcOk
+            HasLinker       = $hasLinker
+            HasWindowsSdk   = $hasWindowsSdk
+            MsvcLabel       = $msvcLabel
+            IsccOk          = $isccOk
+            IsccNeedsUpdate = $isccNeedsUpdate
+            IsccPath        = $isccPath
+            IsccVersion     = $isccVerStr
+            IsccLabel       = $isccLabel
+            WingetPath      = $wingetPath
+            WingetOk        = [bool]$wingetPath
+            AllReady        = ($rustOk -and $msvcOk -and $isccOk)
+            MissingNames    = @($missing)
+        }
     }
 
     function Invoke-HiddenProcess {
@@ -208,6 +424,29 @@ $BuildEngineScript = {
         $proc.StartInfo = $psi
 
         $tail = New-Object System.Collections.Generic.List[string]
+        $firstErrors = New-Object System.Collections.Generic.List[string]
+        $cleanLine = {
+            param([string]$Raw)
+            if ($null -eq $Raw) { return "" }
+            # Strip ANSI escape codes and control chars from winget/cargo output
+            $s = [regex]::Replace($Raw, '\x1B\[[0-9;?]*[ -/]*[@-~]', '')
+            $s = $s.Trim()
+            # Ignore pure spinner / progress bar frames from winget
+            if ($s -match '^[\-\|\\/\s\u2588\u2591\u2592\u2593\u2500-\u257F]+$' -or $s -match '^\d+(\.\d+)?\s*(KB|MB|GB)\s*/\s*\d+') {
+                return ""
+            }
+            return $s
+        }
+        $recordLine = {
+            param([string]$Text)
+            if ([string]::IsNullOrWhiteSpace($Text)) { return }
+            $LogQueue.Enqueue($Text)
+            $tail.Add($Text)
+            if ($tail.Count -gt 10) { $tail.RemoveAt(0) }
+            if ($firstErrors.Count -lt 6 -and $Text -match '(?i)(^error[:\[]|linker .* not found|cannot find|edition2024|not recognized|fatal error)') {
+                $firstErrors.Add($Text)
+            }
+        }
         try {
             $null = $proc.Start()
             try { $proc.StandardInput.Close() } catch {}
@@ -224,11 +463,7 @@ $BuildEngineScript = {
                     if ($null -eq $line) {
                         $outDone = $true
                     } else {
-                        if (-not [string]::IsNullOrWhiteSpace($line)) {
-                            $LogQueue.Enqueue($line)
-                            $tail.Add($line)
-                            if ($tail.Count -gt 8) { $tail.RemoveAt(0) }
-                        }
+                        & $recordLine (& $cleanLine $line)
                         $outTask = $proc.StandardOutput.ReadLineAsync()
                     }
                     $progressed = $true
@@ -238,11 +473,7 @@ $BuildEngineScript = {
                     if ($null -eq $line) {
                         $errDone = $true
                     } else {
-                        if (-not [string]::IsNullOrWhiteSpace($line)) {
-                            $LogQueue.Enqueue($line)
-                            $tail.Add($line)
-                            if ($tail.Count -gt 8) { $tail.RemoveAt(0) }
-                        }
+                        & $recordLine (& $cleanLine $line)
                         $errTask = $proc.StandardError.ReadLineAsync()
                     }
                     $progressed = $true
@@ -254,12 +485,104 @@ $BuildEngineScript = {
 
             $proc.WaitForExit()
             return [pscustomobject]@{
-                ExitCode = $proc.ExitCode
-                Tail     = @($tail)
+                ExitCode    = $proc.ExitCode
+                Tail        = @($tail)
+                FirstErrors = @($firstErrors)
             }
         } finally {
             $proc.Dispose()
         }
+    }
+
+    function Invoke-InstallPrerequisites {
+        param(
+            [string]$WorkingDirectory,
+            [System.Collections.Concurrent.ConcurrentQueue[string]]$LogQueue
+        )
+        $Log = { param($m) $LogQueue.Enqueue($m) }
+        $prereq = Get-BuilderPrerequisites
+        if ($prereq.AllReady) {
+            & $Log "All required build tools are already installed and ready."
+            return $prereq
+        }
+
+        if (-not $prereq.WingetOk) {
+            throw "Windows Package Manager (winget) was not found on this PC. Please install 'App Installer' from the Microsoft Store first, then click Re-check."
+        }
+        $winget = $prereq.WingetPath
+        & $Log "Installing missing build tools: $($prereq.MissingNames -join ', ')..."
+
+        # Step 1: Rust Compiler (1.85+)
+        if (-not $prereq.RustOk) {
+            $rustup = Resolve-RustupPath
+            if (-not $rustup) {
+                & $Log "[1/3] Installing Rust installer (Rustlang.Rustup) via Windows Package Manager..."
+                $rRes = Invoke-HiddenProcess -FilePath $winget -Arguments @(
+                    "install", "--id", "Rustlang.Rustup", "-e", "--source", "winget",
+                    "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"
+                ) -WorkingDirectory $WorkingDirectory -LogQueue $LogQueue
+                if ($rRes.ExitCode -ne 0 -and $rRes.ExitCode -ne -1978335189) {
+                    & $Log "Rustup install exited with code $($rRes.ExitCode). Checking if rustup is available..."
+                }
+                Update-ProcessPathFromRegistry
+                $rustup = Resolve-RustupPath
+            }
+            if ($rustup) {
+                & $Log "Configuring stable Rust compiler (x86_64-pc-windows-msvc)..."
+                $tRes = Invoke-HiddenProcess -FilePath $rustup -Arguments @("toolchain", "install", "stable-x86_64-pc-windows-msvc") -WorkingDirectory $WorkingDirectory -LogQueue $LogQueue
+                $null = Invoke-HiddenProcess -FilePath $rustup -Arguments @("default", "stable-x86_64-pc-windows-msvc") -WorkingDirectory $WorkingDirectory -LogQueue $LogQueue
+                if ($tRes.ExitCode -ne 0) {
+                    & $Log "Warning: rustup toolchain setup returned exit code $($tRes.ExitCode)."
+                }
+            } else {
+                & $Log "Warning: rustup.exe was not found after installation."
+            }
+        } else {
+            & $Log "[1/3] Rust Compiler already ready (v$($prereq.RustVersion))."
+        }
+
+        # Step 2: Microsoft C++ Build Tools & Windows SDK
+        if (-not $prereq.MsvcOk) {
+            & $Log "[2/3] Installing Microsoft C++ Build Tools & Windows SDK (this may take 3-8 minutes; accept the Windows permission prompt if shown)..."
+            $vcArgs = @(
+                "install", "--id", "Microsoft.VisualStudio.2022.BuildTools", "-e", "--source", "winget",
+                "--force", "--accept-package-agreements", "--accept-source-agreements",
+                "--override", "--wait --passive --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+            )
+            $vcRes = Invoke-HiddenProcess -FilePath $winget -Arguments $vcArgs -WorkingDirectory $WorkingDirectory -LogQueue $LogQueue
+            if ($vcRes.ExitCode -ne 0 -and $vcRes.ExitCode -ne 3010 -and $vcRes.ExitCode -ne -1978335189) {
+                & $Log "Microsoft C++ Build Tools installer returned exit code $($vcRes.ExitCode)."
+            } elseif ($vcRes.ExitCode -eq 3010) {
+                & $Log "Microsoft C++ Build Tools installed (Windows noted a restart may be helpful if anything does not detect immediately)."
+            }
+        } else {
+            & $Log "[2/3] Microsoft C++ Build Tools & Windows SDK already ready."
+        }
+
+        # Step 3: Inno Setup 6
+        if (-not $prereq.IsccOk) {
+            & $Log "[3/3] Installing Inno Setup 6 (JRSoftware.InnoSetup)..."
+            $isccArgs = @(
+                "install", "--id", "JRSoftware.InnoSetup", "-e", "--source", "winget",
+                "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"
+            )
+            if ($prereq.IsccNeedsUpdate) { $isccArgs += "--force" }
+            $iRes = Invoke-HiddenProcess -FilePath $winget -Arguments $isccArgs -WorkingDirectory $WorkingDirectory -LogQueue $LogQueue
+            if ($iRes.ExitCode -ne 0 -and $iRes.ExitCode -ne -1978335189) {
+                & $Log "Inno Setup 6 install exited with code $($iRes.ExitCode)."
+            }
+        } else {
+            & $Log "[3/3] Inno Setup 6 already ready."
+        }
+
+        Update-ProcessPathFromRegistry
+        $after = Get-BuilderPrerequisites
+        if ($after.AllReady) {
+            & $Log "All required build tools are now installed and ready!"
+        } else {
+            & $Log "Still missing after setup: $($after.MissingNames -join ', '). If a tool just finished installing, try restarting this window or restarting Windows."
+        }
+        return $after
     }
 
     function New-CustomIssScript {
@@ -295,7 +618,7 @@ $BuildEngineScript = {
         $raw = [regex]::Replace($raw, '(?m)^WizardSmallImageFile=.*$', "WizardSmallImageFile=$headLight")
         $raw = [regex]::Replace($raw, '(?m)^WizardSmallImageFileDynamicDark=.*$', "WizardSmallImageFileDynamicDark=$headDark")
 
-        $modeDesc = if ($BuildMode -eq "baked") { "Baked Custom Build" } else { "Custom Preset" }
+        $modeDesc = if ($BuildMode -eq "baked") { "Custom Installer" } else { "Custom Preset" }
         $raw = [regex]::Replace(
             $raw,
             '(?m)^SelectComponentsDesc=.*$',
@@ -309,8 +632,8 @@ $BuildEngineScript = {
 
         if ($BuildMode -eq "baked") {
             $typesBlock = "[Types]`r`n" +
-                "Name: `"custom_baked`"; Description: `"$SafeTag Custom Build ($count Selected Module(s))`"`r`n" +
-                "Name: `"custom`"; Description: `"Adjust Selected Modules`"; Flags: iscustom`r`n`r`n"
+                "Name: `"custom_baked`"; Description: `"$SafeTag Selection ($count Module(s))`"`r`n" +
+                "Name: `"custom`"; Description: `"Choose Modules Manually`"; Flags: iscustom`r`n`r`n"
             $raw = [regex]::Replace($raw, '(?s)\[Types\].*?(?=\[Components\])', $typesBlock)
 
             $compLines = New-Object System.Collections.Generic.List[string]
@@ -412,6 +735,13 @@ $BuildEngineScript = {
         )
 
         $Log = { param($m) $LogQueue.Enqueue($m) }
+        Update-ProcessPathFromRegistry
+        $prereq = Get-BuilderPrerequisites
+        if (-not $prereq.AllReady) {
+            $missingBullets = ($prereq.MissingNames | ForEach-Object { "  - $_" }) -join "`n"
+            throw "This PC is missing required build tools:`n$missingBullets`n`nClick 'Install Missing Requirements' in the right panel to install them automatically, then try building again."
+        }
+
         $safeTag = Get-SafeTag $RawTag
         $selectedOrdered = @($Ctx.AllModuleIds | Where-Object { $SelectedIds -contains $_ })
         $stackCode = ConvertTo-StackCode $selectedOrdered $Ctx.AllModuleIds
@@ -432,7 +762,7 @@ $BuildEngineScript = {
         $releaseExe = Join-Path $Ctx.ProjectRoot "target\release\RustCoreWatch.exe"
         $agentExe   = Join-Path $Ctx.ProjectRoot "target\release\corewatch-agent.exe"
 
-        $cargoExe = Resolve-CargoPath
+        $cargoExe = $prereq.CargoPath
         $cargoArgs = @("build", "--release", "--locked", "--bin", "RustCoreWatch")
         if ($WithFleetAgent) {
             $cargoArgs += @("--features", "fleet-agent", "--bin", "corewatch-agent")
@@ -440,8 +770,18 @@ $BuildEngineScript = {
         & $Log "Running: $cargoExe $($cargoArgs -join ' ')"
         $cargoRes = Invoke-HiddenProcess -FilePath $cargoExe -Arguments $cargoArgs -WorkingDirectory $Ctx.ProjectRoot -LogQueue $LogQueue
         if ($cargoRes.ExitCode -ne 0) {
-            $detail = if ($cargoRes.Tail.Count -gt 0) { "`n`n" + ($cargoRes.Tail -join "`n") } else { "" }
-            throw "cargo build failed with exit code $($cargoRes.ExitCode)$detail"
+            $lines = New-Object System.Collections.Generic.List[string]
+            foreach ($e in $cargoRes.FirstErrors) { $lines.Add($e) }
+            if ($lines.Count -eq 0) {
+                foreach ($t in $cargoRes.Tail) { $lines.Add($t) }
+            }
+            $joined = $lines -join "`n"
+            $hint = ""
+            if ($joined -match 'link\.exe|linker') {
+                $hint = "`n`nHint: The Microsoft C++ linker (link.exe) was not found. Click 'Install Missing Requirements' to install Microsoft C++ Build Tools & Windows SDK."
+            }
+            $detail = if ($lines.Count -gt 0) { "`n`n$joined" } else { "" }
+            throw "Build failed (cargo exit code $($cargoRes.ExitCode))$detail$hint"
         }
         if (-not (Test-Path -LiteralPath $releaseExe)) {
             throw "Release binary not found at $releaseExe"
@@ -663,16 +1003,16 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" Orientation="Vertical" Margin="0,0,14,0">
                 <TextBlock x:Name="TitleText" Text="RustCoreWatch Custom Installer Builder" FontSize="19" FontWeight="Bold" Foreground="#38BDF8" TextTrimming="CharacterEllipsis"/>
-                <TextBlock Text="Pick and choose the exact modules, preset behavior, companion tools, and defaults to package into your custom Setup.exe" FontSize="12" Foreground="#94A3B8" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                <TextBlock Text="Choose which features you want included, then build your own custom RustCoreWatch installer." FontSize="12" Foreground="#94A3B8" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Border Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="10,5" Margin="0,0,10,0">
                     <TextBlock x:Name="CountBadge" Text="33 / 33 modules selected" FontWeight="SemiBold" Foreground="#38BDF8"/>
                 </Border>
-                <TextBlock Text="Stack:" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#94A3B8" Margin="0,0,6,0"/>
-                <TextBox x:Name="StackCodeBox" Width="175" FontFamily="Consolas" VerticalContentAlignment="Center" ToolTip="RCW1 Stack Code - paste or copy your module selection"/>
-                <Button x:Name="BtnImportStack" Content="Import" Margin="6,0,0,0" ToolTip="Import RCW1 Stack Code"/>
-                <Button x:Name="BtnCopyStack" Content="Copy" Margin="6,0,0,0" ToolTip="Copy RCW1 Stack Code"/>
+                <TextBlock Text="Share Code:" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#94A3B8" Margin="0,0,6,0"/>
+                <TextBox x:Name="StackCodeBox" Width="175" FontFamily="Consolas" VerticalContentAlignment="Center" ToolTip="Copy or paste this code to reuse or share your exact module selection"/>
+                <Button x:Name="BtnImportStack" Content="Load" Margin="6,0,0,0" ToolTip="Load a saved selection code"/>
+                <Button x:Name="BtnCopyStack" Content="Copy" Margin="6,0,0,0" ToolTip="Copy selection code to clipboard"/>
             </StackPanel>
         </Grid>
 
@@ -716,24 +1056,71 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
             <Border Grid.Column="1" Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="12">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <TextBlock Text="Installer Mode" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,4"/>
-                        <RadioButton x:Name="RadioBaked" Content="Baked (Include Selected Only)" IsChecked="True" ToolTip="Only selected modules appear in the generated Setup.exe and installed-modules.json"/>
-                        <RadioButton x:Name="RadioPreset" Content="Custom Preset (Keep All Optional)" ToolTip="Pre-selects your chosen modules by default while keeping all modules toggleable in Setup"/>
+                        <!-- Required Build Tools Checker & 1-Click Installer -->
+                        <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="9" Margin="0,0,0,12">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock Text="Required Build Tools" FontSize="12.5" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" DockPanel.Dock="Left"/>
+                                    <Button x:Name="BtnRecheckDeps" Content="Re-check" FontSize="10.5" Padding="7,2" Margin="0" DockPanel.Dock="Right" HorizontalAlignment="Right" ToolTip="Check again for installed build tools"/>
+                                </DockPanel>
+                                <Grid Margin="0,2,0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="DotRust" Text="●" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="#94A3B8"/>
+                                    <TextBlock x:Name="TxtRustStatus" Grid.Column="1" Text="Rust Compiler (1.85+): Checking..." FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap"/>
+                                </Grid>
+                                <Grid Margin="0,2,0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="DotMsvc" Text="●" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="#94A3B8"/>
+                                    <TextBlock x:Name="TxtMsvcStatus" Grid.Column="1" Text="C++ Build Tools &amp; SDK: Checking..." FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap"/>
+                                </Grid>
+                                <Grid Margin="0,2,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="DotIscc" Text="●" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="#94A3B8"/>
+                                    <TextBlock x:Name="TxtIsccStatus" Grid.Column="1" Text="Inno Setup 6: Checking..." FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap"/>
+                                </Grid>
+                                <Button x:Name="BtnInstallDeps" Content="Install Missing Requirements" Margin="0,2,0,0" Padding="10,6" FontWeight="SemiBold" HorizontalContentAlignment="Center" Background="#D97706" BorderBrush="#F59E0B" Foreground="#FFFFFF" ToolTip="Automatically download and install any missing build tools using Windows Package Manager (winget)"/>
+                            </StackPanel>
+                        </Border>
 
-                        <TextBlock Text="Output Tag / Name Suffix" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,12,0,4"/>
+                        <TextBlock Text="Setup Checklist" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,4"/>
+                        <CheckBox x:Name="ChkHideUnselected" IsChecked="True">
+                            <TextBlock Text="Only show selected modules during Setup" TextWrapping="Wrap"/>
+                        </CheckBox>
+                        <TextBlock Text="Uncheck if you want the installer to keep all other modules available as optional checkboxes." FontSize="11" Foreground="#94A3B8" Margin="20,0,0,0" TextWrapping="Wrap"/>
+
+                        <TextBlock Text="Installer Name" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,12,0,4"/>
                         <TextBox x:Name="OutputTagBox" Text="Custom"/>
                         <TextBlock x:Name="PreviewFilename" Text="Output: RustCoreWatch-Setup.exe" FontSize="11" Foreground="#94A3B8" Margin="0,3,0,0" TextWrapping="Wrap"/>
 
-                        <TextBlock Text="Companion Tools &amp; Drivers" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,12,0,4"/>
-                        <CheckBox x:Name="ChkAgent" Content="Include corewatch-agent.exe (Fleet Agent)"/>
-                        <CheckBox x:Name="ChkSensors" Content="Include Legacy Sensor Helper (if staged)"/>
-                        <CheckBox x:Name="ChkPawnIo" Content="Include PawnIO driver assets" IsChecked="True"/>
+                        <TextBlock Text="Optional Extras &amp; Sensors" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,12,0,4"/>
+                        <CheckBox x:Name="ChkAgent">
+                            <TextBlock Text="Remote PC Monitor Agent (for Homelab / Multi-PC)" TextWrapping="Wrap"/>
+                        </CheckBox>
+                        <CheckBox x:Name="ChkSensors">
+                            <TextBlock Text="Extra Motherboard Sensor Helper (optional fallback)" TextWrapping="Wrap"/>
+                        </CheckBox>
+                        <CheckBox x:Name="ChkPawnIo" IsChecked="True">
+                            <TextBlock Text="Motherboard &amp; RAM Sensor Driver (PawnIO)" TextWrapping="Wrap"/>
+                        </CheckBox>
 
-                        <TextBlock Text="Install Launch Defaults" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,12,0,4"/>
-                        <CheckBox x:Name="ChkAdmin" Content="Default to Administrator Mode"/>
+                        <TextBlock Text="Startup Permissions" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,12,0,4"/>
+                        <CheckBox x:Name="ChkAdmin">
+                            <TextBlock Text="Run as Administrator by default (needed for fan &amp; hardware controls)" TextWrapping="Wrap"/>
+                        </CheckBox>
 
-                        <TextBlock Text="Build Options" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,12,0,4"/>
-                        <CheckBox x:Name="ChkZip" Content="Also create Portable .zip"/>
+                        <TextBlock Text="Extra Output" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,12,0,4"/>
+                        <CheckBox x:Name="ChkZip">
+                            <TextBlock Text="Also create a no-install Portable .zip" TextWrapping="Wrap"/>
+                        </CheckBox>
                     </StackPanel>
                 </ScrollViewer>
             </Border>
@@ -765,10 +1152,9 @@ $TitleText       = $window.FindName("TitleText")
 $CountBadge      = $window.FindName("CountBadge")
 $SearchBox       = $window.FindName("SearchBox")
 $StackCodeBox    = $window.FindName("StackCodeBox")
-$ModulesHost     = $window.FindName("ModulesHost")
-$RadioBaked      = $window.FindName("RadioBaked")
-$RadioPreset     = $window.FindName("RadioPreset")
-$OutputTagBox    = $window.FindName("OutputTagBox")
+$ModulesHost       = $window.FindName("ModulesHost")
+$ChkHideUnselected = $window.FindName("ChkHideUnselected")
+$OutputTagBox      = $window.FindName("OutputTagBox")
 $PreviewFilename = $window.FindName("PreviewFilename")
 $ChkAgent        = $window.FindName("ChkAgent")
 $ChkSensors      = $window.FindName("ChkSensors")
@@ -779,18 +1165,59 @@ $LogBox          = $window.FindName("LogBox")
 $IsccStatusText  = $window.FindName("IsccStatusText")
 $BtnBuild        = $window.FindName("BtnBuild")
 $BtnOpenOut      = $window.FindName("BtnOpenOut")
+$DotRust         = $window.FindName("DotRust")
+$TxtRustStatus   = $window.FindName("TxtRustStatus")
+$DotMsvc         = $window.FindName("DotMsvc")
+$TxtMsvcStatus   = $window.FindName("TxtMsvcStatus")
+$DotIscc         = $window.FindName("DotIscc")
+$TxtIsccStatus   = $window.FindName("TxtIsccStatus")
+$BtnInstallDeps  = $window.FindName("BtnInstallDeps")
+$BtnRecheckDeps  = $window.FindName("BtnRecheckDeps")
 
 $TitleText.Text = "RustCoreWatch Custom Installer Builder v$AppVersion"
 $OutputTagBox.Text = "Custom"
 $ChkPawnIo.IsChecked = $true
-$RadioBaked.IsChecked = $true
+$ChkHideUnselected.IsChecked = $true
 
-$foundIscc = Resolve-IsccPath
-if ($foundIscc) {
-    $IsccStatusText.Text = "Inno Setup 6: $foundIscc"
-} else {
-    $IsccStatusText.Text = "Inno Setup 6 not found (install via: winget install JRSoftware.InnoSetup)"
-    $IsccStatusText.Foreground = [Windows.Media.Brushes]::Orange
+$brushOk      = [Windows.Media.BrushConverter]::new().ConvertFromString("#22C55E")
+$brushWarn    = [Windows.Media.BrushConverter]::new().ConvertFromString("#F59E0B")
+$brushReadyBg = [Windows.Media.BrushConverter]::new().ConvertFromString("#14532D")
+$brushReadyBd = [Windows.Media.BrushConverter]::new().ConvertFromString("#22C55E")
+$brushNeedBg  = [Windows.Media.BrushConverter]::new().ConvertFromString("#B45309")
+$brushNeedBd  = [Windows.Media.BrushConverter]::new().ConvertFromString("#F59E0B")
+
+$script:LastPrereqs = $null
+$RefreshPrerequisites = {
+    $p = Get-BuilderPrerequisites
+    $script:LastPrereqs = $p
+
+    $DotRust.Text = if ($p.RustOk) { "✓" } else { "✗" }
+    $DotRust.Foreground = if ($p.RustOk) { $brushOk } else { $brushWarn }
+    $TxtRustStatus.Text = "Rust Compiler (1.85+): $($p.RustLabel)"
+
+    $DotMsvc.Text = if ($p.MsvcOk) { "✓" } else { "✗" }
+    $DotMsvc.Foreground = if ($p.MsvcOk) { $brushOk } else { $brushWarn }
+    $TxtMsvcStatus.Text = "C++ Build Tools & SDK: $($p.MsvcLabel)"
+
+    $DotIscc.Text = if ($p.IsccOk) { "✓" } else { "✗" }
+    $DotIscc.Foreground = if ($p.IsccOk) { $brushOk } else { $brushWarn }
+    $TxtIsccStatus.Text = "Inno Setup 6: $($p.IsccLabel)"
+
+    if ($p.AllReady) {
+        $BtnInstallDeps.Content = "All Requirements Ready ✓"
+        $BtnInstallDeps.IsEnabled = $false
+        $BtnInstallDeps.Background = $brushReadyBg
+        $BtnInstallDeps.BorderBrush = $brushReadyBd
+        $IsccStatusText.Text = "All build tools ready (Rust v$($p.RustVersion) · C++ Build Tools · Inno Setup 6)"
+        $IsccStatusText.Foreground = $brushOk
+    } else {
+        $BtnInstallDeps.Content = "Install Missing Requirements ($($p.MissingNames.Count))"
+        $BtnInstallDeps.IsEnabled = ($null -eq $script:BuildState -and $null -eq $script:InstallState)
+        $BtnInstallDeps.Background = $brushNeedBg
+        $BtnInstallDeps.BorderBrush = $brushNeedBd
+        $IsccStatusText.Text = "Missing: $($p.MissingNames -join ', ') — click 'Install Missing Requirements' to set up automatically."
+        $IsccStatusText.Foreground = $brushWarn
+    }
 }
 
 $AppendLog = {
@@ -965,8 +1392,125 @@ $BtnOpenOut.Add_Click({
     Start-Process explorer.exe $CustomDistRoot
 })
 
-# Background build state + live log timer
+# Background build & requirement-install state + live log timers
 $script:BuildState = $null
+$script:InstallState = $null
+
+$InstallTimer = New-Object System.Windows.Threading.DispatcherTimer
+$InstallTimer.Interval = [TimeSpan]::FromMilliseconds(100)
+$InstallTimer.Add_Tick({
+    $st = $script:InstallState
+    if ($null -eq $st) { return }
+
+    $line = $null
+    while ($st.LogQueue.TryDequeue([ref]$line)) {
+        & $AppendLog $line
+    }
+
+    if ($st.Handle.IsCompleted) {
+        $InstallTimer.Stop()
+        try {
+            $res = $st.PowerShell.EndInvoke($st.Handle)
+            while ($st.LogQueue.TryDequeue([ref]$line)) {
+                & $AppendLog $line
+            }
+            if ($st.PowerShell.HadErrors) {
+                $errMsg = ($st.PowerShell.Streams.Error | ForEach-Object { $_.ToString() }) -join "`n"
+                & $AppendLog "ERROR: $errMsg"
+                [Windows.MessageBox]::Show($errMsg, "Requirement Setup Issue", "OK", "Warning") | Out-Null
+            } else {
+                $after = $res | Select-Object -Last 1
+                if ($after -and $after.AllReady) {
+                    [Windows.MessageBox]::Show(
+                        "All required build tools are now installed and ready!`n`nYou can now click 'Build Custom Installer'.",
+                        "Requirements Ready",
+                        "OK",
+                        "Information"
+                    ) | Out-Null
+                } else {
+                    $still = if ($after -and $after.MissingNames) { $after.MissingNames -join ", " } else { "one or more tools" }
+                    [Windows.MessageBox]::Show(
+                        "Setup finished, but the following could not be detected yet: $still.`n`nIf Windows just finished installing C++ Build Tools or Rust, try clicking 'Re-check' or restarting Windows.",
+                        "Setup Almost Complete",
+                        "OK",
+                        "Information"
+                    ) | Out-Null
+                }
+            }
+        } catch {
+            & $AppendLog "ERROR: $($_.Exception.Message)"
+            [Windows.MessageBox]::Show($_.Exception.Message, "Requirement Setup Failed", "OK", "Error") | Out-Null
+        } finally {
+            $st.PowerShell.Dispose()
+            $st.Runspace.Dispose()
+            $script:InstallState = $null
+            $BtnBuild.IsEnabled = $true
+            $BtnRecheckDeps.IsEnabled = $true
+            & $RefreshPrerequisites
+        }
+    }
+})
+
+$BtnRecheckDeps.Add_Click({
+    & $RefreshPrerequisites
+    if ($script:LastPrereqs.AllReady) {
+        & $AppendLog "Requirement check complete: all build tools are ready."
+    } else {
+        & $AppendLog "Requirement check complete: still missing $($script:LastPrereqs.MissingNames -join ', ')."
+    }
+})
+
+$BtnInstallDeps.Add_Click({
+    if ($null -ne $script:BuildState -or $null -ne $script:InstallState) { return }
+    & $RefreshPrerequisites
+    $p = $script:LastPrereqs
+    if ($p.AllReady) { return }
+    if (-not $p.WingetOk) {
+        [Windows.MessageBox]::Show(
+            "Windows Package Manager (winget) was not found on this PC.`n`nPlease install 'App Installer' from the Microsoft Store first, then click Re-check.",
+            "winget Not Found",
+            "OK",
+            "Warning"
+        ) | Out-Null
+        return
+    }
+
+    $missingBullets = ($p.MissingNames | ForEach-Object { "  - $_" }) -join "`n"
+    $confirm = [Windows.MessageBox]::Show(
+        "This will automatically download and install the missing build tools using Windows Package Manager:`n`n$missingBullets`n`nMicrosoft C++ Build Tools can take 3-8 minutes, and Windows may ask for permission (UAC). Continue?",
+        "Install Missing Build Requirements",
+        "YesNo",
+        "Question"
+    )
+    if ($confirm -ne [Windows.MessageBoxResult]::Yes) { return }
+
+    $BtnInstallDeps.IsEnabled = $false
+    $BtnInstallDeps.Content = "Installing..."
+    $BtnBuild.IsEnabled = $false
+    $BtnRecheckDeps.IsEnabled = $false
+
+    $logQueue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+    $rs = [runspacefactory]::CreateRunspace()
+    $rs.Open()
+    $ps = [powershell]::Create()
+    $ps.Runspace = $rs
+
+    $null = $ps.AddScript($BuildEngineScript)
+    $null = $ps.AddScript({
+        param($WorkDir, $LogQueue)
+        Invoke-InstallPrerequisites -WorkingDirectory $WorkDir -LogQueue $LogQueue
+    }).AddArgument($ProjectRoot).AddArgument($logQueue)
+
+    $handle = $ps.BeginInvoke()
+    $script:InstallState = @{
+        Runspace   = $rs
+        PowerShell = $ps
+        Handle     = $handle
+        LogQueue   = $logQueue
+    }
+    $InstallTimer.Start()
+})
+
 $BuildTimer = New-Object System.Windows.Threading.DispatcherTimer
 $BuildTimer.Interval = [TimeSpan]::FromMilliseconds(80)
 $BuildTimer.Add_Tick({
@@ -1009,17 +1553,33 @@ $BuildTimer.Add_Tick({
             $script:BuildState = $null
             $BtnBuild.IsEnabled = $true
             $BtnBuild.Content = "Build Custom Installer"
+            $BtnRecheckDeps.IsEnabled = $true
+            & $RefreshPrerequisites
         }
     }
 })
 
 $BtnBuild.Add_Click({
-    if ($null -ne $script:BuildState) { return }
+    if ($null -ne $script:BuildState -or $null -ne $script:InstallState) { return }
+    & $RefreshPrerequisites
+    if (-not $script:LastPrereqs.AllReady) {
+        $missingBullets = ($script:LastPrereqs.MissingNames | ForEach-Object { "  - $_" }) -join "`n"
+        [Windows.MessageBox]::Show(
+            "This PC is missing required build tools:`n`n$missingBullets`n`nClick 'Install Missing Requirements' in the right panel to install them automatically.",
+            "Missing Build Requirements",
+            "OK",
+            "Warning"
+        ) | Out-Null
+        return
+    }
+
     $BtnBuild.IsEnabled = $false
     $BtnBuild.Content = "Building..."
+    $BtnInstallDeps.IsEnabled = $false
+    $BtnRecheckDeps.IsEnabled = $false
 
     $selected = @($ModuleCheckboxes.Keys | Where-Object { $ModuleCheckboxes[$_].IsChecked -eq $true })
-    $chosenMode = if ($RadioPreset.IsChecked -eq $true) { "preset" } else { "baked" }
+    $chosenMode = if ($ChkHideUnselected.IsChecked -eq $true) { "baked" } else { "preset" }
 
     $logQueue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
     $rs = [runspacefactory]::CreateRunspace()
@@ -1055,5 +1615,10 @@ $BtnBuild.Add_Click({
 
 & $SyncSelectionUi
 & $SyncOutputPreview
-& $AppendLog "Ready. Select modules or a preset, then click 'Build Custom Installer'."
+& $RefreshPrerequisites
+if ($script:LastPrereqs.AllReady) {
+    & $AppendLog "Ready. All build tools detected. Select modules or a preset, then click 'Build Custom Installer'."
+} else {
+    & $AppendLog "Missing build tools: $($script:LastPrereqs.MissingNames -join ', '). Click 'Install Missing Requirements' to install them automatically."
+}
 $null = $window.ShowDialog()
