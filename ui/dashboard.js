@@ -900,6 +900,34 @@ function renderDetails(details, isSmoke = false) {
     dashboardControls?.update(details);
     tint("lblElevation", fields.elevation === "Administrator" ? "diag-ok" : "diag-neutral");
     byId("lblElevation").disabled = fields.elevation === "Administrator";
+    const usersEl = byId("lblLoggedInUsers");
+    const usersLbl = byId("lblLoggedInUsersLabel");
+    if (usersEl) {
+        const users = Array.isArray(details.logged_in_users) ? details.logged_in_users : [];
+        if (usersLbl) usersLbl.textContent = users.length > 1 ? "Users:" : "User:";
+        if (!users.length) {
+            usersEl.textContent = unavailable;
+        } else {
+            const frag = document.createDocumentFragment();
+            users.forEach((u, idx) => {
+                if (idx > 0) frag.append(document.createTextNode("·"));
+                const nameEl = document.createElement("strong");
+                nameEl.dataset.sensitive = "true";
+                nameEl.textContent = u.username || unavailable;
+                const rolePill = document.createElement("span");
+                rolePill.className = "diag-pill " + (u.isAdmin ? "diag-ok" : "diag-neutral");
+                rolePill.textContent = u.role || "User";
+                frag.append(nameEl, rolePill);
+                if (u.sessionType === "RDP") {
+                    const rdpTag = document.createElement("span");
+                    rdpTag.className = "diag-pill diag-warn";
+                    rdpTag.textContent = "RDP";
+                    frag.append(rdpTag);
+                }
+            });
+            usersEl.replaceChildren(frag);
+        }
+    }
     show("badgeThrottleState", "Throttle: " + (fields.throttle ?? unavailable));
     const throttleCrit = Boolean(fields.throttle && /thermal|prochot|critical/i.test(fields.throttle));
     tint("badgeThrottleState", fields.throttle === "None reported" ? "diag-ok" : throttleCrit ? "diag-crit" : fields.throttle ? "diag-warn" : "diag-neutral");
@@ -3894,7 +3922,7 @@ async function start() {
         try {
             const msg = await invoke("rename_computer", { name: next.trim() });
             showToast(msg, "ok");
-            await refreshDetails();
+            schedulePoll(0);
         } catch (err) {
             showToast(String(err), "crit");
         }
@@ -3910,7 +3938,7 @@ async function start() {
         try {
             const msg = await invoke("change_workgroup", { workgroup: next.trim() });
             showToast(msg, "ok");
-            await refreshDetails();
+            schedulePoll(0);
         } catch (err) {
             showToast(String(err), "crit");
         }
@@ -4271,10 +4299,25 @@ async function start() {
             const plans = await dashboardCommand("power_plans");
             if (!plans?.length) return null;
             activeId = plans.find((p) => p.active)?.id ?? null;
-            return plans.map((plan) => ({ id: plan.id, name: plan.name, active: plan.active }));
-        }, { align: "right", minWidth: 190, label: "Windows power plan", loadingText: "Loading power plans…" });
+            const items = plans.map((plan) => ({ id: plan.id, name: plan.name, active: plan.active }));
+            const hasUltimate = plans.some((p) =>
+                p.id.toLowerCase() === "e9a42b02-d5df-448d-aa00-03f14749eb61"
+                || p.name.trim().toLowerCase() === "ultimate performance"
+            );
+            if (!hasUltimate) {
+                items.push({
+                    id: "__unlock_ultimate_performance__",
+                    name: "⚡ Unlock & Activate Ultimate Performance",
+                    active: false
+                });
+            }
+            return items;
+        }, { align: "right", minWidth: 220, label: "Windows power plan", loadingText: "Loading power plans…" });
         if (id && id !== activeId) {
-            await dashboardCommand("set_power_plan", { id }, "Power plan updated.");
+            const okMsg = id === "__unlock_ultimate_performance__"
+                ? "Ultimate Performance unlocked and activated."
+                : "Power plan updated.";
+            await dashboardCommand("set_power_plan", { id }, okMsg);
         }
     });
     const maxBtn = byId("maximize");

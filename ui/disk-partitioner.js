@@ -720,15 +720,21 @@ function createDiskPartitioner(invoke) {
             modal.style.height = `${h}px`;
         }
 
-        if (modal.style.left) {
-            const rect = modal.getBoundingClientRect();
-            const curW = rect.width || w || Math.min(1020, maxW);
-            const curH = rect.height || h || Math.min(680, maxH);
-            const left = Math.max(8, Math.min(window.innerWidth - curW - 8, parseFloat(modal.style.left) || 8));
-            const top = Math.max(topMin, Math.min(window.innerHeight - curH - 8, parseFloat(modal.style.top) || topMin));
-            modal.style.left = `${Math.round(left)}px`;
-            modal.style.top = `${Math.round(top)}px`;
-        }
+        modal.style.margin = "0";
+        modal.style.transform = "none";
+        modal.style.right = "auto";
+        modal.style.bottom = "auto";
+        const rect = modal.getBoundingClientRect();
+        const curW = rect.width || w || Math.min(1020, maxW);
+        const curH = rect.height || h || Math.min(680, maxH);
+        const rawLeft = modal.style.left
+            ? parseFloat(modal.style.left)
+            : Math.max(8, Math.round((window.innerWidth - curW) / 2));
+        const rawTop = modal.style.top ? parseFloat(modal.style.top) : topMin;
+        const left = Math.max(8, Math.min(window.innerWidth - curW - 8, Number.isFinite(rawLeft) ? rawLeft : 8));
+        const top = Math.max(topMin, Math.min(window.innerHeight - curH - 8, Number.isFinite(rawTop) ? rawTop : topMin));
+        modal.style.left = `${Math.round(left)}px`;
+        modal.style.top = `${Math.round(top)}px`;
     }
 
     function setMaximized(on) {
@@ -761,7 +767,9 @@ function createDiskPartitioner(invoke) {
                 const minW = Math.min(440, maxW);
                 const minH = Math.min(340, maxH);
 
-                // Pin explicit left/top so transform: translateX(-50%) doesn't fight edge resizing
+                // Pin explicit left/top and clear UA popover margin/transform before resizing
+                modal.style.margin = "0";
+                modal.style.transform = "none";
                 modal.style.left = `${Math.round(startL)}px`;
                 modal.style.top = `${Math.round(startT)}px`;
                 modal.style.right = "auto";
@@ -796,11 +804,13 @@ function createDiskPartitioner(invoke) {
                     window.removeEventListener("pointermove", onMove);
                     window.removeEventListener("pointerup", onUp);
                     window.removeEventListener("pointercancel", onUp);
+                    handle.removeEventListener("lostpointercapture", onUp);
                     const r = modal.getBoundingClientRect();
                     try {
                         localStorage.setItem(DP_SIZE_KEY, JSON.stringify({ w: Math.round(r.width), h: Math.round(r.height) }));
                     } catch { /* ignore */ }
                 };
+                handle.addEventListener("lostpointercapture", onUp);
                 window.addEventListener("pointermove", onMove);
                 window.addEventListener("pointerup", onUp);
                 window.addEventListener("pointercancel", onUp);
@@ -964,7 +974,7 @@ function createDiskPartitioner(invoke) {
             void close();
         }
     });
-    enablePanelDrag(modal);
+    enablePanelDrag(modal, { minTop: headerBottom });
     bindResizeHandles();
 
     return { open, close, isOpen: () => modal.matches(":popover-open"), isBusy: () => busy || scanning };

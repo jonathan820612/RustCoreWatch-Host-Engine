@@ -4817,6 +4817,7 @@ impl lan_mesh::MeshHostCallbacks for MainMeshHost {
             rustdesk_id: lan_mesh::local_rustdesk_id(),
             rustdesk_direct_ip: lan_mesh::local_rustdesk_direct_ip(),
             pending_shutdown_remaining_sec: None,
+            device_name: None,
         }
     }
 

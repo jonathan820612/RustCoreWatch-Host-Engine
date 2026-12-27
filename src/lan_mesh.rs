@@ -137,6 +137,8 @@ pub struct PeerTelemetrySnapshot {
     pub rustdesk_direct_ip: bool,
     #[serde(default)]
     pub pending_shutdown_remaining_sec: Option<u32>,
+    #[serde(default)]
+    pub device_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -185,6 +187,8 @@ struct PersistedMeshConfig {
     enabled: bool,
     node_id: String,
     device_name: String,
+    #[serde(default)]
+    custom_device_name: bool,
     #[serde(default = "default_tcp_port")]
     tcp_port: u16,
     #[serde(default)]
@@ -408,18 +412,31 @@ impl LanMeshEngine {
                 enabled: false,
                 node_id: random_hex(16),
                 device_name: default_device_name(),
+                custom_device_name: false,
                 tcp_port: default_tcp_port,
                 peers: Vec::new(),
                 audit_log: Vec::new(),
             });
+        let mut config_dirty = false;
         if config.node_id.trim().is_empty() {
             config.node_id = random_hex(16);
+            config_dirty = true;
         }
-        if config.device_name.trim().is_empty() {
-            config.device_name = default_device_name();
+        let os_name = default_device_name();
+        if (!config.custom_device_name || config.device_name.trim().is_empty())
+            && config.device_name != os_name
+        {
+            config.device_name = os_name;
+            config_dirty = true;
         }
         if default_tcp_port == 0 {
             config.tcp_port = 0;
+        }
+        if config_dirty
+            && let Some(ref path) = file
+            && let Ok(json) = serde_json::to_string_pretty(&config)
+        {
+            let _ = fs::write(path, json);
         }
         let mac_address = detect_primary_mac();
         Arc::new(Self {
@@ -712,7 +729,10 @@ impl LanMeshEngine {
                     return Err("Device name cannot be empty.".into());
                 }
                 let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
-                rt.config.device_name = clean.chars().take(48).collect();
+                let new_name: String = clean.chars().take(48).collect();
+                rt.config.custom_device_name =
+                    !new_name.eq_ignore_ascii_case(&default_device_name());
+                rt.config.device_name = new_name;
                 self.persist_config(&rt.config);
                 format!("LAN Mesh device name set to '{}'.", rt.config.device_name)
             }
@@ -1087,8 +1107,15 @@ impl LanMeshEngine {
                                 rt.peer_shutdowns.remove(&peer.node_id);
                             }
                         }
+                        let remote_name = snap
+                            .device_name
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned);
                         rt.peer_telemetry.insert(peer.node_id.clone(), snap);
                         rt.peer_errors.remove(&peer.node_id);
+                        let mut name_changed = false;
                         if let Some(p) = rt
                             .config
                             .peers
@@ -1096,6 +1123,15 @@ impl LanMeshEngine {
                             .find(|p| p.node_id == peer.node_id)
                         {
                             p.last_seen_ms = Some(now);
+                            if let Some(rn) = remote_name
+                                && p.name != rn
+                            {
+                                p.name = rn;
+                                name_changed = true;
+                            }
+                        }
+                        if name_changed {
+                            self.persist_config(&rt.config);
                         }
                         ok_count += 1;
                     }
@@ -1669,6 +1705,16 @@ impl LanMeshEngine {
                 let mut snap = self.callbacks.local_telemetry();
                 snap.pending_shutdown_remaining_sec =
                     self.pending_shutdown_banner().map(|p| p.remaining_seconds);
+                if snap.device_name.is_none() {
+                    snap.device_name = Some(
+                        self.runtime
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .config
+                            .device_name
+                            .clone(),
+                    );
+                }
                 let bytes = serde_json::to_vec(&snap).unwrap_or_default();
                 write_http(&mut stream, "200 OK", &bytes);
             }
@@ -2297,12 +2343,20 @@ fn run_udp_listener(me: Arc<LanMeshEngine>, port: u16, stop: Arc<AtomicBool>) {
         let now = now_ms();
         let already_paired = rt.config.peers.iter().any(|p| p.node_id == b.node_id);
         let host = src.ip().to_string();
+        let mut peer_renamed = false;
         if let Some(p) = rt.config.peers.iter_mut().find(|p| p.node_id == b.node_id) {
             p.host = host.clone();
             p.port = b.port;
+            if !b.name.trim().is_empty() && p.name != b.name {
+                p.name = b.name.clone();
+                peer_renamed = true;
+            }
             if b.mac_address.is_some() {
                 p.mac_address = b.mac_address.clone();
             }
+        }
+        if peer_renamed {
+            me.persist_config(&rt.config);
         }
         rt.discovered.insert(
             b.node_id.clone(),
@@ -3778,5 +3832,31 @@ mod tests {
 
         node_a.stop();
         node_b.stop();
+    }
+
+    #[test]
+    fn auto_syncs_stale_device_name_unless_custom() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join(MESH_FILE);
+        let stale = serde_json::json!({
+            "enabled": false,
+            "nodeId": "abc123",
+            "deviceName": "DESKTOP-STALE99",
+            "customDeviceName": false,
+            "tcpPort": 0,
+            "peers": [],
+            "auditLog": []
+        });
+        fs::write(&cfg_path, stale.to_string()).unwrap();
+
+        let eng = LanMeshEngine::open_with_ports(Some(dir.path()), 0, 0, Arc::new(DummyCallbacks));
+        assert_eq!(eng.snapshot().device_name, default_device_name());
+
+        eng.execute(LanMeshAction::SetDeviceName {
+            name: "LivingRoom-HTPC".into(),
+        })
+        .unwrap();
+        let eng2 = LanMeshEngine::open_with_ports(Some(dir.path()), 0, 0, Arc::new(DummyCallbacks));
+        assert_eq!(eng2.snapshot().device_name, "LivingRoom-HTPC");
     }
 }

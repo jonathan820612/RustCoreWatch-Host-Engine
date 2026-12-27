@@ -558,10 +558,13 @@ function enablePanelDrag(panel, options = {}) {
     function position(x, y, persist = false) {
         const w = panel.offsetWidth || 400;
         const h = panel.offsetHeight || 260;
+        const minTop = typeof options.minTop === "function" ? options.minTop() : (options.minTop ?? 8);
         const maxX = Math.max(8, window.innerWidth - w - 8);
-        const maxY = Math.max(8, window.innerHeight - h - 8);
+        const maxY = Math.max(minTop, window.innerHeight - h - 8);
         const clampedX = Math.round(Math.min(maxX, Math.max(8, x)));
-        const clampedY = Math.round(Math.min(maxY, Math.max(8, y)));
+        const clampedY = Math.round(Math.min(maxY, Math.max(minTop, y)));
+        panel.style.margin = "0";
+        panel.style.transform = "none";
         panel.style.left = clampedX + "px";
         panel.style.top = clampedY + "px";
         panel.style.right = "auto";
@@ -594,7 +597,7 @@ function enablePanelDrag(panel, options = {}) {
         }
     };
     header.addEventListener("pointerdown", (event) => {
-        if (event.button !== 0 || event.target.closest("button")) return;
+        if (event.button !== 0 || event.target.closest("button") || panel.classList.contains("is-maximized")) return;
         const rect = panel.getBoundingClientRect();
         drag = { x: event.clientX - rect.left, y: event.clientY - rect.top, moved: false };
         try { header.setPointerCapture(event.pointerId); } catch { /* Fallback to window pointerup. */ }

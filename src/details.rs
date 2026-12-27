@@ -1,7 +1,7 @@
 use crate::native;
 use serde::Serialize;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     time::{Duration, Instant},
 };
 use sysinfo::System;
@@ -10,6 +10,15 @@ use wmi::{Variant, WMIConnection};
 
 pub(crate) type Row = HashMap<String, Variant>;
 type Fields = BTreeMap<&'static str, String>;
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoggedInUser {
+    pub username: String,
+    pub role: String,
+    pub is_admin: bool,
+    pub session_type: String,
+}
 
 #[derive(Serialize, Default)]
 pub struct Details {
@@ -21,6 +30,7 @@ pub struct Details {
     pub gateway_neighbor: Option<native::GatewayNeighbor>,
     pub notes: Vec<&'static str>,
     pub last_crash: Option<crate::event_log::Record>,
+    pub logged_in_users: Vec<LoggedInUser>,
 }
 
 impl Details {
@@ -36,6 +46,7 @@ pub struct Collector {
     defender: Option<WMIConnection>,
     hardware: Vec<(&'static str, WMIConnection)>,
     identity: Fields,
+    logged_in_users: Vec<LoggedInUser>,
     next_identity: Instant,
     policy_fields: Fields,
     next_policy: Instant,
@@ -160,6 +171,7 @@ impl Collector {
             })
             .collect(),
             identity: Fields::new(),
+            logged_in_users: Vec::new(),
             next_identity: Instant::now(),
             policy_fields: Fields::new(),
             next_policy: Instant::now(),
@@ -173,6 +185,7 @@ impl Collector {
     pub fn sample(&mut self, bridge: Option<&crate::sensors::Readings>) -> Details {
         if Instant::now() >= self.next_identity {
             self.identity = self.read_identity();
+            self.logged_in_users = self.collect_logged_in_users();
             if let Ok(record) = crate::event_log::latest_crash() {
                 self.last_crash = record;
                 let caption = self.last_crash.as_ref().map_or_else(
@@ -192,6 +205,7 @@ impl Collector {
         let mut sample = Details {
             fields: self.identity.clone(),
             last_crash: self.last_crash.clone(),
+            logged_in_users: self.logged_in_users.clone(),
             ..Details::default()
         };
         let f = &mut sample.fields;
@@ -668,6 +682,117 @@ impl Collector {
         }
     }
 
+    fn collect_logged_in_users(&self) -> Vec<LoggedInUser> {
+        let mut session_types: HashMap<String, &'static str> = HashMap::new();
+        for row in rows(
+            self.wmi.as_ref(),
+            "SELECT LogonId, LogonType FROM Win32_LogonSession WHERE LogonType = 2 OR LogonType = 10 OR LogonType = 11",
+        ) {
+            let Some(logon_id) = text(&row, "LogonId") else {
+                continue;
+            };
+            let lt = number(&row, "LogonType").unwrap_or(2);
+            let kind = if lt == 10 { "RDP" } else { "Console" };
+            session_types.insert(logon_id.trim().to_owned(), kind);
+        }
+
+        let mut admin_names: HashSet<String> = HashSet::new();
+        for grp in rows(
+            self.wmi.as_ref(),
+            "SELECT Domain, Name FROM Win32_Group WHERE SID='S-1-5-32-544' AND LocalAccount=TRUE",
+        ) {
+            let Some(dom) = text(&grp, "Domain") else {
+                continue;
+            };
+            let Some(name) = text(&grp, "Name") else {
+                continue;
+            };
+            let esc_dom = dom.replace('\'', "\\'");
+            let esc_name = name.replace('\'', "\\'");
+            let assoc_q = format!(
+                "ASSOCIATORS OF {{Win32_Group.Domain='{esc_dom}',Name='{esc_name}'}} WHERE ResultClass=Win32_Account"
+            );
+            for member in rows(self.wmi.as_ref(), &assoc_q) {
+                if let Some(m_name) = text(&member, "Name") {
+                    admin_names.insert(m_name.trim().to_ascii_lowercase());
+                }
+            }
+        }
+
+        let current_user = std::env::var("USERNAME").unwrap_or_default();
+        let current_lower = current_user.trim().to_ascii_lowercase();
+        let mut seen: HashMap<String, LoggedInUser> = HashMap::new();
+
+        for row in rows(
+            self.wmi.as_ref(),
+            "SELECT Antecedent, Dependent FROM Win32_LoggedOnUser",
+        ) {
+            let Some(ant) = text(&row, "Antecedent") else {
+                continue;
+            };
+            let Some(dep) = text(&row, "Dependent") else {
+                continue;
+            };
+            let Some(logon_id) = parse_wmi_ref_attr(dep, "LogonId") else {
+                continue;
+            };
+            let Some(&session_type) = session_types.get(&logon_id) else {
+                continue;
+            };
+            let Some(uname) = parse_wmi_ref_attr(ant, "Name") else {
+                continue;
+            };
+            if is_service_or_system_account(&uname) {
+                continue;
+            }
+            let key = uname.to_ascii_lowercase();
+            let is_admin =
+                admin_names.contains(&key) || (key == current_lower && native::elevated());
+            let entry = seen.entry(key).or_insert_with(|| LoggedInUser {
+                username: uname.clone(),
+                role: if is_admin {
+                    "Administrator".into()
+                } else {
+                    "Standard User".into()
+                },
+                is_admin,
+                session_type: session_type.into(),
+            });
+            if session_type == "RDP" && entry.session_type != "RDP" {
+                entry.session_type = "RDP".into();
+            }
+        }
+
+        if seen.is_empty() && !current_user.trim().is_empty() {
+            let is_admin = admin_names.contains(&current_lower) || native::elevated();
+            seen.insert(
+                current_lower.clone(),
+                LoggedInUser {
+                    username: current_user.trim().to_owned(),
+                    role: if is_admin {
+                        "Administrator".into()
+                    } else {
+                        "Standard User".into()
+                    },
+                    is_admin,
+                    session_type: "Console".into(),
+                },
+            );
+        }
+
+        let mut list: Vec<LoggedInUser> = seen.into_values().collect();
+        list.sort_by(|a, b| {
+            let a_cur = a.username.eq_ignore_ascii_case(&current_user);
+            let b_cur = b.username.eq_ignore_ascii_case(&current_user);
+            b_cur.cmp(&a_cur).then_with(|| {
+                a.username
+                    .to_ascii_lowercase()
+                    .cmp(&b.username.to_ascii_lowercase())
+            })
+        });
+        list
+    }
+
     fn network(
         &self,
         f: &mut Fields,
@@ -1065,6 +1190,27 @@ fn gpu_instance_suffix<'a>(name: &'a str, adapter: &str) -> Option<&'a str> {
     name.get(end..)
 }
 
+fn parse_wmi_ref_attr(reference: &str, key: &str) -> Option<String> {
+    let needle = format!("{key}=\"");
+    let start = reference.find(&needle)? + needle.len();
+    let rest = &reference[start..];
+    let end = rest.find('"')?;
+    let val = rest[..end].trim();
+    (!val.is_empty()).then(|| val.to_owned())
+}
+
+fn is_service_or_system_account(name: &str) -> bool {
+    let upper = name.trim().to_ascii_uppercase();
+    upper.is_empty()
+        || upper.ends_with('$')
+        || upper.starts_with("DWM-")
+        || upper.starts_with("UMFD-")
+        || matches!(
+            upper.as_str(),
+            "SYSTEM" | "LOCAL SERVICE" | "NETWORK SERVICE" | "ANONYMOUS LOGON"
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{PendingRebootSignals, evaluate_pending_reboot, gpu_instance_suffix};
@@ -1105,5 +1251,21 @@ mod tests {
         assert_eq!(reasons.len(), 2);
         assert!(reasons[0].contains("Windows Update"));
         assert!(reasons[1].contains("OLD-PC → NEW-PC"));
+    }
+
+    #[test]
+    fn parses_wmi_logged_on_user_refs_and_filters_service_accounts() {
+        use super::{is_service_or_system_account, parse_wmi_ref_attr};
+        let ant = r#"\\DADPC\root\cimv2:Win32_Account.Domain="DADPC",Name="Admin""#;
+        let dep = r#"\\DADPC\root\cimv2:Win32_LogonSession.LogonId="123456""#;
+        assert_eq!(parse_wmi_ref_attr(ant, "Name").as_deref(), Some("Admin"));
+        assert_eq!(
+            parse_wmi_ref_attr(dep, "LogonId").as_deref(),
+            Some("123456")
+        );
+        assert!(is_service_or_system_account("SYSTEM"));
+        assert!(is_service_or_system_account("DWM-1"));
+        assert!(is_service_or_system_account("DADPC$"));
+        assert!(!is_service_or_system_account("Admin"));
     }
 }

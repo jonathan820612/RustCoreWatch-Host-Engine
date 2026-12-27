@@ -344,6 +344,26 @@ pub struct PowerPlan {
     pub active: bool,
 }
 
+const ULTIMATE_PERF_GUID: &str = "e9a42b02-d5df-448d-aa00-03f14749eb61";
+const UNLOCK_ULTIMATE_PERF_ID: &str = "__unlock_ultimate_performance__";
+
+fn find_ultimate_performance_plan(plans: &[PowerPlan]) -> Option<&PowerPlan> {
+    plans.iter().find(|plan| {
+        plan.id.eq_ignore_ascii_case(ULTIMATE_PERF_GUID)
+            || plan
+                .name
+                .trim()
+                .eq_ignore_ascii_case("Ultimate Performance")
+    })
+}
+
+fn parse_powercfg_guid(output: &str) -> Option<String> {
+    output
+        .split_whitespace()
+        .find(|part| valid_guid(part))
+        .map(str::to_owned)
+}
+
 pub fn power_plans() -> Result<Vec<PowerPlan>, String> {
     let output = network::system_tool(Tool::Powercfg, ["/list"])?;
     let mut plans = Vec::new();
@@ -370,6 +390,25 @@ pub fn power_plans() -> Result<Vec<PowerPlan>, String> {
 }
 
 pub fn set_power_plan(id: &str) -> Result<(), String> {
+    if id == UNLOCK_ULTIMATE_PERF_ID {
+        let plans = power_plans()?;
+        if let Some(existing) = find_ultimate_performance_plan(&plans) {
+            return network::system_tool(Tool::Powercfg, ["/setactive", &existing.id]).map(|_| ());
+        }
+        let dup_out =
+            network::system_tool(Tool::Powercfg, ["-duplicatescheme", ULTIMATE_PERF_GUID])?;
+        let new_id = if let Some(guid) = parse_powercfg_guid(&dup_out) {
+            guid
+        } else {
+            let refreshed = power_plans()?;
+            find_ultimate_performance_plan(&refreshed)
+                .map(|p| p.id.clone())
+                .ok_or_else(|| {
+                    "Ultimate Performance plan could not be found after unlocking.".to_owned()
+                })?
+        };
+        return network::system_tool(Tool::Powercfg, ["/setactive", &new_id]).map(|_| ());
+    }
     if !valid_guid(id)
         || !power_plans()?
             .iter()
@@ -481,6 +520,26 @@ fn validate_netbios_name(raw: &str, allow_all_digits: bool) -> Result<String, St
     Ok(trimmed.to_string())
 }
 
+fn validate_workgroup_name(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 15 {
+        return Err("Workgroup name must be 1–15 characters long.".into());
+    }
+    if trimmed.starts_with(['-', '.']) || trimmed.ends_with(['-', '.']) || trimmed.contains("..") {
+        return Err("Workgroup name cannot start/end with '.' or '-' or contain '..'.".into());
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(
+            "Workgroup name may only contain letters, digits, periods ('.'), hyphens ('-'), and underscores ('_')."
+                .into(),
+        );
+    }
+    Ok(trimmed.to_string())
+}
+
 pub fn rename_computer(new_name: &str) -> Result<String, String> {
     if !crate::native::elevated() {
         return Err(
@@ -514,7 +573,7 @@ pub fn change_workgroup(new_workgroup: &str) -> Result<String, String> {
                 .into(),
         );
     }
-    let clean = validate_netbios_name(new_workgroup, true)?;
+    let clean = validate_workgroup_name(new_workgroup)?;
 
     #[link(name = "netapi32")]
     unsafe extern "system" {
@@ -572,7 +631,10 @@ pub fn change_workgroup(new_workgroup: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_netbios_name;
+    use super::{
+        PowerPlan, find_ultimate_performance_plan, parse_powercfg_guid, validate_netbios_name,
+        validate_workgroup_name,
+    };
 
     #[test]
     fn validates_hostname_and_workgroup_names() {
@@ -584,10 +646,44 @@ mod tests {
         assert!(validate_netbios_name("TOO-LONG-HOSTNAME-16", false).is_err());
         assert!(validate_netbios_name("-BADSTART", false).is_err());
         assert!(validate_netbios_name("BAD_CHAR", false).is_err());
+        assert!(validate_netbios_name("bad.host", false).is_err());
         assert!(validate_netbios_name("12345", false).is_err());
+        assert_eq!(validate_workgroup_name("WORKGROUP").unwrap(), "WORKGROUP");
         assert_eq!(
-            validate_netbios_name("WORKGROUP", true).unwrap(),
-            "WORKGROUP"
+            validate_workgroup_name("Harvey.Home").unwrap(),
+            "Harvey.Home"
+        );
+        assert_eq!(validate_workgroup_name("HOME_NET-1").unwrap(), "HOME_NET-1");
+        assert!(validate_workgroup_name(".Harvey").is_err());
+        assert!(validate_workgroup_name("Harvey..Home").is_err());
+        assert!(validate_workgroup_name("BAD*NAME").is_err());
+        assert!(validate_workgroup_name("TOO_LONG_WORKGROUP").is_err());
+    }
+
+    #[test]
+    fn detects_ultimate_performance_without_duplicates_and_parses_guid() {
+        let plans = vec![
+            PowerPlan {
+                id: "381b4222-f694-41f0-9685-ff5bb260df2e".into(),
+                name: "Balanced".into(),
+                active: true,
+            },
+            PowerPlan {
+                id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee".into(),
+                name: "Ultimate Performance".into(),
+                active: false,
+            },
+        ];
+        assert_eq!(
+            find_ultimate_performance_plan(&plans).map(|p| p.id.as_str()),
+            Some("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+        );
+        assert_eq!(
+            parse_powercfg_guid(
+                "Power Scheme GUID: 12345678-1234-1234-1234-1234567890ab  (Ultimate Performance)"
+            )
+            .as_deref(),
+            Some("12345678-1234-1234-1234-1234567890ab")
         );
     }
 }

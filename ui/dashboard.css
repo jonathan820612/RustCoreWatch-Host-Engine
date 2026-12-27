@@ -1226,6 +1226,10 @@ html[data-popout-card="console"] #console-box {
 }
 .dashboard-grid .data-field, .dashboard-grid .data-field-split { line-height: 1.24; margin-bottom: 2px; flex-wrap: wrap; }
 .dashboard-grid .data-field strong { min-width: 0; overflow-wrap: anywhere; }
+#rowLoggedInUsers { align-items: baseline; }
+#rowLoggedInUsers > span:first-child { align-self: center; }
+.identity-users-list { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 6px; line-height: inherit; }
+.identity-users-list .diag-pill { display: inline-flex; align-items: center; line-height: 1.25; padding: 1px 6px; }
 .dashboard-grid .network-matrix-grid { row-gap: 6px; }
 .dashboard-grid .net-node { min-width: 0; }
 .dashboard-grid .net-node strong, .dashboard-grid .net-node button,
