@@ -2123,7 +2123,12 @@
                         <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.10" required></label>
                         <label>Port<input name="port" type="number" class="tab-search-input" value="8006"></label>
                         <label>MAC Address (WoL)<input name="macAddress" class="tab-search-input" placeholder="AA:BB:CC:DD:EE:FF (optional, auto-detected)"></label>
-                        <label>API Token<input name="token" type="password" class="tab-search-input" placeholder="root@pam!corewatch=xxxxxxxx-xxxx-..." required></label>
+                        <label class="mod-form-span-2">API Token
+                            <span class="secret-input-row">
+                                <input name="token" type="password" class="tab-search-input" autocomplete="off" spellcheck="false" placeholder="root@pam!corewatch=xxxxxxxx-xxxx-..." required>
+                                <button type="button" class="console-clear-btn secret-toggle-btn" data-toggle-secret aria-pressed="false" title="Show or hide API Token">Show</button>
+                            </span>
+                        </label>
                         <div class="mod-form-actions">
                             <button class="console-clear-btn btn-accent-action" type="submit">Connect &amp; Load Cluster</button>
                         </div>
@@ -2374,7 +2379,12 @@
                         <label>Server Name<input name="name" class="tab-search-input" placeholder="TrueNAS-Main" required></label>
                         <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.20" required></label>
                         <label>Port<input name="port" type="number" class="tab-search-input" value="443"></label>
-                        <label>API Key<input name="token" type="password" class="tab-search-input" placeholder="1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" required></label>
+                        <label class="mod-form-span-2">API Key
+                            <span class="secret-input-row">
+                                <input name="token" type="password" class="tab-search-input" autocomplete="off" spellcheck="false" placeholder="1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" required>
+                                <button type="button" class="console-clear-btn secret-toggle-btn" data-toggle-secret aria-pressed="false" title="Show or hide API Key">Show</button>
+                            </span>
+                        </label>
                         <div class="mod-form-actions">
                             <button class="console-clear-btn btn-accent-action" type="submit">Connect &amp; Load NAS</button>
                         </div>
@@ -2520,7 +2530,12 @@
                         <label>Instance Name<input name="name" class="tab-search-input" placeholder="Home Assistant" required></label>
                         <label>Host / IP<input name="host" class="tab-search-input" placeholder="homeassistant.local or 192.168.1.30" required></label>
                         <label>Port<input name="port" type="number" class="tab-search-input" value="8123"></label>
-                        <label>Long-Lived Access Token<input name="token" type="password" class="tab-search-input" placeholder="eyJhbGciOiJIUzI1NiIs..." required></label>
+                        <label class="mod-form-span-2">Long-Lived Access Token
+                            <span class="secret-input-row">
+                                <input name="token" type="password" class="tab-search-input" autocomplete="off" spellcheck="false" placeholder="eyJhbGciOiJIUzI1NiIs..." required>
+                                <button type="button" class="console-clear-btn secret-toggle-btn" data-toggle-secret aria-pressed="false" title="Show or hide Access Token">Show</button>
+                            </span>
+                        </label>
                         <div class="mod-form-actions">
                             <button class="console-clear-btn btn-accent-action" type="submit">Connect &amp; Load Entities</button>
                         </div>
@@ -2650,8 +2665,18 @@
                         <label>Router Name<input name="name" class="tab-search-input" placeholder="OPNsense-Home" required></label>
                         <label>Router LAN / VPN IP<input name="host" class="tab-search-input cw-sensitive" placeholder="192.168.1.1" required></label>
                         <label>Port<input name="port" type="number" class="tab-search-input" value="443"></label>
-                        <label>API Key<input name="apiKey" type="password" class="tab-search-input" placeholder="OPNsense API Key" required></label>
-                        <label>API Secret<input name="apiSecret" type="password" class="tab-search-input" placeholder="OPNsense API Secret" required></label>
+                        <label>API Key
+                            <span class="secret-input-row">
+                                <input name="apiKey" type="password" class="tab-search-input" autocomplete="off" spellcheck="false" placeholder="OPNsense API Key" required>
+                                <button type="button" class="console-clear-btn secret-toggle-btn" data-toggle-secret aria-pressed="false" title="Show or hide API Key">Show</button>
+                            </span>
+                        </label>
+                        <label>API Secret
+                            <span class="secret-input-row">
+                                <input name="apiSecret" type="password" class="tab-search-input" autocomplete="off" spellcheck="false" placeholder="OPNsense API Secret" required>
+                                <button type="button" class="console-clear-btn secret-toggle-btn" data-toggle-secret aria-pressed="false" title="Show or hide API Secret">Show</button>
+                            </span>
+                        </label>
                         <div class="mod-form-actions">
                             <button class="console-clear-btn btn-accent-action" type="submit">Connect Router</button>
                         </div>
@@ -2743,7 +2768,12 @@
                         <label>Port<input name="port" id="homelab-port-input" type="number" class="tab-search-input" value="9177"></label>
                         <label>Role<input name="role" class="tab-search-input" placeholder="Proxmox / NAS / Server / Fleet"></label>
                         <label>MAC Address (WoL, optional)<input name="macAddress" class="tab-search-input" placeholder="AA:BB:CC:DD:EE:FF"></label>
-                        <label>API / Agent Token (optional)<input name="token" id="homelab-token-input" type="password" class="tab-search-input" placeholder="Agent Bearer or Proxmox user@pam!id=secret"></label>
+                        <label class="mod-form-span-2">API / Agent Token (optional)
+                            <span class="secret-input-row">
+                                <input name="token" id="homelab-token-input" type="password" class="tab-search-input" autocomplete="off" spellcheck="false" placeholder="Agent Bearer or Proxmox user@pam!id=secret">
+                                <button type="button" class="console-clear-btn secret-toggle-btn" data-toggle-secret aria-pressed="false" title="Show or hide API / Agent Token">Show</button>
+                            </span>
+                        </label>
                         <button class="console-clear-btn btn-accent-action" type="submit">+ Add Node</button>
                     </form>
                 </details>

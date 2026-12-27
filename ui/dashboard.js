@@ -2140,6 +2140,30 @@ async function start() {
     byId("btnHeaderAntiCheatSafe")?.addEventListener("click", () => {
         showToast(lastAntiCheatSummary, "ok");
     });
+    // Reusable Show/Hide toggle for API token & secret password inputs
+    document.addEventListener("click", (ev) => {
+        const btn = ev.target?.closest?.("button[data-toggle-secret]");
+        if (!btn) return;
+        ev.preventDefault();
+        const wrap = btn.closest(".secret-input-row");
+        const inp = wrap?.querySelector("input");
+        if (!inp) return;
+        const reveal = inp.type === "password";
+        inp.type = reveal ? "text" : "password";
+        btn.textContent = reveal ? "Hide" : "Show";
+        btn.setAttribute("aria-pressed", String(reveal));
+        inp.focus();
+    });
+    document.addEventListener("reset", (ev) => {
+        const form = ev.target;
+        if (!(form instanceof HTMLFormElement)) return;
+        for (const btn of form.querySelectorAll("button[data-toggle-secret]")) {
+            const inp = btn.closest(".secret-input-row")?.querySelector("input");
+            if (inp) inp.type = "password";
+            btn.textContent = "Show";
+            btn.setAttribute("aria-pressed", "false");
+        }
+    });
     let currentView = "dashboard";
     const viewHistory = [{ name: "dashboard", subview: undefined, quickRun: false }];
     let viewHistoryIndex = 0;

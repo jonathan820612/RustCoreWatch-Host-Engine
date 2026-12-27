@@ -214,6 +214,33 @@
     gap: 8px 12px;
     padding-top: 2px;
 }
+@media (min-width: 760px) {
+    .mod-form .mod-form-span-2 {
+        grid-column: span 2;
+    }
+}
+.secret-input-row {
+    display: flex;
+    align-items: stretch;
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+}
+.secret-input-row > input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.secret-toggle-btn {
+    flex: 0 0 auto;
+    min-width: 48px;
+    padding: 0 8px !important;
+    white-space: nowrap;
+    font-size: calc(10px * var(--cw-font-scale, 1));
+}
+.secret-toggle-btn[aria-pressed="true"] {
+    border-color: var(--cw-accent-light);
+    color: var(--cw-accent-light);
+}
 .mod-form-actions > button {
     width: auto;
     white-space: nowrap;
