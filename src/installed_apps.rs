@@ -29,6 +29,8 @@ pub struct InstalledApp {
     pub is_system: bool,
     pub launch_target: Option<String>,
     pub uninstaller_missing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choco_package: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -369,12 +371,13 @@ pub fn list() -> Vec<InstalledApp> {
                 is_system,
                 launch_target,
                 uninstaller_missing,
+                choco_package: None,
             });
         }
     }
 
     append_scoop_apps(&mut apps, &mut seen);
-    append_choco_apps(&mut apps, &mut seen);
+    append_choco_apps(&mut apps);
 
     apps.sort_by_key(|a| a.name.to_ascii_lowercase());
     apps
@@ -428,11 +431,148 @@ fn append_scoop_apps(apps: &mut Vec<InstalledApp>, seen: &mut HashSet<String>) {
             is_system: false,
             launch_target,
             uninstaller_missing: false,
+            choco_package: None,
         });
     }
 }
 
-fn append_choco_apps(apps: &mut Vec<InstalledApp>, seen: &mut HashSet<String>) {
+struct ChocoEntry {
+    name: String,
+    version: String,
+    install_location: String,
+}
+
+fn is_choco_internal_pkg(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    name.starts_with('.') || lower == "chocolatey" || lower.ends_with(".extension")
+}
+
+fn choco_companion_parent(name: &str) -> Option<&str> {
+    let lower = name.to_ascii_lowercase();
+    for suffix in [
+        ".install",
+        ".portable",
+        ".commandline",
+        ".app",
+        ".installer",
+        "-client",
+    ] {
+        if lower.ends_with(suffix) && name.len() > suffix.len() {
+            return Some(&name[..name.len() - suffix.len()]);
+        }
+    }
+    None
+}
+
+fn normalize_app_match_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let lower_trimmed = trimmed.to_ascii_lowercase();
+    let base = [
+        ".install",
+        ".portable",
+        ".commandline",
+        ".app",
+        ".installer",
+    ]
+    .iter()
+    .find_map(|suffix| {
+        if lower_trimmed.ends_with(suffix) && trimmed.len() > suffix.len() {
+            Some(&trimmed[..trimmed.len() - suffix.len()])
+        } else {
+            None
+        }
+    })
+    .unwrap_or(trimmed);
+
+    let without_parens = base
+        .split(['(', '['])
+        .next()
+        .unwrap_or(base)
+        .trim()
+        .to_ascii_lowercase();
+    let mut words: Vec<&str> = without_parens.split_whitespace().collect();
+    while words.len() > 1
+        && let Some(last) = words.last()
+    {
+        let stripped = last.trim_start_matches(['v', 'V']);
+        let is_ver = !stripped.is_empty()
+            && stripped.chars().all(|c| c.is_ascii_digit() || c == '.')
+            && stripped.chars().any(|c| c.is_ascii_digit());
+        let is_noise = matches!(
+            *last,
+            "x64" | "x86" | "64-bit" | "32-bit" | "win64" | "win32" | "en-us" | "version"
+        );
+        if is_ver || is_noise {
+            words.pop();
+        } else {
+            break;
+        }
+    }
+    words
+        .join(" ")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect()
+}
+
+fn merge_choco_entries(apps: &mut Vec<InstalledApp>, entries: Vec<ChocoEntry>) {
+    let present_lower: HashSet<String> = entries
+        .iter()
+        .filter(|e| !is_choco_internal_pkg(&e.name))
+        .map(|e| e.name.to_ascii_lowercase())
+        .collect();
+    let mut seen_pkgs = HashSet::new();
+
+    for entry in entries {
+        if is_choco_internal_pkg(&entry.name) {
+            continue;
+        }
+        if let Some(parent) = choco_companion_parent(&entry.name)
+            && present_lower.contains(&parent.to_ascii_lowercase())
+        {
+            continue;
+        }
+        if !seen_pkgs.insert(entry.name.to_ascii_lowercase()) {
+            continue;
+        }
+
+        let choco_norm = normalize_app_match_key(&entry.name);
+        if let Some(existing) = apps.iter_mut().find(|a| {
+            a.source == "Windows"
+                && (a.name.eq_ignore_ascii_case(&entry.name)
+                    || (choco_norm.len() >= 3 && normalize_app_match_key(&a.name) == choco_norm)
+                    || crate::app_installer::choco_pkg_matches_display_name(&entry.name, &a.name))
+        }) {
+            existing.source = "Chocolatey".into();
+            existing.choco_package = Some(entry.name);
+            if existing.version.is_empty() && !entry.version.is_empty() {
+                existing.version = entry.version;
+            }
+            continue;
+        }
+
+        let launch_target =
+            crate::app_installer::resolve_launch_target(None, &entry.name, &entry.install_location);
+        apps.push(InstalledApp {
+            id: format!("Chocolatey|{}", entry.name),
+            name: entry.name.clone(),
+            version: entry.version,
+            publisher: "Chocolatey".into(),
+            install_date: String::new(),
+            estimated_size_kb: 0,
+            install_location: entry.install_location,
+            uninstall_string: format!("choco uninstall {} -y", entry.name),
+            scope: "Chocolatey".into(),
+            source: "Chocolatey".into(),
+            is_system: false,
+            launch_target,
+            uninstaller_missing: false,
+            choco_package: Some(entry.name),
+        });
+    }
+}
+
+fn append_choco_apps(apps: &mut Vec<InstalledApp>) {
     let choco_root = std::env::var("ChocolateyInstall")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
@@ -440,18 +580,16 @@ fn append_choco_apps(apps: &mut Vec<InstalledApp>, seen: &mut HashSet<String>) {
                 .join("chocolatey")
         })
         .join("lib");
-    let Ok(entries) = std::fs::read_dir(&choco_root) else {
+    let Ok(rd) = std::fs::read_dir(&choco_root) else {
         return;
     };
-    for entry in entries.flatten() {
+    let mut entries = Vec::new();
+    for entry in rd.flatten() {
         let path = entry.path();
         if !path.is_dir() {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || name.eq_ignore_ascii_case("chocolatey") {
-            continue;
-        }
         let version = std::fs::read_dir(&path)
             .ok()
             .and_then(|mut rd| {
@@ -470,26 +608,13 @@ fn append_choco_apps(apps: &mut Vec<InstalledApp>, seen: &mut HashSet<String>) {
                 })
             })
             .unwrap_or_default();
-        let dedup_key = format!("{}|{}", name.to_ascii_lowercase(), version);
-        if !seen.insert(dedup_key) {
-            continue;
-        }
-        apps.push(InstalledApp {
-            id: format!("Chocolatey|{name}"),
-            name: name.clone(),
+        entries.push(ChocoEntry {
+            name,
             version,
-            publisher: "Chocolatey".into(),
-            install_date: String::new(),
-            estimated_size_kb: 0,
             install_location: path.to_string_lossy().into_owned(),
-            uninstall_string: format!("choco uninstall {name} -y"),
-            scope: "Chocolatey".into(),
-            source: "Chocolatey".into(),
-            is_system: false,
-            launch_target: None,
-            uninstaller_missing: false,
         });
     }
+    merge_choco_entries(apps, entries);
 }
 
 pub fn execute(action: AppAction) -> Result<String, String> {
@@ -561,13 +686,15 @@ pub fn execute(action: AppAction) -> Result<String, String> {
                 return Ok(format!("Uninstalled '{}' via Scoop: {summary}", app.name));
             }
             if app.source == "Chocolatey" {
-                let out = Command::new("choco.exe")
-                    .args(["uninstall", &app.name, "-y", "-x", "--no-progress"])
+                let choco_pkg = app.choco_package.as_deref().unwrap_or(&app.name);
+                let choco_exe = crate::app_installer::choco_executable();
+                let out = Command::new(&choco_exe)
+                    .args(["uninstall", choco_pkg, "-y", "-x", "--no-progress"])
                     .creation_flags(CREATE_NO_WINDOW)
                     .output()
                     .map_err(|e| format!("Failed running Chocolatey uninstall: {e}"))?;
                 if out.status.success() {
-                    return Ok(format!("Uninstalled '{}' via Chocolatey.", app.name));
+                    return Ok(format!("Uninstalled '{choco_pkg}' via Chocolatey."));
                 }
                 let combined = format!(
                     "{}\n{}",
@@ -587,13 +714,12 @@ pub fn execute(action: AppAction) -> Result<String, String> {
                     if let Ok(st) = msi_res
                         && matches!(st.code(), Some(0) | Some(3010))
                     {
-                        let _ = Command::new("choco.exe")
-                            .args(["uninstall", &app.name, "-y", "-n", "--skip-autouninstaller"])
+                        let _ = Command::new(&choco_exe)
+                            .args(["uninstall", choco_pkg, "-y", "-n", "--skip-autouninstaller"])
                             .creation_flags(CREATE_NO_WINDOW)
                             .output();
                         return Ok(format!(
-                            "Uninstalled '{}' via direct MSI ({guid}) and cleaned Chocolatey package entry.",
-                            app.name
+                            "Uninstalled '{choco_pkg}' via direct MSI ({guid}) and cleaned Chocolatey package entry."
                         ));
                     }
                 }
@@ -660,8 +786,9 @@ pub fn execute(action: AppAction) -> Result<String, String> {
                     }
                 }
                 "Chocolatey" => {
+                    let q_pkg = ps_quote(app.choco_package.as_deref().unwrap_or(&app.name));
                     format!(
-                        "Write-Host 'Running Chocolatey uninstall...' -ForegroundColor Cyan; choco uninstall {q_name} -y -x; if ($LASTEXITCODE -ne 0) {{ Write-Host \"`nIf Chocolatey failed with MSI error 1639, run: choco uninstall {q_name} -y -n --skip-autouninstaller\" -ForegroundColor Yellow }}"
+                        "Write-Host 'Running Chocolatey uninstall...' -ForegroundColor Cyan; choco uninstall {q_pkg} -y -x; if ($LASTEXITCODE -ne 0) {{ Write-Host \"`nIf Chocolatey failed with MSI error 1639, run: choco uninstall {q_pkg} -y -n --skip-autouninstaller\" -ForegroundColor Yellow }}"
                     )
                 }
                 _ => {
@@ -1300,5 +1427,115 @@ mod tests {
         assert!(!is_safe_leftover_name("windows"));
         assert!(!is_safe_leftover_name("microsoft"));
         assert!(!is_safe_leftover_name("adobe"));
+    }
+
+    #[test]
+    fn merges_choco_entries_and_hides_companion_and_internal_packages() {
+        let win_app = |id: &str, name: &str, version: &str, pub_name: &str, size_kb: u64| {
+            InstalledApp {
+                id: id.into(),
+                name: name.into(),
+                version: version.into(),
+                publisher: pub_name.into(),
+                install_date: String::new(),
+                estimated_size_kb: size_kb,
+                install_location: format!(r"C:\Program Files\{name}"),
+                uninstall_string: format!(r"C:\Program Files\{name}\uninstall.exe"),
+                scope: "Machine (64-bit)".into(),
+                source: "Windows".into(),
+                is_system: false,
+                launch_target: Some(format!(r"C:\Program Files\{name}\{name}.exe")),
+                uninstaller_missing: false,
+                choco_package: None,
+            }
+        };
+
+        let mut apps = vec![
+            win_app("Machine (64-bit)|RustDesk", "RustDesk", "1.4.0", "RustDesk", 42_000),
+            win_app("Machine (64-bit)|Steam", "Steam", "2.10.91.91", "Valve", 500_000),
+            win_app(
+                "Current User|Rustup",
+                "Rustup: the Rust toolchain installer",
+                "1.28.1",
+                "The Rust Project Developers",
+                12_000,
+            ),
+        ];
+
+        let choco_entries = vec![
+            ChocoEntry {
+                name: "rustdesk".into(),
+                version: "1.4.0.20250101".into(),
+                install_location: r"C:\ProgramData\chocolatey\lib\rustdesk".into(),
+            },
+            ChocoEntry {
+                name: "rustdesk.install".into(),
+                version: "1.4.0.20250101".into(),
+                install_location: r"C:\ProgramData\chocolatey\lib\rustdesk.install".into(),
+            },
+            ChocoEntry {
+                name: "steam".into(),
+                version: "2.10.91.91221129".into(),
+                install_location: r"C:\ProgramData\chocolatey\lib\steam".into(),
+            },
+            ChocoEntry {
+                name: "steam-client".into(),
+                version: "2.10.91.91221129".into(),
+                install_location: r"C:\ProgramData\chocolatey\lib\steam-client".into(),
+            },
+            ChocoEntry {
+                name: "rustup.install".into(),
+                version: "1.28.1".into(),
+                install_location: r"C:\ProgramData\chocolatey\lib\rustup.install".into(),
+            },
+            ChocoEntry {
+                name: "chocolatey".into(),
+                version: "2.4.0".into(),
+                install_location: r"C:\ProgramData\chocolatey\lib\chocolatey".into(),
+            },
+            ChocoEntry {
+                name: "chocolatey-core.extension".into(),
+                version: "1.4.0".into(),
+                install_location: r"C:\ProgramData\chocolatey\lib\chocolatey-core.extension".into(),
+            },
+            ChocoEntry {
+                name: ".hidden".into(),
+                version: "0.1.0".into(),
+                install_location: r"C:\ProgramData\chocolatey\lib\.hidden".into(),
+            },
+            ChocoEntry {
+                name: "jq".into(),
+                version: "1.7.1".into(),
+                install_location: r"C:\ProgramData\chocolatey\lib\jq".into(),
+            },
+        ];
+
+        merge_choco_entries(&mut apps, choco_entries);
+
+        assert_eq!(apps.len(), 4);
+
+        let rd = apps.iter().find(|a| a.name == "RustDesk").unwrap();
+        assert_eq!(rd.source, "Chocolatey");
+        assert_eq!(rd.choco_package.as_deref(), Some("rustdesk"));
+        assert_eq!(rd.publisher, "RustDesk");
+        assert_eq!(rd.estimated_size_kb, 42_000);
+        assert_eq!(rd.install_location, r"C:\Program Files\RustDesk");
+        assert!(rd.launch_target.is_some());
+
+        let steam = apps.iter().find(|a| a.name == "Steam").unwrap();
+        assert_eq!(steam.source, "Chocolatey");
+        assert_eq!(steam.choco_package.as_deref(), Some("steam"));
+        assert_eq!(steam.publisher, "Valve");
+
+        let rustup = apps
+            .iter()
+            .find(|a| a.name == "Rustup: the Rust toolchain installer")
+            .unwrap();
+        assert_eq!(rustup.source, "Chocolatey");
+        assert_eq!(rustup.choco_package.as_deref(), Some("rustup.install"));
+
+        let jq = apps.iter().find(|a| a.name == "jq").unwrap();
+        assert_eq!(jq.source, "Chocolatey");
+        assert_eq!(jq.choco_package.as_deref(), Some("jq"));
     }
 }

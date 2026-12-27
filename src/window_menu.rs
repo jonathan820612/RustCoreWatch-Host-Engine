@@ -56,6 +56,13 @@ unsafe extern "system" fn window_proc(
         let system_command = (wparam & 0xfff0) as u32;
         let mouse = (message == WM_SYSCOMMAND && system_command == SC_MOUSEMENU)
             || (message == WM_NCRBUTTONUP && matches!(wparam as u32, HTCAPTION | HTSYSMENU));
+        if !mouse
+            && message == WM_SYSCOMMAND
+            && system_command == SC_KEYMENU
+            && crate::input_lab::is_keyboard_hotkey_lock_active()
+        {
+            return 0;
+        }
         let keyboard = message == WM_SYSCOMMAND && system_command == SC_KEYMENU && lparam == 32;
         if mouse || keyboard {
             let mut point = POINT::default();

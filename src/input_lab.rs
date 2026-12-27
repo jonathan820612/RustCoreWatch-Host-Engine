@@ -18,7 +18,10 @@ use std::{
     mem,
     os::windows::ffi::{OsStrExt, OsStringExt},
     ptr,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::{self, JoinHandle},
 };
 use windows_sys::Win32::{
@@ -37,7 +40,8 @@ use windows_sys::Win32::{
         Input::{
             GetRawInputData, GetRawInputDeviceInfoW, GetRawInputDeviceList, HRAWINPUT, RAWHID,
             RAWINPUT, RAWINPUTDEVICE, RAWINPUTDEVICELIST, RAWINPUTHEADER, RAWKEYBOARD, RAWMOUSE,
-            RID_DEVICE_INFO, RID_INPUT, RIDEV_DEVNOTIFY, RIDEV_INPUTSINK, RIDEV_REMOVE,
+            RID_DEVICE_INFO, RID_INPUT, RIDEV_DEVNOTIFY, RIDEV_INPUTSINK, RIDEV_NOHOTKEYS,
+            RIDEV_REMOVE,
             RIDI_DEVICEINFO, RIDI_DEVICENAME, RIDI_PREPARSEDDATA, RIM_TYPEHID, RIM_TYPEKEYBOARD,
             RIM_TYPEMOUSE, RegisterRawInputDevices,
         },
@@ -527,6 +531,7 @@ struct InputLabState {
     capture_keyboard: bool,
     capture_mouse: bool,
     capture_hid: bool,
+    suppress_hotkeys: bool,
     devices: Vec<RawInputDeviceSummary>,
     mouse: MouseAccumulator,
     keyboard: KeyboardAccumulator,
@@ -541,6 +546,11 @@ struct EngineRuntime {
 
 static ENGINE: OnceLock<Mutex<Option<EngineRuntime>>> = OnceLock::new();
 static QPC_FREQ: OnceLock<i64> = OnceLock::new();
+static KEYBOARD_HOTKEY_LOCK: AtomicBool = AtomicBool::new(false);
+
+pub fn is_keyboard_hotkey_lock_active() -> bool {
+    KEYBOARD_HOTKEY_LOCK.load(Ordering::Acquire)
+}
 
 fn engine_mutex() -> &'static Mutex<Option<EngineRuntime>> {
     ENGINE.get_or_init(|| Mutex::new(None))
@@ -600,6 +610,7 @@ pub fn start(
     capture_keyboard: bool,
     capture_mouse: bool,
     capture_hid: bool,
+    suppress_hotkeys: bool,
 ) -> Result<InputLabStatus, String> {
     if let Some(ac) = crate::game_profiles::detect_active_anticheat_now() {
         stop_if_running();
@@ -615,6 +626,7 @@ pub fn start(
         });
     }
 
+    let hotkey_lock = capture_keyboard && suppress_hotkeys;
     let mut guard = engine_mutex()
         .lock()
         .map_err(|_| "Input Lab lock poisoned")?;
@@ -626,9 +638,11 @@ pub fn start(
             st.capture_keyboard = capture_keyboard;
             st.capture_mouse = capture_mouse;
             st.capture_hid = capture_hid;
+            st.suppress_hotkeys = hotkey_lock;
             st.active = capture_keyboard || capture_mouse || capture_hid;
             st.foreground_ok = is_window_foreground(main_hwnd);
         }
+        KEYBOARD_HOTKEY_LOCK.store(hotkey_lock, Ordering::Release);
         if rt.listener_hwnd != 0 {
             unsafe {
                 PostMessageW(rt.listener_hwnd as HWND, WM_APP_UPDATE_REG, 0, 0);
@@ -652,9 +666,11 @@ pub fn start(
         capture_keyboard,
         capture_mouse,
         capture_hid,
+        suppress_hotkeys: hotkey_lock,
         devices: enumerate_raw_devices(),
         ..InputLabState::default()
     }));
+    KEYBOARD_HOTKEY_LOCK.store(hotkey_lock, Ordering::Release);
 
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<isize, String>>();
     let thread_state = Arc::clone(&state);
@@ -692,6 +708,7 @@ pub fn start(
 }
 
 pub fn stop_if_running() {
+    KEYBOARD_HOTKEY_LOCK.store(false, Ordering::Release);
     let Ok(mut guard) = engine_mutex().lock() else {
         return;
     };
@@ -703,6 +720,7 @@ pub fn stop_if_running() {
         st.capture_keyboard = false;
         st.capture_mouse = false;
         st.capture_hid = false;
+        st.suppress_hotkeys = false;
     }
     if rt.listener_hwnd != 0 {
         unsafe {
@@ -861,7 +879,11 @@ fn status_message(st: &InputLabState) -> String {
         parts.push("Mouse");
     }
     if st.capture_keyboard {
-        parts.push("ANSI Keyboard");
+        if st.suppress_hotkeys {
+            parts.push("ANSI Keyboard · Hotkeys Locked");
+        } else {
+            parts.push("ANSI Keyboard");
+        }
     }
     if st.capture_hid {
         parts.push("Generic HID");
@@ -1021,11 +1043,31 @@ unsafe extern "system" fn raw_input_wnd_proc(
     }
 }
 
+fn keyboard_raw_input_flags(enabled: bool, suppress_hotkeys: bool) -> u32 {
+    if !enabled {
+        RIDEV_REMOVE
+    } else if suppress_hotkeys {
+        RIDEV_INPUTSINK | RIDEV_DEVNOTIFY | RIDEV_NOHOTKEYS
+    } else {
+        RIDEV_INPUTSINK | RIDEV_DEVNOTIFY
+    }
+}
+
 fn apply_raw_input_registration(hwnd: HWND, state: &Arc<Mutex<InputLabState>>) {
-    let (kb, mouse, hid) = state
+    let (kb, mouse, hid, suppress_hotkeys) = state
         .lock()
-        .map(|s| (s.capture_keyboard, s.capture_mouse, s.capture_hid))
-        .unwrap_or((false, false, false));
+        .map(|s| {
+            (
+                s.capture_keyboard,
+                s.capture_mouse,
+                s.capture_hid,
+                s.suppress_hotkeys,
+            )
+        })
+        .unwrap_or((false, false, false, false));
+
+    let hotkey_lock = kb && suppress_hotkeys;
+    KEYBOARD_HOTKEY_LOCK.store(hotkey_lock, Ordering::Release);
 
     let dev = |usage: u16, enabled: bool| -> RAWINPUTDEVICE {
         RAWINPUTDEVICE {
@@ -1039,20 +1081,38 @@ fn apply_raw_input_registration(hwnd: HWND, state: &Arc<Mutex<InputLabState>>) {
             hwndTarget: if enabled { hwnd } else { ptr::null_mut() },
         }
     };
+    let kb_dev = |with_nohotkeys: bool| -> RAWINPUTDEVICE {
+        RAWINPUTDEVICE {
+            usUsagePage: 0x01,
+            usUsage: 0x06,
+            dwFlags: keyboard_raw_input_flags(kb, with_nohotkeys),
+            hwndTarget: if kb { hwnd } else { ptr::null_mut() },
+        }
+    };
 
-    let devices = [
-        dev(0x02, mouse), // Mouse
-        dev(0x06, kb),    // Keyboard
-        dev(0x04, hid),   // Joystick
-        dev(0x05, hid),   // Gamepad
-        dev(0x08, hid),   // Multi-axis Controller
+    let mut devices = [
+        dev(0x02, mouse),      // Mouse (never set 0x0200 here — that is RIDEV_CAPTUREMOUSE)
+        kb_dev(hotkey_lock),   // Keyboard
+        dev(0x04, hid),        // Joystick
+        dev(0x05, hid),        // Gamepad
+        dev(0x08, hid),        // Multi-axis Controller
     ];
-    unsafe {
+    let ok = unsafe {
         RegisterRawInputDevices(
             devices.as_ptr(),
             devices.len() as u32,
             mem::size_of::<RAWINPUTDEVICE>() as u32,
-        );
+        )
+    };
+    if ok == 0 && hotkey_lock {
+        devices[1] = kb_dev(false);
+        unsafe {
+            RegisterRawInputDevices(
+                devices.as_ptr(),
+                devices.len() as u32,
+                mem::size_of::<RAWINPUTDEVICE>() as u32,
+            );
+        }
     }
 }
 
@@ -2458,5 +2518,18 @@ mod tests {
         let hat_center = decode_hat_switch(15, 0, 7);
         assert_eq!(hat_center.direction, "Center");
         assert_eq!(hat_center.angle_deg, None);
+    }
+
+    #[test]
+    fn keyboard_raw_input_flags_apply_nohotkeys_only_when_locked() {
+        assert_eq!(
+            keyboard_raw_input_flags(true, true),
+            RIDEV_INPUTSINK | RIDEV_DEVNOTIFY | RIDEV_NOHOTKEYS
+        );
+        assert_eq!(
+            keyboard_raw_input_flags(true, false),
+            RIDEV_INPUTSINK | RIDEV_DEVNOTIFY
+        );
+        assert_eq!(keyboard_raw_input_flags(false, true), RIDEV_REMOVE);
     }
 }

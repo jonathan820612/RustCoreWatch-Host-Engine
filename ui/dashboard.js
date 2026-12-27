@@ -3103,6 +3103,7 @@ async function start() {
     }, true);
 
     window.addEventListener("keydown", (ev) => {
+        if (window.cwIsKeyboardTestLocked?.()) return;
         if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "b") {
             if (ev.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
             ev.preventDefault();

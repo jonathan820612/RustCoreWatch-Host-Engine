@@ -2961,8 +2961,10 @@ async fn input_lab_start(
     capture_keyboard: bool,
     capture_mouse: bool,
     capture_hid: bool,
+    suppress_hotkeys: Option<bool>,
 ) -> Result<input_lab::InputLabStatus, String> {
     if dashboard.smoke_test {
+        webview_mem::set_browser_accelerator_keys_enabled(&window, true);
         return Ok(input_lab::InputLabStatus {
             active: false,
             capture_keyboard,
@@ -2972,16 +2974,32 @@ async fn input_lab_start(
             message: "Input Lab Raw Input capture disabled during smoke test.".into(),
         });
     }
+    let suppress = suppress_hotkeys.unwrap_or(false);
     let main_hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
-    tauri::async_runtime::spawn_blocking(move || {
-        input_lab::start(main_hwnd, capture_keyboard, capture_mouse, capture_hid)
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        input_lab::start(
+            main_hwnd,
+            capture_keyboard,
+            capture_mouse,
+            capture_hid,
+            suppress,
+        )
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    webview_mem::set_browser_accelerator_keys_enabled(
+        &window,
+        !(status.active && status.capture_keyboard && suppress),
+    );
+    Ok(status)
 }
 
 #[tauri::command]
-async fn input_lab_stop(dashboard: State<'_, Arc<Dashboard>>) -> Result<(), String> {
+async fn input_lab_stop(
+    window: tauri::WebviewWindow,
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<(), String> {
+    webview_mem::set_browser_accelerator_keys_enabled(&window, true);
     if dashboard.smoke_test {
         return Ok(());
     }

@@ -427,6 +427,7 @@ impl BlackboxEngine {
                     if msg.message == WM_HOTKEY
                         && msg.wParam == HOTKEY_ID as usize
                         && eng.is_armed()
+                        && !crate::input_lab::is_keyboard_hotkey_lock_active()
                     {
                         on_trigger();
                     }

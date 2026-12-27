@@ -1257,7 +1257,7 @@ function createExtraModules(invoke) {
                         });
                     });
                     instBtn.className = "console-clear-btn btn-accent-action appstore-launch-btn";
-                    instBtn.title = `Install ${app.name} (${activeVer.id}) using the newest available package (WinGet / Choco / Scoop)`;
+                    instBtn.title = `Install ${app.name} (${activeVer.id}) via WinGet (with Chocolatey / Scoop fallback)`;
                     footBtns.append(instBtn);
                 }
             };

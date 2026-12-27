@@ -71,10 +71,12 @@ function createInputLab(invoke, opts = {}) {
         }
 
         try {
+            const suppressHotkeys = Boolean(flags.kb && activePane === "keyboard" && captureKeyLock);
             const st = await invoke("input_lab_start", {
                 captureKeyboard: flags.kb,
                 captureMouse: flags.mouse,
-                captureHid: flags.hid
+                captureHid: flags.hid,
+                suppressHotkeys
             });
             rawCaptureActive = Boolean(st?.active);
             updateForegroundBadge(rawCaptureActive, false, st?.message);
@@ -108,7 +110,9 @@ function createInputLab(invoke, opts = {}) {
                 badge.textContent = "Paused (Unfocused)";
             } else if (active) {
                 badge.className = "diag-pill diag-ok";
-                badge.textContent = "Raw Input · Foreground Only";
+                badge.textContent = (activePane === "keyboard" && captureKeyLock)
+                    ? "Raw Input · Hotkeys Locked"
+                    : "Raw Input · Foreground Only";
             } else {
                 badge.className = "diag-pill diag-neutral";
                 badge.textContent = "Raw Input Standby";
@@ -131,6 +135,9 @@ function createInputLab(invoke, opts = {}) {
         for (const id of valid) {
             const panel = byId(`input-pane-${id}`);
             if (panel) panel.hidden = id !== activePane;
+        }
+        if (activePane === "keyboard" && captureKeyLock && !isTextEntryFocused()) {
+            document.activeElement?.blur?.();
         }
         void syncCaptureState();
         if (activePane === "mouse") drawMouseTrail();
@@ -529,16 +536,21 @@ function createInputLab(invoke, opts = {}) {
 
     byId("il-kb-layout")?.addEventListener("change", (ev) => {
         kbLayout = ev.currentTarget.value || "ansi104";
+        ev.currentTarget?.blur?.();
         renderKeyboardLayout();
     });
     byId("il-kb-sweep")?.addEventListener("change", (ev) => {
         sweepMode = Boolean(ev.currentTarget.checked);
+        ev.currentTarget?.blur?.();
         applyKeyboardVisuals();
     });
     byId("il-kb-lock")?.addEventListener("change", (ev) => {
         captureKeyLock = Boolean(ev.currentTarget.checked);
+        ev.currentTarget?.blur?.();
+        void syncCaptureState();
     });
-    byId("il-kb-reset")?.addEventListener("click", async () => {
+    byId("il-kb-reset")?.addEventListener("click", async (ev) => {
+        ev.currentTarget?.blur?.();
         domPressedKeys.clear();
         domTestedKeys.clear();
         domMaxRollover = 0;
@@ -1231,7 +1243,32 @@ function createInputLab(invoke, opts = {}) {
         return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
     }
 
-    document.addEventListener("keydown", (ev) => {
+    function isTextEntryFocused() {
+        const active = document.activeElement;
+        if (!active) return false;
+        if (active.isContentEditable) return true;
+        const tag = active.tagName?.toUpperCase();
+        if (tag === "TEXTAREA") return true;
+        if (tag === "INPUT") {
+            const type = (active.type || "text").toLowerCase();
+            return !["checkbox", "radio", "button", "submit", "reset", "range", "color"].includes(type);
+        }
+        return false;
+    }
+
+    function isKeyboardHotkeyLockActive() {
+        return isVisible
+            && activePane === "keyboard"
+            && captureKeyLock
+            && !document.hidden
+            && !document.querySelector("dialog[open], [popover]:popover-open")
+            && !isTextEntryFocused();
+    }
+    window.cwIsKeyboardTestLocked = isKeyboardHotkeyLockActive;
+
+    let lastContextKeyTs = 0;
+
+    window.addEventListener("keydown", (ev) => {
         if (!isVisible) return;
         recordOsToFrameStamp(ev.timeStamp);
 
@@ -1240,29 +1277,56 @@ function createInputLab(invoke, opts = {}) {
             triggerReactionInput();
             return;
         }
-        if (activePane !== "keyboard" || isTypingTarget(ev.target)) return;
+        if (activePane !== "keyboard") return;
 
-        if (captureKeyLock && !ev.ctrlKey) {
+        if (isKeyboardHotkeyLockActive()) {
+            if (ev.code === "ContextMenu" || (ev.code === "F10" && ev.shiftKey)) {
+                lastContextKeyTs = performance.now();
+            }
             ev.preventDefault();
+            ev.stopImmediatePropagation();
+            if (!ev.repeat && ev.code) {
+                domPressedKeys.add(ev.code);
+                domTestedKeys.add(ev.code);
+                if (domPressedKeys.size > domMaxRollover) domMaxRollover = domPressedKeys.size;
+                applyKeyboardVisuals();
+            }
+            return;
         }
+        if (isTypingTarget(ev.target)) return;
         if (!ev.repeat && ev.code) {
             domPressedKeys.add(ev.code);
             domTestedKeys.add(ev.code);
             if (domPressedKeys.size > domMaxRollover) domMaxRollover = domPressedKeys.size;
             applyKeyboardVisuals();
         }
-    });
+    }, true);
 
-    document.addEventListener("keyup", (ev) => {
+    window.addEventListener("keyup", (ev) => {
         if (!isVisible || activePane !== "keyboard") return;
-        if (captureKeyLock && !ev.ctrlKey && !isTypingTarget(ev.target)) {
+        if (isKeyboardHotkeyLockActive()) {
             ev.preventDefault();
+            ev.stopImmediatePropagation();
         }
         if (ev.code) {
             domPressedKeys.delete(ev.code);
             applyKeyboardVisuals();
         }
-    });
+    }, true);
+
+    window.addEventListener("keypress", (ev) => {
+        if (!isKeyboardHotkeyLockActive()) return;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+    }, true);
+
+    window.addEventListener("contextmenu", (ev) => {
+        if (!isKeyboardHotkeyLockActive()) return;
+        if (ev.pointerType === "" || ev.button === -1 || performance.now() - lastContextKeyTs < 250) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+        }
+    }, true);
 
     document.addEventListener("pointerdown", (ev) => {
         if (isVisible) recordOsToFrameStamp(ev.timeStamp);

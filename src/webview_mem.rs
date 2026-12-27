@@ -36,6 +36,7 @@ const IID_IUNKNOWN: Guid = Guid::from_u128(0x00000000_0000_0000_c000_00000000004
 // Verified against webview2-com-sys 0.39.1 bindings.rs:
 const IID_ICOREWEBVIEW2_3: Guid = Guid::from_u128(0xa0d6df20_3b92_416d_aa0c_437a9c727857);
 const IID_ICOREWEBVIEW2_19: Guid = Guid::from_u128(0x6921f954_79b0_437f_a997_c85811897c68);
+const IID_ICOREWEBVIEW2_SETTINGS3: Guid = Guid::from_u128(0xfdb5ab74_af33_4854_84f0_0a631deb5eba);
 const IID_TRY_SUSPEND_COMPLETED_HANDLER: Guid =
     Guid::from_u128(0x00f206a7_9d17_4605_91f6_4e8e4de192e3);
 
@@ -45,6 +46,7 @@ const VTBL_RELEASE: usize = 2;
 const VTBL_ICOREWEBVIEW2_3_TRY_SUSPEND: usize = 68;
 const VTBL_ICOREWEBVIEW2_3_RESUME: usize = 69;
 const VTBL_ICOREWEBVIEW2_19_SET_MEMORY_USAGE_TARGET_LEVEL: usize = 120;
+const VTBL_ICOREWEBVIEW2_SETTINGS3_PUT_BROWSER_ACCEL_KEYS: usize = 24;
 
 const COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL: i32 = 0;
 const COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW: i32 = 1;
@@ -55,6 +57,7 @@ type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
 type TrySuspendFn = unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32;
 type ResumeFn = unsafe extern "system" fn(*mut c_void) -> i32;
 type SetMemoryUsageTargetLevelFn = unsafe extern "system" fn(*mut c_void, i32) -> i32;
+type PutBoolFn = unsafe extern "system" fn(*mut c_void, i32) -> i32;
 
 #[repr(C)]
 struct NoopSuspendHandlerVtbl {
@@ -241,6 +244,37 @@ pub fn resume(window: &tauri::WebviewWindow) {
     });
 }
 
+/// Enables or disables WebView2 browser accelerator keys (`F5`, `F12`, `Ctrl+F`,
+/// `Ctrl+P`, `Ctrl+R`, `Ctrl+/-`, etc.) via `ICoreWebView2Settings3::put_AreBrowserAcceleratorKeysEnabled`.
+/// Silently ignores older WebView2 runtimes that do not expose `ICoreWebView2Settings3`.
+pub fn set_browser_accelerator_keys_enabled(window: &tauri::WebviewWindow, enabled: bool) {
+    let val = i32::from(enabled);
+    let _ = window.with_webview(move |wv| {
+        let Ok(core) = (unsafe { wv.controller().CoreWebView2() }) else {
+            return;
+        };
+        let Ok(settings) = (unsafe { core.Settings() }) else {
+            return;
+        };
+        if std::mem::size_of_val(&settings) != std::mem::size_of::<*mut c_void>() {
+            return;
+        }
+        let raw = unsafe { *(&raw const settings).cast::<*mut c_void>() };
+        unsafe {
+            if let Some(settings3) = query_interface(raw, &IID_ICOREWEBVIEW2_SETTINGS3) {
+                let vtbl = *(settings3 as *const *const usize);
+                if !vtbl.is_null() {
+                    let put_enabled: PutBoolFn = std::mem::transmute(
+                        *vtbl.add(VTBL_ICOREWEBVIEW2_SETTINGS3_PUT_BROWSER_ACCEL_KEYS),
+                    );
+                    let _ = put_enabled(settings3, val);
+                }
+                release_interface(settings3);
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,6 +294,13 @@ mod tests {
         assert_eq!(
             IID_ICOREWEBVIEW2_3.data4,
             [0xaa, 0x0c, 0x43, 0x7a, 0x9c, 0x72, 0x78, 0x57]
+        );
+        assert_eq!(IID_ICOREWEBVIEW2_SETTINGS3.data1, 0xfdb5_ab74);
+        assert_eq!(IID_ICOREWEBVIEW2_SETTINGS3.data2, 0xaf33);
+        assert_eq!(IID_ICOREWEBVIEW2_SETTINGS3.data3, 0x4854);
+        assert_eq!(
+            IID_ICOREWEBVIEW2_SETTINGS3.data4,
+            [0x84, 0xf0, 0x0a, 0x63, 0x1d, 0xeb, 0x5e, 0xba]
         );
     }
 
