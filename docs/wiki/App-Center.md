@@ -13,8 +13,13 @@ Menu location: **`🧰 System`** → **`📦 App Center`**.
 ## Sub-Tabs & Features
 
 ### 1. `📦 Installed Apps`
-- **Unified Inventory**: Scans Windows Uninstall registry hives (`HKLM`/`HKCU` 64-bit & `WOW6432Node`) alongside **Scoop** and **Chocolatey** packages, displaying publisher, version, install date, and estimated disk size.
-- **Filter Chips**: Quickly filter by `All`, `User`, `Pkg Mgr`, `System`, or `Updates` (apps with verified updates available).
+- **Unified Inventory & Chocolatey Deduplication**: Scans Windows Uninstall registry hives (`HKLM`/`HKCU` 64-bit & `WOW6432Node`) alongside **Scoop** and **Chocolatey** packages, displaying publisher, version, install date, and estimated disk size. Chocolatey companion/internal packages (`.install`, `.portable`, `.commandline`, `.app`, `.installer`, `-client`, `.extension`) are hidden when their parent package exists, and Chocolatey packages merge cleanly into matching Windows Registry rows (preserving exact `choco_package` IDs for clean uninstalls and bundle exports).
+- **Filter Chips**: Quickly filter by `All`, `User`, `Pkg Mgr`, `System`, `Orphaned`, or `Updates` (apps with verified updates available).
+- **Bulk Uninstall, Leftover Scanner & Orphaned Cleanup**:
+  - **Bulk Uninstall**: Multi-select checkboxes for sequential uninstallation.
+  - **Post-Uninstall Leftover Folder Scanner**: Optional scan of `AppData`, `ProgramData`, and `Program Files` for leftover folders sent safely to the **Windows Recycle Bin** (zero snake-oil registry cleaners).
+  - **👻 Orphaned Entries**: Flags Windows Uninstall registry entries whose uninstaller and install folder are missing on disk with 1-click removal.
+- **Package Bundle Export / Import (`.json`)**: Export your WinGet / Scoop / Chocolatey stack to `.json` and 1-click reinstall on a fresh Windows setup.
 - **Inline Update Flags & Top-of-List Sorting**: Applications with verified updates automatically float to the top of the list with an inline `↑ v<available>` badge and `installed → available` version comparison.
 - **Per-App Actions**:
   - **`↑ Upgrade`** — Runs the package update in-app when an update is available.
@@ -41,5 +46,5 @@ To prevent misleading upgrade prompts (for example, when an app switches install
 
 ### 3. `📦 Install Center` *(Package Managers + Curated Catalog)*
 - **Click-Installable Package Manager Pills**: Live availability and version detection for **WinGet**, **Chocolatey**, and **Scoop** — clicking a red `OFF` manager pill installs it directly.
-- **Curated Catalog & Live WinGet Search**: Browse curated utility, developer, **Game Dev**, and **LAN Mesh Remote Tools** (**Deskflow**, **RustDesk**, **Moonlight**, **Sunshine**) categories with installed status detection, **`▶ Launch`**, 1-click/batch installs, and **`🗑 Uninstall`** buttons on installed catalog entries.
+- **Curated Catalog & Live WinGet Search**: Browse curated utility, developer, **Game Dev**, and **LAN Mesh Remote Tools** (**Deskflow**, **RustDesk**, **Moonlight**, **Sunshine**) categories with installed status detection, **`▶ Launch`**, 1-click/batch installs (**WinGet-first** with automatic **Chocolatey / Scoop** fallback), and **`🗑 Uninstall`** buttons on installed catalog entries.
 - **Shared Activity Log Drawer**: Displays real-time output, completion receipts, and error diagnostics whenever an install, upgrade, or uninstall runs.

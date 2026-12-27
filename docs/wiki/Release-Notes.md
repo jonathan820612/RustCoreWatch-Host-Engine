@@ -2,7 +2,29 @@
 
 ---
 
-## RustCoreWatch `v2.4.0-beta.6` *(Latest Release)*
+## RustCoreWatch `v2.4.0-beta.7` *(Latest Release)*
+
+- **⌨️ Input & HID Lab — Full Keyboard Hotkey Lock (`src/input_lab.rs`, `src/window_menu.rs`, `src/game_blackbox.rs`, `src/webview_mem.rs`, `src/main.rs`, `ui/input-lab.js`, `ui/dashboard.js`, `ui/index.html`)**:
+  - Deactivates app, WebView2 browser accelerator (`ICoreWebView2Settings3::put_AreBrowserAcceleratorKeysEnabled`), and Win32 keyboard hotkeys (`RIDEV_NOHOTKEYS`, `WM_SYSCOMMAND`/`SC_KEYMENU`, Blackbox `Ctrl+Shift+F9`, and capture-phase JS `keydown`/`keyup`/`keypress` + keyboard-only `contextmenu`) while **Key Lock** is enabled on the **Keyboard (ANSI)** tab.
+  - All mouse controls (clicking, right-click context menus, titlebar/system menu clicks, scroll, and DPI/trail testing) remain 100% active. Adds auto-blur on layout/toggle controls and the **Raw Input · Hotkeys Locked** badge.
+- **📦 App Center — Bulk Uninstall, Leftover Scanner, Bundles, Orphaned Apps & Chocolatey Dedup (`src/installed_apps.rs`, `src/app_installer.rs`, `ui/modules-hub.js`, `ui/modules-extra.js`)**:
+  - Added multi-select sequential **Bulk Uninstall**, post-uninstall **Leftover Folder Scanner** (`AppData`, `ProgramData`, and `Program Files` → Windows Recycle Bin), **👻 Orphaned** uninstall entry detection & cleanup, and **Package Bundle (`.json`)** Export/Import.
+  - Deduplicated Chocolatey companion/internal packages (`.install`, `.portable`, `.commandline`, `.app`, `.installer`, `-client`, `.extension`) and merged Chocolatey entries into matching Windows Registry rows (preserving publisher, size, install path, and launch target, while keeping exact `choco_package` IDs for uninstall & export).
+  - Updated the smart installer to prefer **WinGet → Chocolatey → Scoop** deterministically instead of comparing raw version strings (preventing Chocolatey revision-padded versions from overriding WinGet).
+- **📊 Pro Processes Workbench (`src/tasks.rs`, `ui/tasks.js`, `ui/tasks.css`, `ui/index.html`)**:
+  - Added a collapsible live **CPU / GPU / RAM** telemetry graph + per-core/CCD utilization bars, **`All Processes` / `Active Processes`** filter tabs, real process icons, **Priority / Affinity / I/O Priority / Threads / Status** columns, right-click persistent rules (respecting **Anti-Cheat Safe Mode**), and a live bottom summary bar.
+- **💿 Disk Partitioner Pro Upgrades (`src/disk_partitioner.rs`, `ui/disk-partitioner.js`, `ui/index.html`)**:
+  - Added **Pending Operations Queue & Visual Preview** (*Shrink*, *Create*, *Format*, *Set Letter* + Undo/Discard/Apply All), **Interactive Resize Slider & 1-Click Split Partition Wizard**, lossless **MBR → GPT (`mbr2gpt`)** pre-flight & converter, **Partition Table `.json` Backup**, **Volume Health (`Repair-Volume`)** & 4K SSD alignment indicator + Disk Map jump, **🔒 BitLocker** awareness, **Virtual Disk (`.vhdx`)** Create/Mount/Detach, and resizable/maximizable modal UX.
+- **🕸️ CoreWatch LAN Mesh — Pending Shutdown Banner & Cancellation (`src/lan_mesh.rs`, `src/opnsense.rs`, `src/main.rs`, `ui/dashboard.js`, `ui/modules-hub.js`)**:
+  - Added a live countdown banner on the target PC when a remote or timed shutdown is pending with 1-click **Cancel Shutdown**, fixed countdown formatting, and refined OPNsense integration.
+- **⚡ Dashboard — Ultimate Performance Power Plan & Logged-In Users (`src/dashboard_actions.rs`, `src/details.rs`, `ui/dashboard.js`, `ui/dashboard-preferences.js`)**:
+  - Added duplicate-free Windows **Ultimate Performance** power plan detection/provisioning and **Logged-In Users** tracking in **System Identity**.
+- **🛠️ Custom Installer Builder & CI Polish (`build/Build-CustomInstaller.ps1`, `src/telemetry_hub.rs`, `docs/wiki/Building-and-Verification.md`)**:
+  - Updated Inno Setup 6.7+ version checks, automatic light/dark wizard artwork generation, Unicode status indicators, refreshed Builder screenshot/docs, and cleared the `telemetry_hub.rs` Clippy lint.
+
+---
+
+## RustCoreWatch `v2.4.0-beta.6`
 
 - **🕸️ CoreWatch LAN Mesh Remote Shutdown & Timed Shutdown (`src/lan_mesh.rs`, `src/main.rs`, `ui/modules-hub.js`)**:
   - Added **⏻ Shutdown** (immediate 5s graceful Windows shutdown) and **⏱️ Timed Shutdown** (specify a delay of `1–1440` minutes) directly on paired LAN Mesh peer cards.

@@ -11,13 +11,16 @@ Button location: Top Navigation Bar → **`🧭 Tasks & Ports`**.
 
 ## Sub-Views & Controls
 
-### 1. Processes
-- Live sortable list of running Windows processes (`Name`, `PID`, `CPU %`, `RAM MiB`, `Elevated`, `Suspended`, `Executable Path`).
+### 1. Processes *(Pro Processes Workbench)*
+- **Collapsible Live Telemetry Strip**: Live **CPU / GPU / RAM** timeline graph plus per-core / X3D CCD utilization bars.
+- **`All Processes` / `Active Processes` Tabs**: Switch quickly between every running process and actively working processes.
+- **Dense Sortable Table with Real Process Icons**: Displays `Name`, `PID`, `CPU %`, `RAM MiB`, **Priority**, **Affinity**, **I/O Priority**, **Threads**, **Status**, `Elevated`, `Suspended`, and `Executable Path`.
 - **Search & Filter**: Filter by name, PID, elevated status, or resource hogging.
-- **Context Menu & Actions**:
+- **Context Menu & Persistent Rules**:
   - **Open File Location** in Explorer
-  - **Set Process Priority** (`Idle`, `Below Normal`, `Normal`, `Above Normal`, `High`)
+  - **Set Process Priority** (`Idle`, `Below Normal`, `Normal`, `Above Normal`, `High`) & **CPU Affinity** — with optional **persistent rules** (respecting **Anti-Cheat Safe Mode**)
   - **End Process** (with confirmation when enabled)
+- **Live Bottom Summary Bar**: Summarizes total process count, threads, and CPU/memory totals in real time.
 
 ### 2. Services (Windows SCM Inspector)
 - Direct native enumeration via `advapi32.dll` Service Control Manager (`QueryServiceStatusEx` / `QueryServiceConfigW`).

@@ -23,7 +23,7 @@ Menu location: **`🎮 Gaming`** → **`🕹️ Input & HID Lab`**.
 ### 2. `⌨️ Keyboard (ANSI)`
 - **Virtual ANSI Layouts**: Switch between **ANSI 104 (Full-Size)**, **ANSI 87 (TKL)**, and **ANSI 65% (68-Key)** with proportional keycaps (`2.25u` / `2.75u` Shift, `6.25u` Space, Numpad `2u` Enter/`+`).
 - **Sweep Mode & NKRO**: Tracks simultaneous key rollover (`Current` & `Max NKRO`), shades every verified key (`Tested X / Total`), flags sub-`35 ms` switch bounce/chatter, and displays live actuation hold durations (`ms`).
-- **Key Lock**: Prevents `Tab`, `Space`, `F1–F12`, and arrow keys from scrolling or moving focus during testing.
+- **Key Lock *(Full Hotkey Deactivation)***: Enabled by default on the Keyboard tab (**`Raw Input · Hotkeys Locked`**). Deactivates app shortcuts, WebView2 browser accelerators (`ICoreWebView2Settings3`: `F5`, `F12`, `Ctrl+F`, `Ctrl+P`, `Ctrl+R`, `Ctrl+/-`), and Win32 keyboard hotkeys (`RIDEV_NOHOTKEYS`, `Alt+Space` / `SC_KEYMENU`, Blackbox `Ctrl+Shift+F9`, and capture-phase `keydown`/`keyup`/`keypress` + keyboard-only `contextmenu`) while keeping all **mouse controls active**. Auto-blurs layout/toggle controls on interaction and restores all hotkeys when unchecked, unfocused, or switching tabs. *(Windows-reserved chords like `Ctrl+Alt+Del`, `Win+L`, and `Alt+Tab` remain OS-handled without low-level hooks for anti-cheat safety.)*
 
 ### 3. `🖱️ Mouse`
 - **Interactive Virtual Mouse & Trail Canvas**: Highlights `LMB`, `RMB`, `MMB`, `X1/X2` side buttons, vertical/horizontal scroll wheel, and renders raw relative deltas to reveal angle snapping or jitter.

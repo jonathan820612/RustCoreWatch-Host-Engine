@@ -71,7 +71,17 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 
 ---
 
-## What's New in `v2.4.0-beta.6`
+## What's New in `v2.4.0-beta.7`
+
+- **⌨️ Input & HID Lab — Full Keyboard Hotkey Lock**: Deactivates all app, WebView2 browser accelerator (`ICoreWebView2Settings3`), and Win32 keyboard hotkeys (`RIDEV_NOHOTKEYS`, `Alt+Space` / `SC_KEYMENU`, Blackbox `Ctrl+Shift+F9`, and capture-phase JS `keydown`/`keyup`/`keypress` + keyboard-only `contextmenu`) while testing on the ANSI Keyboard tab with **Key Lock** enabled — while keeping all mouse controls active.
+- **📦 App Center — Bulk Uninstall, Leftovers, Bundles, Orphaned Apps & Chocolatey Dedup**: Added multi-select sequential **Bulk Uninstall**, post-uninstall **Leftover Folder Scanner** (`AppData`/`ProgramData`/`Program Files` → Recycle Bin), **👻 Orphaned** registry entry detection & cleanup, **Package Bundle (`.json`)** Export/Import, Chocolatey meta/companion package deduplication (collapsing `.install`/`-client` + Windows Registry entries into one row with clean `choco uninstall -y -x`), and **WinGet-first** smart installs with Chocolatey/Scoop fallback.
+- **📊 Pro Processes Workbench (`Tasks & Ports`)**: Added a collapsible live **CPU / GPU / RAM** telemetry graph + per-core/CCD utilization bars, **`All Processes` / `Active Processes`** filter tabs, real process icons, **Priority / Affinity / I/O Priority / Threads / Status** columns, right-click persistent rules (respecting Anti-Cheat Safe Mode), and a live bottom summary bar.
+- **💿 Disk Partitioner Pro Upgrades**: Added **Pending Operations Queue & Visual Preview** (Shrink/Create/Format/Set Letter + Undo/Discard/Apply All), **Interactive Resize Slider & 1-Click Split Partition Wizard**, lossless **MBR → GPT (`mbr2gpt`)** pre-flight & converter, **Partition Table `.json` Backup**, **Volume Health (`Repair-Volume`)** & 4K alignment indicator, **🔒 BitLocker** badges, **Virtual Disk (`.vhdx`)** Create/Mount/Detach, and a resizable/maximizable modal.
+- **🕸️ CoreWatch LAN Mesh — Pending Shutdown Banner & Cancellation**: Added a live countdown banner on the target PC for scheduled/remote shutdowns with 1-click **Cancel Shutdown**, live peer status sync, and OPNsense refinements.
+- **⚡ Dashboard — Ultimate Performance Power Plan & Logged-In Users**: Added duplicate-free Windows **Ultimate Performance** power plan provisioning/selection and **Logged-In Users** tracking in **System Identity**.
+- **🛠️ Custom Installer Builder Polish**: Updated Inno Setup 6.7+ version checks, automatic light/dark wizard artwork generation, Unicode status indicators, and refreshed Builder screenshot & docs.
+
+### Previous Highlights (`v2.4.0-beta.6`)
 
 - **🕸️ CoreWatch LAN Mesh Remote & Timed Shutdown**: Added **⏻ Shutdown** (5s graceful) and **⏱️ Timed Shutdown** (`1–1440` minutes) on paired LAN Mesh peer cards, enforced by per-peer **Workspace** permissions and logged in the LAN Mesh Audit Log.
 - **📸 Snapshots & Diff Auto-Snapshot & Timeline Fix**: Added a persisted **⏱️ Auto-Snapshot** schedule (*6h / 12h / 24h / 3d / Weekly* + auto-retention) and fixed the **System Change Timeline** so cards expand cleanly with zero nested scrollbars.
@@ -104,7 +114,7 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 > [!NOTE]
 > **🛡️ Anti-Cheat Safe by Design:** RustCoreWatch uses zero DLL injection, zero game memory hooks, and ETW-based Micro-HUD FPS (`Microsoft-Windows-DXGI`). See the **[Anti-Cheat Safety & Guardrails Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** for PawnIO vs. legacy WinRing0 and ViGEmBus guidance.
 
-For full changelogs (`v2.4.0-beta.6` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Release-Notes)**.
+For full changelogs (`v2.4.0-beta.7` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Release-Notes)**.
 
 ---
 

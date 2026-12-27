@@ -37,7 +37,7 @@ To keep `RustCoreWatch.exe` 100% free of `SendInput` / remote-control / RAT heur
 - **Red / Green Installed Detection**: Each launcher button highlights **green** when the tool is installed or **red** when missing, with 1-click install available from **App Center → Curated Catalog**:
   - **`⚡ Wake`**: Sends a **Wake-on-LAN** magic packet to the peer's MAC address (or relays through another online peer via `WakeViaRelay` / OPNsense).
   - **`🔒 Lock`**: Immediately locks the paired peer's Windows session (`LockWorkStation`, requires **Workspace** permission).
-  - **`⏻ Shutdown` & `⏱️ Timed Shutdown`**: Gracefully shuts down a paired peer (5s immediate or `1–1440` minute scheduled delay, requires **Workspace** permission and logs to the LAN Mesh Audit Log).
+  - **`⏻ Shutdown` & `⏱️ Timed Shutdown`**: Gracefully shuts down a paired peer (5s immediate or `1–1440` minute scheduled delay, requires **Workspace** permission and logs to the LAN Mesh Audit Log). Displays a **live pending-shutdown countdown banner** on the target PC with 1-click **Cancel Shutdown**.
   - **`🖥️ RDP`**: Launches Windows Remote Desktop (`mstsc.exe`).
   - **`⌨️ SSH`**: Opens an SSH session in Windows Terminal.
   - **`🖱️ Deskflow`**: Launches **Deskflow / Input Leap** for seamless multi-PC mouse & keyboard sharing.

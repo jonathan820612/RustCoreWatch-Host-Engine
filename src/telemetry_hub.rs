@@ -65,8 +65,8 @@ impl TelemetryHub {
     ) -> u64 {
         let rev = self.revision.fetch_add(1, Ordering::AcqRel) + 1;
         self.fast_publishes.fetch_add(1, Ordering::Relaxed);
-        let ram_pct =
-            (ram_total_bytes > 0).then(|| (ram_used_bytes as f64 / ram_total_bytes as f64) * 100.0);
+        let ram_pct = (ram_total_bytes > 0)
+            .then_some((ram_used_bytes as f64 / ram_total_bytes as f64) * 100.0);
         if let Ok(mut guard) = self.frame.write() {
             guard.revision = rev;
             guard.cpu_pct = cpu_pct;

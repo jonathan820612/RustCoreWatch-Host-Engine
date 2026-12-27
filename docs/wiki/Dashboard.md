@@ -26,13 +26,13 @@ The **Dashboard** is the primary landing view (`tabDashboard`), presenting 7 mod
 - **Pagefile Commitment & Top Process**: Current commit charge and highest memory consumer (click to inspect in **Tasks & Ports**).
 
 ### 2. 👤 System Identity
-- **Host / Domain**, **Windows Version & Build**, **Install / Boot Timestamp**, **Java Runtime**, **Windows Telemetry Status**, and **Privilege / Stability** (`Administrator` vs `Standard User`, `Pending Reboot`, recent crash indicator).
+- **Host / Domain**, **Logged-In Users**, **Windows Version & Build**, **Install / Boot Timestamp**, **Java Runtime**, **Windows Telemetry Status**, and **Privilege / Stability** (`Administrator` vs `Standard User`, `Pending Reboot`, recent crash indicator).
 
 ### 3. 💾 Storage
 - Lists mounted local volumes, optical drives, and removable media with capacity bars, filesystem type, live **% Active Time & Latency (`ms`)**, **Health / SMART Temperature** badges, **`🗺️ Map`** button (launches **Disk Map** directly on that drive), and **Browse** shortcut.
 
 ### 4. 🛠️ System Infrastructure
-- **Motherboard & BIOS Version** (clickable into Devices, with **`🗺️ Map`** button to open the optional **Interactive Motherboard Blueprint**), live **Power Plan Dropdown** (change Windows power plan inline), **System Uptime**, active **Audio Output / Input** switchers, and **Display Refresh / Resolution** summary.
+- **Motherboard & BIOS Version** (clickable into Devices, with **`🗺️ Map`** button to open the optional **Interactive Motherboard Blueprint**), live **Power Plan Dropdown** (change Windows power plan inline, including duplicate-free **Ultimate Performance** provisioning), **System Uptime**, active **Audio Output / Input** switchers, and **Display Refresh / Resolution** summary.
 
 ### 5. 📡 Network Profile
 - Active adapter summary, **DNS / Gateway / ARP** reachability badges, optional **Public IP** lookup, adapter **Driver & Link Speed**, inline **Gateway Ping / Speed Test**, and **Live RX/TX Mirrored Throughput Graph**.

@@ -2,6 +2,36 @@
 
 All notable changes to **RustCoreWatch** are documented in this file.
 
+## [v2.4.0-beta.7] — 2026-12-27
+
+### Added & Improved
+- **Input & HID Lab — Full Keyboard Hotkey Lock (`src/input_lab.rs`, `src/window_menu.rs`, `src/game_blackbox.rs`, `src/webview_mem.rs`, `src/main.rs`, `ui/input-lab.js`, `ui/dashboard.js`, `ui/index.html`):** Deactivates app, WebView2 browser accelerator (`ICoreWebView2Settings3::put_AreBrowserAcceleratorKeysEnabled`), and Win32 keyboard hotkeys (`RIDEV_NOHOTKEYS`, `WM_SYSCOMMAND`/`SC_KEYMENU`, Blackbox `Ctrl+Shift+F9`, and capture-phase JS `keydown`/`keyup`/`keypress` + keyboard-only `contextmenu`) while ANSI keyboard testing is locked, while keeping all mouse controls active. Adds auto-blur on layout/toggle controls and the **Raw Input · Hotkeys Locked** status badge.
+- **App Center — Bulk Uninstall, Leftover Scanner, Bundles, Orphaned Apps & Chocolatey Dedup (`src/installed_apps.rs`, `src/app_installer.rs`, `ui/modules-hub.js`, `ui/modules-extra.js`):** Added multi-select sequential Bulk Uninstall, post-uninstall Leftover Folder Scanner (sends folders in `AppData`, `ProgramData`, and `Program Files` safely to the Recycle Bin), 👻 Orphaned uninstall entry detection & cleanup, Package Bundle (`.json`) Export/Import, Chocolatey companion/internal package deduplication (merges `.install`/`-client` + Windows Registry entries into a single row with accurate `choco_package` uninstall/export), and deterministic WinGet-first smart installs with Chocolatey/Scoop fallback.
+- **Pro Processes Workbench (`src/tasks.rs`, `ui/tasks.js`, `ui/tasks.css`, `ui/index.html`):** Added collapsible live CPU/GPU/RAM timeline graph + per-core/CCD utilization bars, `All Processes` / `Active Processes` filter tabs, real process icons, Priority / Affinity / I/O Priority / Threads / Status columns, persistent right-click rules (respecting Anti-Cheat Safe Mode), and a live bottom summary bar.
+- **Disk Partitioner Pro Upgrades (`src/disk_partitioner.rs`, `ui/disk-partitioner.js`, `ui/index.html`):** Added Pending Operations Queue & visual preview (Shrink, Create, Format, Set Letter + Undo/Discard/Apply All), Interactive Resize Slider & 1-Click Split Partition Wizard, lossless MBR → GPT pre-flight & converter (`mbr2gpt`), Partition Table `.json` backup/snapshot, Volume Health (`Repair-Volume`), 4K SSD alignment indicator & Disk Map jump, 🔒 BitLocker awareness, Virtual Disk (`.vhdx`) Create/Mount/Detach, and resizable/maximizable modal UX.
+- **CoreWatch LAN Mesh — Pending Shutdown Banner & Cancel (`src/lan_mesh.rs`, `src/opnsense.rs`, `src/main.rs`, `ui/dashboard.js`, `ui/modules-hub.js`):** Added a live countdown banner on the target PC for pending remote/timed shutdowns with 1-click Cancel Shutdown, live peer status sync, and OPNsense refinements.
+- **Dashboard — Ultimate Performance Power Plan & Logged-In Users (`src/dashboard_actions.rs`, `src/details.rs`, `ui/dashboard.js`, `ui/dashboard-preferences.js`):** Added duplicate-free Windows Ultimate Performance power plan handling and Logged-In Users tracking in System Identity.
+- **Custom Installer Builder Polish (`build/Build-CustomInstaller.ps1`, `docs/wiki/Building-and-Verification.md`):** Updated Inno Setup 6.7+ version checks, automatic light/dark wizard artwork generation, Unicode status indicators, and refreshed Builder screenshot & docs.
+
+### Fixed
+- **Clippy (`src/telemetry_hub.rs`):** Switched `(ram_total_bytes > 0).then(|| ...)` to `then_some(...)` so `cargo clippy --all-targets --locked -- -D warnings` passes cleanly.
+- **LAN Mesh Shutdown Countdown (`ui/modules-hub.js`):** Fixed variable reference in pending shutdown time calculation.
+
+## [v2.4.0-beta.6] — 2026-12-26
+
+### Added & Improved
+- **CoreWatch LAN Mesh Remote & Timed Shutdown:** Added immediate 5s graceful **⏻ Shutdown** and **⏱️ Timed Shutdown** (`1–1440` min) on paired peer cards, gated by **Workspace** permission and logged in the Audit Log.
+- **Snapshots & Diff Auto-Snapshot & Timeline Fix:** Added persisted **⏱️ Auto-Snapshot** scheduling (*6h / 12h / 24h / 3d / Weekly*) and removed nested scrollbars in the System Change Timeline.
+- **Input & HID Lab + Bluetooth Battery Fixes:** Fixed PlayStation / Raw HID controller recognition, added live DualShock 4 & DualSense battery + charging parsing, added fresh 30s Bluetooth battery polling, and ensured every Bluetooth card shows battery status.
+- **First-Time Build & Custom Installer Docs:** Added `winget` prerequisites and a 5-step Custom Installer Builder walkthrough.
+
+## [v2.4.0-beta.5] — 2026-12-25
+
+### Added & Improved
+- **Interactive Custom Installer Builder (`build\Launch-CustomBuilder.cmd`):** Dark WPF GUI for selecting modules, role presets, `RCW1-` Stack Codes, companion tools, and streaming live `cargo` + Inno Setup logs.
+- **OPNsense Router Workspace & Proxmox Host Power:** Added DPAPI-authenticated OPNsense subtab (WoL, WireGuard, DHCP/Kea leases, Services, Firmware Check), LAN Mesh `100.64.0.0/10` VPN support & `WakeViaRelay`, and Proxmox host Wake/Restart/Shutdown with ARP MAC learning.
+- **Always-On Standard Memory Optimization & Stability:** Baked WebView2/V8/icon-cache optimizations and automatic focus/tray trimming into Standard mode, added Ring-0 PCI/SMBus startup lockup protections, and matched Dashboard card resize button dimensions.
+
 ## [v2.4.0-beta.4] — 2026-12-23 (`dev-beta`)
 
 ### Added & Improved
