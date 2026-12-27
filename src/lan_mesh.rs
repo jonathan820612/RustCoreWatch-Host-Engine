@@ -23,6 +23,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MESH_FILE: &str = "lan-mesh.json";
 const DEFAULT_TCP_PORT: u16 = 9179;
 const DISCOVERY_UDP_PORT: u16 = 9178;
+const GRACEFUL_SHUTDOWN_SECS: u32 = 10;
 const MAX_FRAME_BYTES: usize = 36 * 1024 * 1024;
 const MAX_DROP_FILE_BYTES: usize = 25 * 1024 * 1024;
 const PAIR_TTL_MS: u64 = 120_000;
@@ -366,6 +367,7 @@ struct RuntimeState {
     active_peer: Option<ActivePeerNotice>,
     pending_shutdown: Option<PendingShutdownNotice>,
     peer_shutdowns: HashMap<String, u64>,
+    host_shutdown_timers: HashMap<String, (u64, Arc<AtomicBool>)>,
     pair_rate: HashMap<String, Instant>,
 }
 
@@ -436,6 +438,7 @@ impl LanMeshEngine {
                 active_peer: None,
                 pending_shutdown: None,
                 peer_shutdowns: HashMap::new(),
+                host_shutdown_timers: HashMap::new(),
                 pair_rate: HashMap::new(),
             }),
             servers: Mutex::new(None),
@@ -501,7 +504,13 @@ impl LanMeshEngine {
                 ps.remaining_seconds = ps.execute_at_ms.saturating_sub(now).div_ceil(1000) as u32;
             }
         }
+        let rt = &mut *rt;
         rt.peer_shutdowns.retain(|_, &mut exp| exp > now);
+        rt.host_shutdown_timers
+            .retain(|_, (exp, flag)| *exp > now && !flag.load(Ordering::Acquire));
+        for (id, (exp, _)) in &rt.host_shutdown_timers {
+            rt.peer_shutdowns.insert(id.clone(), *exp);
+        }
         let paired_ids: Vec<String> = rt.config.peers.iter().map(|p| p.node_id.clone()).collect();
         let mut discovered: Vec<DiscoveredPeer> = rt
             .discovered
@@ -541,6 +550,13 @@ impl LanMeshEngine {
 
     pub fn stop(&self) {
         self.enabled_flag.store(false, Ordering::Release);
+        {
+            let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+            for (_, (_, flag)) in rt.host_shutdown_timers.drain() {
+                flag.store(true, Ordering::SeqCst);
+            }
+            rt.peer_shutdowns.clear();
+        }
         let mut guard = self.servers.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(mut handles) = guard.take() {
             handles.stop.store(true, Ordering::Release);
@@ -1061,13 +1077,15 @@ impl LanMeshEngine {
                     if let Ok(snap) = serde_json::from_slice::<PeerTelemetrySnapshot>(&body) {
                         let now = now_ms();
                         let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(rem) = snap.pending_shutdown_remaining_sec
-                            && rem > 0
-                        {
-                            rt.peer_shutdowns
-                                .insert(peer.node_id.clone(), now + (rem as u64) * 1000);
-                        } else {
-                            rt.peer_shutdowns.remove(&peer.node_id);
+                        if !rt.host_shutdown_timers.contains_key(&peer.node_id) {
+                            if let Some(rem) = snap.pending_shutdown_remaining_sec
+                                && rem > 0
+                            {
+                                rt.peer_shutdowns
+                                    .insert(peer.node_id.clone(), now + (rem as u64) * 1000);
+                            } else {
+                                rt.peer_shutdowns.remove(&peer.node_id);
+                            }
                         }
                         rt.peer_telemetry.insert(peer.node_id.clone(), snap);
                         rt.peer_errors.remove(&peer.node_id);
@@ -1084,18 +1102,25 @@ impl LanMeshEngine {
                 }
                 Ok((status, body)) => {
                     let detail = String::from_utf8_lossy(&body).trim().to_owned();
-                    self.runtime
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .peer_errors
+                    let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+                    rt.peer_errors
                         .insert(peer.node_id.clone(), format!("HTTP {status}: {detail}"));
+                    if !rt.host_shutdown_timers.contains_key(&peer.node_id) {
+                        rt.peer_shutdowns.remove(&peer.node_id);
+                    }
+                    if let Some(tel) = rt.peer_telemetry.get_mut(&peer.node_id) {
+                        tel.pending_shutdown_remaining_sec = None;
+                    }
                 }
                 Err(e) => {
-                    self.runtime
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .peer_errors
-                        .insert(peer.node_id.clone(), e);
+                    let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+                    rt.peer_errors.insert(peer.node_id.clone(), e);
+                    if !rt.host_shutdown_timers.contains_key(&peer.node_id) {
+                        rt.peer_shutdowns.remove(&peer.node_id);
+                    }
+                    if let Some(tel) = rt.peer_telemetry.get_mut(&peer.node_id) {
+                        tel.pending_shutdown_remaining_sec = None;
+                    }
                 }
             }
         }
@@ -1240,51 +1265,191 @@ impl LanMeshEngine {
         Ok(format!("Locked '{}' workstation.", peer.name))
     }
 
-    fn shutdown_peer(&self, node_id: &str, delay_minutes: u32) -> Result<String, String> {
+    fn shutdown_peer(
+        self: &Arc<Self>,
+        node_id: &str,
+        delay_minutes: u32,
+    ) -> Result<String, String> {
         let (my_id, peer) = self.peer_with_id(node_id)?;
         let key = peer_key(&peer)?;
         let mins = delay_minutes.min(1440);
-        let delay_secs = if mins == 0 { 5 } else { mins * 60 };
-        let body = serde_json::json!({ "delaySeconds": delay_secs }).to_string();
-        let (status, resp) = signed_peer_request(
-            &peer.host,
-            peer.port,
-            "POST",
-            "/mesh/shutdown",
-            &my_id,
-            &key,
-            body.as_bytes(),
-        )?;
-        if status >= 400 {
-            return Err(format!(
-                "Remote shutdown rejected by '{}' (HTTP {status}): {}",
-                peer.name,
-                String::from_utf8_lossy(&resp)
+        if mins == 0 {
+            if let Some((_, old_flag)) = self
+                .runtime
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .host_shutdown_timers
+                .remove(&peer.node_id)
+            {
+                old_flag.store(true, Ordering::SeqCst);
+            }
+            let body = serde_json::json!({ "delaySeconds": GRACEFUL_SHUTDOWN_SECS }).to_string();
+            let (status, resp) = signed_peer_request(
+                &peer.host,
+                peer.port,
+                "POST",
+                "/mesh/shutdown",
+                &my_id,
+                &key,
+                body.as_bytes(),
+            )?;
+            if status >= 400 {
+                return Err(format!(
+                    "Remote shutdown rejected by '{}' (HTTP {status}): {}",
+                    peer.name,
+                    String::from_utf8_lossy(&resp)
+                ));
+            }
+            {
+                let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+                rt.peer_shutdowns.insert(
+                    peer.node_id.clone(),
+                    now_ms() + (GRACEFUL_SHUTDOWN_SECS as u64) * 1000,
+                );
+            }
+            self.record_audit(
+                &peer.name,
+                "Remote Shutdown",
+                "Sent 10s graceful shutdown request",
+                true,
+                false,
+            );
+            return Ok(format!(
+                "Sent shutdown request to '{}' (10s graceful shutdown).",
+                peer.name
             ));
         }
-        let summary = if mins == 0 {
-            "Sent 5s graceful shutdown request".to_owned()
-        } else {
-            format!("Scheduled shutdown in {mins} minute(s)")
-        };
+
+        // Timed shutdown: run the countdown locally on the host PC and only send the 10s
+        // shutdown command to the remote PC once the timer reaches 0.
+        let execute_at = now_ms() + (mins as u64) * 60_000;
+        let cancelled = Arc::new(AtomicBool::new(false));
         {
             let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
-            rt.peer_shutdowns
-                .insert(peer.node_id.clone(), now_ms() + (delay_secs as u64) * 1000);
+            if let Some((_, old_flag)) = rt
+                .host_shutdown_timers
+                .insert(peer.node_id.clone(), (execute_at, Arc::clone(&cancelled)))
+            {
+                old_flag.store(true, Ordering::SeqCst);
+            }
+            rt.peer_shutdowns.insert(peer.node_id.clone(), execute_at);
         }
-        self.record_audit(&peer.name, "Remote Shutdown", &summary, true, false);
-        Ok(if mins == 0 {
-            format!(
-                "Sent shutdown request to '{}' (5s graceful shutdown).",
-                peer.name
-            )
-        } else {
-            format!("Scheduled shutdown on '{}' in {mins} minute(s).", peer.name)
-        })
+
+        let engine = Arc::clone(self);
+        let target_id = peer.node_id.clone();
+        let target_name = peer.name.clone();
+        thread::spawn(move || {
+            while !cancelled.load(Ordering::Acquire) && engine.enabled_flag.load(Ordering::Acquire)
+            {
+                let now = now_ms();
+                if now >= execute_at {
+                    break;
+                }
+                let sleep_ms = (execute_at - now).min(500);
+                thread::sleep(Duration::from_millis(sleep_ms));
+            }
+            if cancelled.load(Ordering::Acquire) || !engine.enabled_flag.load(Ordering::Acquire) {
+                return;
+            }
+            {
+                let mut rt = engine.runtime.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some((exp, _)) = rt.host_shutdown_timers.get(&target_id)
+                    && *exp == execute_at
+                {
+                    rt.host_shutdown_timers.remove(&target_id);
+                }
+                rt.peer_shutdowns.remove(&target_id);
+            }
+            let Ok((my_id, peer)) = engine.peer_with_id(&target_id) else {
+                engine.record_audit(
+                    &target_name,
+                    "Remote Shutdown",
+                    "Host timer reached 0, but peer was unpaired",
+                    false,
+                    false,
+                );
+                return;
+            };
+            let Ok(key) = peer_key(&peer) else {
+                return;
+            };
+            let body = serde_json::json!({ "delaySeconds": GRACEFUL_SHUTDOWN_SECS }).to_string();
+            match signed_peer_request(
+                &peer.host,
+                peer.port,
+                "POST",
+                "/mesh/shutdown",
+                &my_id,
+                &key,
+                body.as_bytes(),
+            ) {
+                Ok((status, _resp)) if status < 400 => {
+                    {
+                        let mut rt = engine.runtime.lock().unwrap_or_else(|e| e.into_inner());
+                        rt.peer_shutdowns.insert(
+                            peer.node_id.clone(),
+                            now_ms() + (GRACEFUL_SHUTDOWN_SECS as u64) * 1000,
+                        );
+                    }
+                    engine.record_audit(
+                        &peer.name,
+                        "Remote Shutdown",
+                        "Host timer reached 0 — sent 10s shutdown to peer",
+                        true,
+                        false,
+                    );
+                }
+                Ok((status, resp)) => {
+                    let detail = String::from_utf8_lossy(&resp).trim().to_owned();
+                    engine.record_audit(
+                        &peer.name,
+                        "Remote Shutdown",
+                        &format!("Host timer expired; peer rejected (HTTP {status}): {detail}"),
+                        false,
+                        false,
+                    );
+                }
+                Err(e) => {
+                    engine.record_audit(
+                        &peer.name,
+                        "Remote Shutdown",
+                        &format!("Host timer expired; failed reaching peer: {e}"),
+                        false,
+                        false,
+                    );
+                }
+            }
+        });
+
+        let summary = format!("Started {mins}-minute host-side shutdown timer");
+        self.record_audit(&peer.name, "Timed Shutdown", &summary, true, false);
+        Ok(format!(
+            "Host timer started: '{}' will receive a 10s shutdown in {mins} minute(s).",
+            peer.name
+        ))
     }
 
     fn cancel_peer_shutdown(&self, node_id: &str) -> Result<String, String> {
         let (my_id, peer) = self.peer_with_id(node_id)?;
+        let host_timer = {
+            let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+            let removed = rt.host_shutdown_timers.remove(&peer.node_id);
+            if removed.is_some() {
+                rt.peer_shutdowns.remove(&peer.node_id);
+            }
+            removed
+        };
+        if let Some((_, flag)) = host_timer {
+            flag.store(true, Ordering::SeqCst);
+            self.record_audit(
+                &peer.name,
+                "Cancel Shutdown",
+                "Cancelled host-side timed shutdown",
+                true,
+                false,
+            );
+            return Ok(format!("Cancelled timed shutdown for '{}'.", peer.name));
+        }
         let key = peer_key(&peer)?;
         let (status, resp) = signed_peer_request(
             &peer.host,
@@ -1804,7 +1969,7 @@ impl LanMeshEngine {
                 let delay_secs = serde_json::from_slice::<ShutdownReq>(&body)
                     .ok()
                     .and_then(|r| r.delay_seconds)
-                    .unwrap_or(5)
+                    .unwrap_or(GRACEFUL_SHUTDOWN_SECS)
                     .clamp(5, 86_400);
                 match self.callbacks.on_shutdown_requested(&peer.name, delay_secs) {
                     Ok(()) => {
@@ -3537,13 +3702,44 @@ mod tests {
             })
             .unwrap();
         assert!(cap_b.locked.load(Ordering::SeqCst));
+        // Timed shutdown runs on the host first (remote PC stays undisturbed until 0)
         node_a
             .execute(LanMeshAction::ShutdownPeer {
                 node_id: state_b.node_id.clone(),
                 delay_minutes: 15,
             })
             .unwrap();
-        assert_eq!(cap_b.shutdown_secs.load(Ordering::SeqCst), 900);
+        assert_eq!(cap_b.shutdown_secs.load(Ordering::SeqCst), 0);
+        assert!(node_b.pending_shutdown_banner().is_none());
+        assert!(
+            node_a
+                .snapshot()
+                .peer_shutdowns
+                .contains_key(&state_b.node_id)
+        );
+
+        // Cancelling host-side timed shutdown clears it locally without touching peer
+        node_a
+            .execute(LanMeshAction::CancelPeerShutdown {
+                node_id: state_b.node_id.clone(),
+            })
+            .unwrap();
+        assert!(!cap_b.shutdown_cancelled.load(Ordering::SeqCst));
+        assert!(
+            !node_a
+                .snapshot()
+                .peer_shutdowns
+                .contains_key(&state_b.node_id)
+        );
+
+        // Immediate shutdown sends a 10-second graceful shutdown directly to peer
+        node_a
+            .execute(LanMeshAction::ShutdownPeer {
+                node_id: state_b.node_id.clone(),
+                delay_minutes: 0,
+            })
+            .unwrap();
+        assert_eq!(cap_b.shutdown_secs.load(Ordering::SeqCst), 10);
         assert!(node_b.pending_shutdown_banner().is_some());
         assert!(
             node_a
@@ -3567,12 +3763,12 @@ mod tests {
                 .contains_key(&state_b.node_id)
         );
 
-        // Re-schedule and test local cancel on target PC
+        // Re-schedule immediate 10s shutdown and test local cancel on target PC
         cap_b.shutdown_cancelled.store(false, Ordering::SeqCst);
         node_a
             .execute(LanMeshAction::ShutdownPeer {
                 node_id: state_b.node_id,
-                delay_minutes: 10,
+                delay_minutes: 0,
             })
             .unwrap();
         assert!(node_b.pending_shutdown_banner().is_some());

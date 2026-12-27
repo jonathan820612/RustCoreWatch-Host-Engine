@@ -1610,6 +1610,10 @@ function createModulesHub(invoke, helpers) {
     let appsFilter = "all";
     let appsShowAll = false;
     const appsSort = { key: "name", dir: 1 };
+    const selectedAppIds = new Set();
+    let bulkUninstalling = false;
+    const isWindowsUninstallEntry = (a) => /^(Machine \(64-bit\)|Machine \(32-bit\)|Current User)\|/.test(String(a?.id || ""));
+    const isAppSelectableForBulk = (a) => Boolean(a && !a.isSystem && (a.uninstallString || (a.uninstallerMissing && isWindowsUninstallEntry(a))));
 
     function normalizeAppKey(raw) {
         return String(raw || "")
@@ -1679,12 +1683,18 @@ function createModulesHub(invoke, helpers) {
 
         const sysCnt = installedApps.filter((a) => a.isSystem).length;
         const pkgCnt = installedApps.filter((a) => a.source && a.source !== "Windows").length;
+        const orphanCnt = installedApps.filter((a) => a.uninstallerMissing).length;
+        const orphanBtn = byId("apps-filter-orphaned");
+        if (orphanBtn) {
+            orphanBtn.textContent = orphanCnt > 0 ? `👻 Orphaned (${orphanCnt})` : "👻 Orphaned";
+        }
         const totalKb = installedApps.reduce((acc, a) => acc + (a.estimatedSizeKb || 0), 0);
         const kpi = byId("apps-kpi");
         if (kpi) {
             kpi.replaceChildren(
                 kpiChip("Total", installedApps.length),
                 kpiChip("Needs Update", needsUpdateCount, needsUpdateCount ? "warn" : "ok"),
+                kpiChip("Orphaned", orphanCnt, orphanCnt ? "crit" : "ok"),
                 kpiChip("User Apps", installedApps.length - sysCnt, "ok"),
                 kpiChip("Pkg Manager", pkgCnt, pkgCnt ? "ok" : "neutral"),
                 kpiChip("System / Runtimes", sysCnt),
@@ -1695,6 +1705,7 @@ function createModulesHub(invoke, helpers) {
         const list = installedApps.filter((a) => {
             const up = upgradeByAppId.get(a.id);
             if (appsFilter === "updates" && !isActionableUpgrade(up)) return false;
+            if (appsFilter === "orphaned" && !a.uninstallerMissing) return false;
             if (appsFilter === "user" && a.isSystem) return false;
             if (appsFilter === "system" && !a.isSystem) return false;
             if (appsFilter === "pkg" && (!a.source || a.source === "Windows")) return false;
@@ -1715,10 +1726,39 @@ function createModulesHub(invoke, helpers) {
             return a.name.localeCompare(b.name) * d;
         });
         const limit = appsShowAll ? list.length : 300;
+        const shownList = list.slice(0, limit);
+        const updateBulkBtn = () => {
+            const btn = byId("apps-bulk-uninstall-btn");
+            if (btn) {
+                btn.textContent = bulkUninstalling ? "⏳ Uninstalling…" : `🗑️ Bulk Uninstall (${selectedAppIds.size})`;
+                btn.disabled = bulkUninstalling || selectedAppIds.size === 0;
+            }
+            const selAll = byId("apps-select-all");
+            if (selAll) {
+                const selectable = shownList.filter(isAppSelectableForBulk);
+                const checked = selectable.filter((a) => selectedAppIds.has(a.id)).length;
+                selAll.disabled = bulkUninstalling || !selectable.length;
+                selAll.checked = selectable.length > 0 && checked === selectable.length;
+                selAll.indeterminate = checked > 0 && checked < selectable.length;
+            }
+        };
         tbody.replaceChildren();
         show("apps-status", `Showing ${Math.min(limit, list.length)} of ${list.length} matching (${installedApps.length} total) installed applications${needsUpdateCount ? ` · ${needsUpdateCount} update(s) ready` : ""}.`);
-        for (const a of list.slice(0, limit)) {
+        for (const a of shownList) {
             const tr = document.createElement("tr");
+            const cbTd = document.createElement("td");
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.disabled = bulkUninstalling || !isAppSelectableForBulk(a);
+            cb.checked = selectedAppIds.has(a.id);
+            cb.setAttribute("aria-label", `Select ${a.name} for bulk uninstall`);
+            cb.addEventListener("change", () => {
+                if (cb.checked) selectedAppIds.add(a.id);
+                else selectedAppIds.delete(a.id);
+                updateBulkBtn();
+            });
+            cbTd.append(cb);
+            tr.append(cbTd);
             const up = upgradeByAppId.get(a.id);
             const hasUpdate = isActionableUpgrade(up);
             const isMismatch = Boolean(up && !up.ignored && !up.skipped && up.likelyFalsePositive);
@@ -1743,6 +1783,10 @@ function createModulesHub(invoke, helpers) {
                 const skipBtn = actionButton("Skip", (ev) => void runPackageMetaAction(up, { kind: "skip_version", id: up.id, version: up.available }, "apps-status", ev.currentTarget));
                 skipBtn.title = `Skip WinGet v${up.available} until a newer version is released`;
                 acts.append(skipBtn);
+
+                const pinBtn = actionButton(up.ignored ? "Unpin" : "Pin", (ev) => void runPackageMetaAction(up, { kind: "toggle_ignore", id: up.id, ignored: !up.ignored }, "apps-status", ev.currentTarget));
+                pinBtn.title = up.ignored ? `Unpin ${up.id} from updates` : `Pin ${up.id} at current version`;
+                acts.append(pinBtn);
             }
             const launchExe = up?.launchTarget || a.launchTarget;
             if (launchExe) {
@@ -1780,13 +1824,15 @@ function createModulesHub(invoke, helpers) {
                             const out = await invoke("installed_apps_action", { action: { kind: "uninstall", id: a.id } });
                             appCenterLog.finish(`Uninstalled ${a.name}`, String(out), true);
                             show("apps-status", String(out));
+                            selectedAppIds.delete(a.id);
                             await loadInstalledApps();
+                            void scanAndShowLeftovers([a]);
                         } catch (e) {
                             const msg = String(e);
                             appCenterLog.finish(`Uninstall failed: ${a.name}`, msg, false);
                             show("apps-status", msg);
                             const looksMissing = /cannot find|os error 2|os error 3|not found/i.test(msg);
-                            if (looksMissing && /^(Machine|Current User)\|/.test(a.id)) {
+                            if (looksMissing && isWindowsUninstallEntry(a)) {
                                 if (await confirmDashboardAction(
                                     `Remove Stale Entry for ${a.name}?`,
                                     `The uninstaller for ${a.name} could not be found on disk.\n\nRemove the orphaned Windows Uninstall registry entry (${a.id})?`,
@@ -1796,7 +1842,9 @@ function createModulesHub(invoke, helpers) {
                                         const rmOut = await invoke("installed_apps_action", { action: { kind: "remove_stale_entry", id: a.id } });
                                         appCenterLog.finish(`Removed stale entry: ${a.name}`, String(rmOut), true);
                                         show("apps-status", String(rmOut));
+                                        selectedAppIds.delete(a.id);
                                         await loadInstalledApps();
+                                        void scanAndShowLeftovers([a]);
                                     } catch (rmErr) {
                                         appCenterLog.finish(`Remove stale entry failed: ${a.name}`, String(rmErr), false);
                                         show("apps-status", String(rmErr));
@@ -1823,28 +1871,30 @@ function createModulesHub(invoke, helpers) {
                 termUn.className = "console-clear-btn btn-danger";
                 termUn.title = `Open interactive ${a.source} fallback uninstall terminal`;
                 acts.append(termUn);
-                if (a.uninstallerMissing && /^(Machine|Current User)\|/.test(a.id)) {
-                    const cleanBtn = actionButton("🧹 Remove Orphaned Entry", async () => {
-                        if (!(await confirmDashboardAction(
-                            `Remove Orphaned Entry for ${a.name}?`,
-                            `The uninstaller and install folder for ${a.name} are missing on disk.\n\nDelete orphaned registry key '${a.id}'?`,
-                            "Remove Orphaned Entry"
-                        ))) return;
-                        appCenterLog.start(`Removing orphaned registry entry for ${a.name}…`);
-                        try {
-                            const out = await invoke("installed_apps_action", { action: { kind: "remove_stale_entry", id: a.id } });
-                            appCenterLog.finish(`Removed orphaned entry: ${a.name}`, String(out), true);
-                            show("apps-status", String(out));
-                            await loadInstalledApps();
-                        } catch (e) {
-                            appCenterLog.finish(`Remove orphaned entry failed: ${a.name}`, String(e), false);
-                            show("apps-status", String(e));
-                        }
-                    });
-                    cleanBtn.className = "console-clear-btn btn-danger";
-                    cleanBtn.title = "Uninstaller and install folder are missing on disk — remove orphaned Windows Uninstall registry entry";
-                    acts.append(cleanBtn);
-                }
+            }
+            if (a.uninstallerMissing && isWindowsUninstallEntry(a)) {
+                const cleanBtn = actionButton("🧹 Remove Orphaned Entry", async () => {
+                    if (!(await confirmDashboardAction(
+                        `Remove Orphaned Entry for ${a.name}?`,
+                        `The uninstaller and install folder for ${a.name} are missing on disk.\n\nDelete orphaned registry key '${a.id}'?`,
+                        "Remove Orphaned Entry"
+                    ))) return;
+                    appCenterLog.start(`Removing orphaned registry entry for ${a.name}…`);
+                    try {
+                        const out = await invoke("installed_apps_action", { action: { kind: "remove_stale_entry", id: a.id } });
+                        appCenterLog.finish(`Removed orphaned entry: ${a.name}`, String(out), true);
+                        show("apps-status", String(out));
+                        selectedAppIds.delete(a.id);
+                        await loadInstalledApps();
+                        void scanAndShowLeftovers([a]);
+                    } catch (e) {
+                        appCenterLog.finish(`Remove orphaned entry failed: ${a.name}`, String(e), false);
+                        show("apps-status", String(e));
+                    }
+                });
+                cleanBtn.className = "console-clear-btn btn-danger";
+                cleanBtn.title = "Uninstaller and install folder are missing on disk — remove orphaned Windows Uninstall registry entry";
+                acts.append(cleanBtn);
             }
             const nameTd = document.createElement("td");
             nameTd.append(document.createTextNode(a.name + " "));
@@ -1873,6 +1923,7 @@ function createModulesHub(invoke, helpers) {
             );
             tbody.append(tr);
         }
+        updateBulkBtn();
         const moreWrap = byId("apps-show-all-wrap");
         if (moreWrap) {
             moreWrap.replaceChildren();
@@ -1912,6 +1963,259 @@ function createModulesHub(invoke, helpers) {
         window.dispatchEvent(new CustomEvent("cw-appmgr-refresh"));
     });
     byId("apps-search")?.addEventListener("input", renderInstalledApps);
+    byId("apps-select-all")?.addEventListener("change", (ev) => {
+        const checked = Boolean(ev.target.checked);
+        const visibleRows = installedApps.filter((a) => isAppSelectableForBulk(a)).slice(0, appsShowAll ? installedApps.length : 300);
+        for (const a of visibleRows) {
+            if (checked) selectedAppIds.add(a.id);
+            else selectedAppIds.delete(a.id);
+        }
+        renderInstalledApps();
+    });
+
+    async function scanAndShowLeftovers(uninstalledApps) {
+        const panel = byId("apps-leftovers-panel");
+        if (!panel || !uninstalledApps?.length) return;
+        const found = [];
+        const seenPaths = new Set();
+        for (const app of uninstalledApps) {
+            try {
+                const raw = await invoke("installed_apps_action", {
+                    action: {
+                        kind: "scan_leftovers",
+                        app_name: app.name || "",
+                        publisher: app.publisher || "",
+                        install_location: app.installLocation || ""
+                    }
+                });
+                const items = JSON.parse(raw || "[]");
+                for (const item of items) {
+                    const key = String(item.path || "").toLowerCase();
+                    if (key && !seenPaths.has(key)) {
+                        seenPaths.add(key);
+                        found.push({ ...item, appName: app.name });
+                    }
+                }
+            } catch { /* ignore individual scan errors */ }
+        }
+        if (!found.length) return;
+        const fmtBytes = (b) => b >= 1024 ** 2 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+        const selectedPaths = new Set(found.map((f) => f.path));
+        panel.hidden = false;
+        panel.replaceChildren();
+        const head = element("div", "mod-card-head");
+        head.append(
+            element("strong", "", `🧹 Post-Uninstall Leftover Folders (${found.length})`),
+            actionButton("✕ Dismiss", () => { panel.hidden = true; panel.replaceChildren(); })
+        );
+        const sub = element("p", "mod-card-sub", "Detected folders in AppData / ProgramData / Program Files matching uninstalled app(s). Selected folders are moved safely to the Windows Recycle Bin.");
+        const list = document.createElement("div");
+        list.style.display = "flex";
+        list.style.flexDirection = "column";
+        list.style.gap = "4px";
+        list.style.margin = "6px 0";
+        for (const f of found) {
+            const lbl = document.createElement("label");
+            lbl.className = "settings-check";
+            lbl.style.justifyContent = "space-between";
+            const left = document.createElement("span");
+            left.style.display = "inline-flex";
+            left.style.alignItems = "center";
+            left.style.gap = "6px";
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = true;
+            cb.addEventListener("change", () => {
+                if (cb.checked) selectedPaths.add(f.path);
+                else selectedPaths.delete(f.path);
+                recycleBtn.disabled = selectedPaths.size === 0;
+                recycleBtn.textContent = `🗑️ Move Selected to Recycle Bin (${selectedPaths.size})`;
+            });
+            left.append(cb, pill(f.rootLabel, "neutral"), element("code", "", f.path));
+            lbl.append(left, element("span", "mod-card-sub", fmtBytes(f.sizeBytes || 0)));
+            list.append(lbl);
+        }
+        const acts = element("div", "panel-actions");
+        const recycleBtn = actionButton(`🗑️ Move Selected to Recycle Bin (${selectedPaths.size})`, async () => {
+            if (!selectedPaths.size) return;
+            if (!(await confirmDashboardAction(
+                `Recycle ${selectedPaths.size} Leftover Folder(s)?`,
+                "Move the selected leftover folders into the Windows Recycle Bin?",
+                "Move to Recycle Bin"
+            ))) return;
+            recycleBtn.disabled = true;
+            try {
+                const out = await invoke("installed_apps_action", {
+                    action: { kind: "recycle_leftovers", paths: [...selectedPaths] }
+                });
+                appCenterLog.finish("Leftover cleanup", String(out), true);
+                show("apps-status", String(out));
+                toast(String(out), "ok");
+                panel.hidden = true;
+                panel.replaceChildren();
+            } catch (e) {
+                appCenterLog.finish("Leftover cleanup failed", String(e), false);
+                toast(String(e), "crit");
+                recycleBtn.disabled = false;
+            }
+        });
+        recycleBtn.className = "console-clear-btn btn-danger";
+        acts.append(recycleBtn);
+        panel.append(head, sub, list, acts);
+    }
+
+    byId("apps-bulk-uninstall-btn")?.addEventListener("click", async () => {
+        if (bulkUninstalling || !selectedAppIds.size) return;
+        const targets = installedApps.filter((a) => selectedAppIds.has(a.id));
+        if (!targets.length) return;
+        if (!(await confirmDashboardAction(
+            `Bulk Uninstall ${targets.length} Application(s)?`,
+            `Sequentially uninstall / clean ${targets.length} selected application(s):\n${targets.slice(0, 8).map((t) => `• ${t.name}`).join("\n")}${targets.length > 8 ? `\n• …and ${targets.length - 8} more` : ""}`,
+            `Uninstall ${targets.length} App(s)`
+        ))) return;
+        bulkUninstalling = true;
+        renderInstalledApps();
+        const completed = [];
+        let ok = 0;
+        let failed = 0;
+        appCenterLog.start(`Starting sequential Bulk Uninstall (${targets.length} apps)…`);
+        for (const a of targets) {
+            try {
+                if (a.uninstallerMissing && isWindowsUninstallEntry(a)) {
+                    await invoke("installed_apps_action", { action: { kind: "remove_stale_entry", id: a.id } });
+                } else {
+                    await invoke("installed_apps_action", { action: { kind: "uninstall", id: a.id } });
+                }
+                ok++;
+                completed.push(a);
+                selectedAppIds.delete(a.id);
+                appCenterLog.log(`✓ Removed ${a.name}`, "ok");
+            } catch (e) {
+                failed++;
+                appCenterLog.log(`✗ ${a.name}: ${String(e)}`, "err");
+            }
+        }
+        bulkUninstalling = false;
+        const summary = `Bulk uninstall finished: ${ok}/${targets.length} succeeded${failed ? `, ${failed} failed` : ""}.`;
+        appCenterLog.finish(summary, "", failed === 0);
+        show("apps-status", summary);
+        await loadInstalledApps();
+        if (completed.length) void scanAndShowLeftovers(completed);
+    });
+
+    byId("apps-export-bundle-btn")?.addEventListener("click", async (ev) => {
+        const btn = ev.currentTarget;
+        await withBusy("apps-bundle-exp", btn, async () => {
+            appCenterLog.start("Exporting WinGet / Scoop / Chocolatey package bundle…");
+            try {
+                const bundle = await invoke("app_installer_action", { action: { kind: "export_bundle" } });
+                const json = JSON.stringify(bundle, null, 2);
+                const blob = new Blob([json], { type: "application/json" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                const stamp = new Date().toISOString().slice(0, 10);
+                a.href = url;
+                a.download = `corewatch-apps-bundle-${stamp}.json`;
+                document.body.append(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+                const msg = `Exported ${bundle.packages?.length || 0} package(s) to ${a.download}.`;
+                appCenterLog.finish("Package bundle exported", msg, true);
+                show("apps-status", msg);
+                toast(msg, "ok");
+            } catch (e) {
+                const msg = String(e);
+                appCenterLog.finish("Package bundle export failed", msg, false);
+                toast(msg, "crit");
+            }
+        });
+    });
+
+    byId("apps-import-bundle-btn")?.addEventListener("click", () => {
+        byId("apps-bundle-file")?.click();
+    });
+
+    byId("apps-bundle-file")?.addEventListener("change", async (ev) => {
+        const file = ev.target.files?.[0];
+        ev.target.value = "";
+        if (!file) return;
+        const panel = byId("apps-bundle-import-panel");
+        if (!panel) return;
+        try {
+            const parsed = JSON.parse(await file.text());
+            const pkgs = Array.isArray(parsed?.packages) ? parsed.packages : [];
+            if (!pkgs.length) {
+                toast("Selected JSON file contains no packages.", "warn");
+                return;
+            }
+            const selectedIdx = new Set(pkgs.map((_, i) => i));
+            panel.hidden = false;
+            panel.replaceChildren();
+            const head = element("div", "mod-card-head");
+            head.append(
+                element("strong", "", `📥 Package Bundle Import (${pkgs.length} packages${parsed.device ? ` from ${parsed.device}` : ""})`),
+                actionButton("✕ Close", () => { panel.hidden = true; panel.replaceChildren(); })
+            );
+            const grid = document.createElement("div");
+            grid.style.display = "grid";
+            grid.style.gridTemplateColumns = "repeat(auto-fill, minmax(230px, 1fr))";
+            grid.style.gap = "4px 10px";
+            grid.style.maxHeight = "180px";
+            grid.style.overflowY = "auto";
+            grid.style.margin = "6px 0";
+            pkgs.forEach((p, idx) => {
+                const lbl = document.createElement("label");
+                lbl.className = "settings-check";
+                const cb = document.createElement("input");
+                cb.type = "checkbox";
+                cb.checked = true;
+                cb.addEventListener("change", () => {
+                    if (cb.checked) selectedIdx.add(idx);
+                    else selectedIdx.delete(idx);
+                    installBtn.disabled = selectedIdx.size === 0;
+                    installBtn.textContent = `⬇️ Install Selected (${selectedIdx.size})`;
+                });
+                lbl.append(cb, pill(String(p.manager || "winget").toUpperCase(), "ok"), document.createTextNode(`${p.name || p.id} `), element("span", "mod-card-sub", p.id));
+                grid.append(lbl);
+            });
+            const acts = element("div", "panel-actions");
+            const installBtn = actionButton(`⬇️ Install Selected (${selectedIdx.size})`, async () => {
+                const chosen = [...selectedIdx].map((i) => pkgs[i]);
+                if (!chosen.length) return;
+                const byMgr = new Map();
+                for (const p of chosen) {
+                    const mgr = String(p.manager || "winget").toLowerCase();
+                    if (!byMgr.has(mgr)) byMgr.set(mgr, []);
+                    byMgr.get(mgr).push(p.id);
+                }
+                installBtn.disabled = true;
+                appCenterLog.start(`Installing ${chosen.length} package(s) from bundle…`);
+                try {
+                    for (const [mgr, ids] of byMgr.entries()) {
+                        const out = await invoke("app_installer_action", {
+                            action: { kind: "install_batch", ids, manager: mgr }
+                        });
+                        appCenterLog.log(`${mgr}: ${String(out?.summary || out || "done")}`, "ok");
+                    }
+                    appCenterLog.finish("Bundle install finished", `Processed ${chosen.length} package(s).`, true);
+                    toast(`Bundle install finished (${chosen.length} packages).`, "ok");
+                    panel.hidden = true;
+                    panel.replaceChildren();
+                    await loadInstalledApps();
+                } catch (e) {
+                    appCenterLog.finish("Bundle install failed", String(e), false);
+                    toast(String(e), "crit");
+                    installBtn.disabled = false;
+                }
+            });
+            installBtn.className = "console-clear-btn btn-accent-action";
+            acts.append(installBtn);
+            panel.append(head, grid, acts);
+        } catch (e) {
+            toast(`Invalid bundle JSON: ${String(e)}`, "crit");
+        }
+    });
     window.addEventListener("cw-apps-changed", () => {
         void loadInstalledApps();
         void loadUpdates(true);
@@ -2880,8 +3184,11 @@ function createModulesHub(invoke, helpers) {
     }
 
     let meshData = null;
+    const openTimedShutdownPeers = new Set();
+    const timedShutdownDrafts = new Map();
     function renderLanMesh(state) {
         meshData = state;
+        const focusedTimedPeer = document.activeElement?.dataset?.timedShutdownPeer || null;
         const idEl = byId("mesh-identity");
         const togBtn = byId("mesh-toggle-btn");
         const pendingBox = byId("mesh-pending-box");
@@ -3146,7 +3453,7 @@ function createModulesHub(invoke, helpers) {
                 addAct("⏻ Shutdown", async (b) => {
                     if (!(await confirmDashboardAction(
                         `Shutdown ${p.name}?`,
-                        `This will gracefully shut down ${p.name} in 5 seconds (requires Workspace permission enabled on ${p.name}). Continue?`,
+                        `This will gracefully shut down ${p.name} in 10 seconds (requires Workspace permission enabled on ${p.name}). Continue?`,
                         "Shutdown PC"
                     ))) return;
                     await runMeshAction({ kind: "shutdown_peer", node_id: p.nodeId, delay_minutes: 0 }, b, { startMsg: `Sending shutdown request to ${p.name}…` });
@@ -3155,7 +3462,8 @@ function createModulesHub(invoke, helpers) {
                 const peerSdExp = (() => {
                     const fromMap = Number(state.peerShutdowns?.[p.nodeId] || 0);
                     if (fromMap > Date.now()) return fromMap;
-                    const fromTel = Number(tel?.pendingShutdownRemainingSec || 0);
+                    if (state.peerErrors?.[p.nodeId] || !tel) return 0;
+                    const fromTel = Number(tel.pendingShutdownRemainingSec || 0);
                     return fromTel > 0 ? Date.now() + fromTel * 1000 : 0;
                 })();
                 if (peerSdExp > Date.now()) {
@@ -3200,22 +3508,22 @@ function createModulesHub(invoke, helpers) {
                         }, 1000);
                     }
                 }
-                addAct("⏱️ Timed Shutdown", () => {
-                    if (timedBar) {
-                        timedBar.hidden = !timedBar.hidden;
-                        if (!timedBar.hidden) timedBar.querySelector("input")?.focus();
-                        return;
-                    }
+                const mountTimedBar = () => {
+                    if (timedBar) return timedBar;
                     timedBar = element("div", "panel-actions");
                     timedBar.style.marginTop = "6px";
                     const minsInput = document.createElement("input");
                     minsInput.type = "number";
                     minsInput.min = "1";
                     minsInput.max = "1440";
-                    minsInput.value = "30";
+                    minsInput.value = timedShutdownDrafts.get(p.nodeId) ?? "30";
+                    minsInput.dataset.timedShutdownPeer = p.nodeId;
                     minsInput.className = "tab-search-input";
                     minsInput.style.width = "76px";
                     minsInput.title = "Minutes until shutdown (1–1440)";
+                    minsInput.addEventListener("input", () => {
+                        timedShutdownDrafts.set(p.nodeId, minsInput.value);
+                    });
                     const unitLbl = element("span", "mod-card-sub", "min");
                     const goBtn = actionButton("⏻ Schedule", async () => {
                         const mins = Math.round(Number(minsInput.value));
@@ -3225,19 +3533,36 @@ function createModulesHub(invoke, helpers) {
                         }
                         if (!(await confirmDashboardAction(
                             `Timed Shutdown ${p.name}?`,
-                            `Schedule ${p.name} to shut down in ${mins} minute(s) (requires Workspace permission enabled on ${p.name})?`,
+                            `Start a ${mins}-minute host-side timer? ${p.name} will NOT be disturbed until the timer reaches 0, then it will receive a 10-second shutdown.`,
                             "Schedule Shutdown"
                         ))) return;
+                        openTimedShutdownPeers.delete(p.nodeId);
+                        timedShutdownDrafts.delete(p.nodeId);
+                        timedBar.hidden = true;
                         await runMeshAction({ kind: "shutdown_peer", node_id: p.nodeId, delay_minutes: mins }, goBtn, {
                             startMsg: `Scheduling ${mins}-minute shutdown on ${p.name}…`
                         });
-                        timedBar.hidden = true;
                     });
                     goBtn.className = "console-clear-btn btn-danger";
-                    const cancelBtn = actionButton("✕", () => { timedBar.hidden = true; });
+                    const cancelBtn = actionButton("✕", () => {
+                        openTimedShutdownPeers.delete(p.nodeId);
+                        timedBar.hidden = true;
+                    });
                     cancelBtn.className = "console-clear-btn";
                     timedBar.append(minsInput, unitLbl, goBtn, cancelBtn);
                     card.append(timedBar);
+                    return timedBar;
+                };
+                addAct("⏱️ Timed Shutdown", () => {
+                    if (openTimedShutdownPeers.has(p.nodeId)) {
+                        openTimedShutdownPeers.delete(p.nodeId);
+                        if (timedBar) timedBar.hidden = true;
+                        return;
+                    }
+                    openTimedShutdownPeers.add(p.nodeId);
+                    const bar = mountTimedBar();
+                    bar.hidden = false;
+                    bar.querySelector("input")?.focus();
                 });
                 addAct("🩺 DiagX", async (b) => {
                     const pre = byId("mesh-diagx-pre");
@@ -3252,6 +3577,13 @@ function createModulesHub(invoke, helpers) {
                     await runMeshAction({ kind: "unpair", node_id: p.nodeId }, b);
                 }, "console-clear-btn btn-danger");
                 card.append(acts);
+                if (openTimedShutdownPeers.has(p.nodeId)) {
+                    const bar = mountTimedBar();
+                    bar.hidden = false;
+                    if (focusedTimedPeer === p.nodeId) {
+                        bar.querySelector("input")?.focus({ preventScroll: true });
+                    }
+                }
                 peersGrid.append(card);
             }
         }

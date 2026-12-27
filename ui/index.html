@@ -1847,9 +1847,13 @@
                 <button id="updates-scan-btn" class="console-clear-btn btn-accent-action" type="button">🔍 Scan Updates</button>
                 <button id="updates-winupdate-btn" class="console-clear-btn" type="button">🪟 Windows Update</button>
                 <button id="appcenter-log-toggle" class="console-clear-btn" type="button" title="Toggle App Center install &amp; update activity log">📋 Log</button>
+                <button id="apps-export-bundle-btn" class="console-clear-btn" type="button" title="Export installed WinGet, Scoop & Chocolatey packages to a JSON bundle">📤 Export Bundle</button>
+                <button id="apps-import-bundle-btn" class="console-clear-btn" type="button" title="Import a CoreWatch Package Bundle (.json) to batch-reinstall apps">📥 Import Bundle</button>
+                <input id="apps-bundle-file" type="file" accept=".json" hidden>
                 <button id="apps-refresh-btn" class="console-clear-btn" type="button">↻ Refresh All</button>
             </div>
         </div>
+        <div id="apps-bundle-import-panel" class="mod-card" style="margin-bottom: 10px;" hidden></div>
         <div class="mod-filter-bar" role="tablist" aria-label="App Center sections">
             <button type="button" class="mod-filter-pill active" role="tab" aria-selected="true" data-appmgr-pane="installed">📦 Installed Apps</button>
             <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-appmgr-pane="updates">🔄 Updates <span id="appcenter-updates-badge" class="diag-pill diag-warn" hidden>0</span></button>
@@ -1863,16 +1867,19 @@
                 <div id="apps-filter-bar" class="mod-filter-bar" style="margin: 0;" role="group" aria-label="Filter application type">
                     <button type="button" class="mod-filter-pill active" data-apps-filter="all">All</button>
                     <button type="button" class="mod-filter-pill" data-apps-filter="updates" id="apps-filter-updates">⬆ Needs Update</button>
+                    <button type="button" class="mod-filter-pill" data-apps-filter="orphaned" id="apps-filter-orphaned">👻 Orphaned</button>
                     <button type="button" class="mod-filter-pill" data-apps-filter="user">User</button>
                     <button type="button" class="mod-filter-pill" data-apps-filter="pkg">Pkg Mgr</button>
                     <button type="button" class="mod-filter-pill" data-apps-filter="system">System</button>
                 </div>
+                <button id="apps-bulk-uninstall-btn" class="console-clear-btn btn-danger" type="button" disabled>🗑️ Bulk Uninstall (0)</button>
             </div>
             <p id="apps-status" class="mod-status" role="status">Ready.</p>
             <div id="apps-kpi" class="mod-kpi-strip"></div>
+            <div id="apps-leftovers-panel" class="mod-card" style="margin-bottom: 8px;" hidden></div>
             <div class="mod-scroll">
                 <div class="mod-table-wrap">
-                    <table class="mod-table" id="apps-table"><thead><tr><th data-sort="name">Application</th><th data-sort="version">Version</th><th data-sort="publisher">Publisher</th><th data-sort="size">Est. Size</th><th>Actions</th></tr></thead><tbody id="apps-rows"></tbody></table>
+                    <table class="mod-table" id="apps-table"><thead><tr><th style="width:28px;"><input id="apps-select-all" type="checkbox" aria-label="Select all uninstallable apps"></th><th data-sort="name">Application</th><th data-sort="version">Version</th><th data-sort="publisher">Publisher</th><th data-sort="size">Est. Size</th><th>Actions</th></tr></thead><tbody id="apps-rows"></tbody></table>
                 </div>
                 <div id="apps-show-all-wrap" class="mod-show-more-bar" hidden></div>
             </div>
@@ -4084,6 +4091,11 @@
         <header class="dashboard-panel-header draggable-panel-header" title="Drag to move · Double-click to expand/restore">
             <div><h2 id="dpModalTitle">⠿ 💿 RustCoreWatch Disk Partitioner</h2><p class="dashboard-hint">Live Dashboard telemetry is automatically paused while this window is open. Drag edges or corners to resize.</p></div>
             <div class="panel-actions">
+                <button id="dpQueueModeBtn" type="button" class="console-clear-btn" aria-pressed="false" title="Queue multiple partition edits to preview and apply together">📋 Queue: OFF</button>
+                <button id="dpVhdBtn" type="button" class="console-clear-btn" title="Create or mount a .vhdx virtual disk">💿 VHDX</button>
+                <button id="dpBackupBtn" type="button" class="console-clear-btn" title="Export partition table layout snapshot (.json)">💾 Backup</button>
+                <button id="dpCompareBtn" type="button" class="console-clear-btn" title="Compare current disks against a saved layout snapshot (.json)">🔍 Compare</button>
+                <input id="dpCompareFile" type="file" accept=".json" hidden>
                 <button id="dpRescanBtn" type="button" class="console-clear-btn">↻ Rescan</button>
                 <button id="dpDiskMgmtBtn" type="button" class="console-clear-btn">diskmgmt.msc</button>
                 <button id="dpMaximizeBtn" type="button" class="console-clear-btn" aria-pressed="false" title="Expand / Restore Disk Partitioner size">⛶ Expand</button>
@@ -4092,6 +4104,8 @@
         </header>
         <div class="dashboard-panel-body">
             <p id="dpAdminBanner" class="theme-protected" hidden>🛡️ Standard User session: Viewing disks is read-only. Restart CoreWatch as Administrator to create, format, resize, or delete partitions.</p>
+            <div id="dpQueueBar" class="dp-action-block" style="margin-bottom: 8px;" hidden></div>
+            <div id="dpExtraBar" class="dp-action-block" style="margin-bottom: 8px;" hidden></div>
             <div class="dp-layout-split">
                 <div id="dpDiskList" style="display: flex; flex-direction: column; gap: 8px;"></div>
                 <div id="dpInspector"></div>

@@ -1543,13 +1543,17 @@ async fn disk_map_recycle(
 }
 
 #[tauri::command]
-async fn tasks_snapshot(dashboard: State<'_, Arc<Dashboard>>) -> Result<tasks::Snapshot, String> {
+async fn tasks_snapshot(
+    dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+) -> Result<tasks::Snapshot, String> {
     let gpu_pct = dashboard
         .sensors
         .latest()
         .and_then(|r| r.gpu_load)
         .map(|v| (v as f32).clamp(0.0, 100.0));
-    tauri::async_runtime::spawn_blocking(move || tasks::snapshot(gpu_pct))
+    let dir = store.directory().map(std::path::Path::to_path_buf);
+    tauri::async_runtime::spawn_blocking(move || tasks::snapshot(gpu_pct, dir.as_deref()))
         .await
         .map_err(|error| error.to_string())
 }
@@ -1566,6 +1570,18 @@ enum TasksAction {
         token: String,
         level: String,
     },
+    SetAffinity {
+        pid: u32,
+        token: String,
+        preset: String,
+    },
+    SetRule {
+        name: String,
+        #[serde(default)]
+        priority: Option<String>,
+        #[serde(default)]
+        affinity: Option<String>,
+    },
     Folder {
         pid: u32,
     },
@@ -1578,14 +1594,24 @@ enum TasksAction {
 #[tauri::command]
 async fn tasks_action(
     dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
     action: TasksAction,
 ) -> Result<(), String> {
     if dashboard.smoke_test {
         return Err("Task actions are disabled during smoke tests.".into());
     }
+    let dir = store.directory().map(std::path::Path::to_path_buf);
     tauri::async_runtime::spawn_blocking(move || match action {
         TasksAction::Terminate { pid, token } => tasks::terminate(pid, &token),
         TasksAction::SetPriority { pid, token, level } => tasks::set_priority(pid, &token, &level),
+        TasksAction::SetAffinity { pid, token, preset } => {
+            tasks::set_affinity(pid, &token, &preset)
+        }
+        TasksAction::SetRule {
+            name,
+            priority,
+            affinity,
+        } => tasks::save_rule(dir.as_deref(), &name, priority, affinity),
         TasksAction::Folder { pid } => tasks::process_folder(pid),
         TasksAction::Service { name, action } => tasks::control_service(&name, action),
     })
@@ -5101,6 +5127,9 @@ async fn app_installer_action(
             installed_app_id.as_deref(),
         )?)
         .map_err(|e| e.to_string()),
+        app_installer::InstallerAction::ExportBundle => {
+            serde_json::to_value(app_installer::export_bundle()?).map_err(|e| e.to_string())
+        }
         app_installer::InstallerAction::Launch { target } => {
             serde_json::to_value(app_installer::launch_app(&target)?).map_err(|e| e.to_string())
         }

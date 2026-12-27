@@ -114,6 +114,14 @@ fn base_url(c: &ServerConnection) -> Result<String, String> {
     Ok(format!("{scheme}://{host}:{port}/api"))
 }
 
+fn opn_headers(auth: &str, has_body: bool) -> Vec<(&'static str, &str)> {
+    let mut headers = vec![("Authorization", auth), ("Accept", "application/json")];
+    if has_body {
+        headers.push(("Content-Type", "application/json"));
+    }
+    headers
+}
+
 fn opn_request(
     c: &ServerConnection,
     method: &str,
@@ -125,11 +133,7 @@ fn opn_request(
     let base = base_url(c)?;
     let auth = basic_auth_header(&c.token)?;
     let url = format!("{base}{api_path}");
-    let headers = [
-        ("Authorization", auth.as_str()),
-        ("Accept", "application/json"),
-        ("Content-Type", "application/json"),
-    ];
+    let headers = opn_headers(&auth, body.is_some());
     let resp = secrets::http_request(method, &url, &headers, body, timeout_ms, true, max_bytes)?;
     if resp.status == 401 || resp.status == 403 {
         return Err(format!(
@@ -391,5 +395,23 @@ mod tests {
         );
         assert_eq!(normalize_mac("112233445566").unwrap(), "11:22:33:44:55:66");
         assert!(normalize_mac("1234").is_err());
+    }
+
+    #[test]
+    fn omits_content_type_header_without_request_body() {
+        let get_headers = opn_headers("Basic abc", false);
+        assert!(!get_headers.iter().any(|(k, _)| *k == "Content-Type"));
+        assert!(
+            get_headers
+                .iter()
+                .any(|(k, v)| *k == "Accept" && *v == "application/json")
+        );
+
+        let post_headers = opn_headers("Basic abc", true);
+        assert!(
+            post_headers
+                .iter()
+                .any(|(k, v)| *k == "Content-Type" && *v == "application/json")
+        );
     }
 }

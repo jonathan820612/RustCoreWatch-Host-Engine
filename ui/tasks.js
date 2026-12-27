@@ -462,6 +462,7 @@ function createTasksView(invoke) {
         kpi.append(
             parentChip,
             addChip("Priority", proc.priority || "—"),
+            addChip("Affinity", proc.affinity || "—"),
             addChip("CPU", `${proc.cpu.toFixed(1)}%`, proc.cpu >= 25 ? "crit" : proc.cpu >= 10 ? "warn" : ""),
             addChip("RAM", formatRam(proc.ram), proc.ram >= 4 * 1024 ** 3 ? "crit" : proc.ram >= 1024 ** 3 ? "warn" : ""),
             addChip("Handles", proc.handles != null ? locale.format(proc.handles) : "—"),
@@ -528,17 +529,27 @@ function createTasksView(invoke) {
             row.classList.add("tasks-row-selected");
             renderProcessDetail(process);
         });
+        const statusTd = element("td", "", process.status || "Run");
         const prioTd = element("td", "");
         prioTd.append(priorityBadge(process.priority));
+        const affTd = element("td", "tasks-number", process.affinity || "—");
         const cpuTd = element("td", "tasks-number" + (process.cpu >= 25 ? " task-sev-crit" : process.cpu >= 10 ? " task-sev-warn" : ""), process.cpu.toFixed(1) + "%");
         const ramTd = element("td", "tasks-number" + (process.ram >= 4 * 1024 ** 3 ? " task-sev-crit" : process.ram >= 1024 ** 3 ? " task-sev-warn" : ""), ram);
         const hdlTd = element("td", "tasks-number" + ((process.handles ?? 0) >= 15000 ? " task-sev-crit" : (process.handles ?? 0) >= 5000 ? " task-sev-warn" : ""), process.handles != null ? locale.format(process.handles) : "—");
         const thrTd = element("td", "tasks-number", process.threads != null ? locale.format(process.threads) : "—");
         const procCell = line(process.name, treeBranch ? `PID ${locale.format(process.pid)}` : process.path);
         if (treeBranch) procCell.classList.add("tasks-child-cell");
+        if (process.has_rule) {
+            const titleEl = procCell.querySelector("strong");
+            if (titleEl) {
+                const pin = element("span", "tasks-group-count", "📌");
+                pin.title = "Persistent rule active";
+                titleEl.append(pin);
+            }
+        }
         const prefix = treeBranch ? [element("span", "tasks-tree-branch", treeBranch)] : [];
         attachProcessIcon(procCell, process.path, prefix);
-        row.append(procCell, element("td", "tasks-number", locale.format(process.pid)), prioTd, cpuTd, ramTd, hdlTd, thrTd, actions);
+        row.append(procCell, element("td", "tasks-number", locale.format(process.pid)), statusTd, prioTd, affTd, cpuTd, ramTd, hdlTd, thrTd, actions);
         if (typeof bindContextMenu === "function") {
             bindContextMenu(row, `${process.name} (PID ${process.pid})`, () => {
                 const items = [
@@ -571,6 +582,38 @@ function createTasksView(invoke) {
                             run: () => act({ kind: "set_priority", pid: process.pid, token: process.token, level }, `Set ${process.name} priority to ${label}`)
                         });
                     }
+                    items.push({ kind: "separator" });
+                    for (const [preset, label] of [
+                        ["all", "All Cores"],
+                        ["first_half", "First Half (CCD0 / P-Cores)"],
+                        ["second_half", "Second Half (CCD1 / E-Cores)"],
+                        ["even", "Even Cores (No SMT)"]
+                    ]) {
+                        items.push({
+                            id: `aff-${preset}`,
+                            name: `   Affinity: ${label}`,
+                            run: () => act({ kind: "set_affinity", pid: process.pid, token: process.token, preset }, `Set ${process.name} affinity to ${label}`)
+                        });
+                    }
+                    items.push({ kind: "separator" });
+                    const curPrioKey = PRIORITY_OPTIONS.find(([, lbl]) => lbl === process.priority)?.[0] || "normal";
+                    items.push({
+                        id: "rule-save-prio",
+                        name: `📌 Always Keep Priority (${process.priority || "Normal"})`,
+                        run: () => act({ kind: "set_rule", name: process.name, priority: curPrioKey, affinity: null }, `Save persistent rule for ${process.name}`)
+                    });
+                    items.push({
+                        id: "rule-below",
+                        name: "📌 Always Below Normal (Background)",
+                        run: () => act({ kind: "set_rule", name: process.name, priority: "below_normal", affinity: null }, `Pin ${process.name} to Below Normal`)
+                    });
+                    if (process.has_rule) {
+                        items.push({
+                            id: "rule-clear",
+                            name: "✕ Clear Persistent Rule",
+                            run: () => act({ kind: "set_rule", name: process.name, priority: null, affinity: null }, `Clear persistent rule for ${process.name}`)
+                        });
+                    }
                     items.push(
                         { kind: "separator" },
                         { id: "end", name: `🛑 End ${process.name} (PID ${process.pid})`, tone: "danger", run: () => act({ kind: "terminate", pid: process.pid, token: process.token }, `End ${process.name} (PID ${process.pid})`, true) }
@@ -598,8 +641,10 @@ function createTasksView(invoke) {
         if (titleEl) {
             titleEl.append(element("span", "tasks-group-count", `${group.children.length}`));
         }
+        const statusTd = element("td", "", "Run");
         const prioTd = element("td", "");
         prioTd.append(priorityBadge(group.priority));
+        const affTd = element("td", "tasks-number", group.affinity || "—");
         const cpuTd = element("td", "tasks-number" + (group.cpu >= 25 ? " task-sev-crit" : group.cpu >= 10 ? " task-sev-warn" : ""), group.cpu.toFixed(1) + "%");
         const ramTd = element("td", "tasks-number" + (group.ram >= 4 * 1024 ** 3 ? " task-sev-crit" : group.ram >= 1024 ** 3 ? " task-sev-warn" : ""), formatRam(group.ram));
         const hdlTd = element("td", "tasks-number" + (group.handles >= 15000 ? " task-sev-crit" : group.handles >= 5000 ? " task-sev-warn" : ""), locale.format(group.handles));
@@ -613,12 +658,13 @@ function createTasksView(invoke) {
             bar.append(button("End All", () => void terminateFamily(group), true));
         }
         actsCell.append(bar);
-        row.append(procCell, element("td", "tasks-number", `${group.children.length} procs`), prioTd, cpuTd, ramTd, hdlTd, thrTd, actsCell);
+        row.append(procCell, element("td", "tasks-number", `${group.children.length} procs`), statusTd, prioTd, affTd, cpuTd, ramTd, hdlTd, thrTd, actsCell);
         return row;
     }
 
     function compareProcesses(a, b, key, dir) {
         if (key === "name") return dir * a.name.localeCompare(b.name) || a.pid - b.pid;
+        if (key === "status") return dir * String(a.status || "").localeCompare(String(b.status || "")) || a.pid - b.pid;
         if (key === "priority") return dir * (priorityRank(a.priority) - priorityRank(b.priority)) || a.pid - b.pid;
         return dir * ((a[key] ?? -1) - (b[key] ?? -1)) || a.pid - b.pid;
     }
@@ -643,13 +689,17 @@ function createTasksView(invoke) {
                 const path = children.find((p) => p.path)?.path || "";
                 const prios = new Set(children.map((p) => p.priority).filter((v) => v && v !== "—"));
                 const priority = prios.size === 1 ? [...prios][0] : prios.size > 1 ? "Mixed" : "—";
+                const affs = new Set(children.map((p) => p.affinity).filter((v) => v && v !== "—"));
+                const affinity = affs.size === 1 ? [...affs][0] : affs.size > 1 ? "Mixed" : "—";
                 entries.push({
                     isGroup: true,
                     key: k,
                     name: children[0].name,
                     path,
                     pid: children[0].pid,
+                    status: "Run",
                     priority,
+                    affinity,
                     cpu,
                     ram,
                     handles,
@@ -814,7 +864,7 @@ function createTasksView(invoke) {
             const matched = snapshot.processes.filter((p) => searchMatch(p.name, p.pid, p.path));
             const key = curSort.key;
             const dir = curSort.dir;
-            columns = [["name", "Process / Path"], ["pid", "PID"], ["priority", "Priority"], ["cpu", "CPU"], ["ram", "RAM"], ["handles", "Handles"], ["threads", "Threads"], [null, "Actions"]];
+            columns = [["name", "Process / Path"], ["pid", "PID"], ["status", "Status"], ["priority", "Priority"], ["affinity", "Affinity"], ["cpu", "CPU"], ["ram", "RAM"], ["handles", "Handles"], ["threads", "Threads"], [null, "Actions"]];
             if (filter === "grouped") {
                 const grouped = groupProcessRows(matched, key, dir);
                 totalMatchedRows = grouped.length;

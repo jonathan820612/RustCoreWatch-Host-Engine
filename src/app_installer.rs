@@ -74,9 +74,28 @@ pub enum InstallerAction {
         #[serde(default)]
         installed_app_id: Option<String>,
     },
+    ExportBundle,
     Launch {
         target: String,
     },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundlePackage {
+    pub id: String,
+    pub name: String,
+    pub manager: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageBundle {
+    pub schema: String,
+    pub exported_at: u64,
+    pub device: String,
+    pub packages: Vec<BundlePackage>,
 }
 
 struct VersionSpec {
@@ -1349,6 +1368,130 @@ pub fn catalog() -> Vec<CatalogApp> {
     items
 }
 
+pub fn parse_winget_export_json(raw: &str) -> Vec<BundlePackage> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct WgPkg {
+        package_identifier: String,
+        #[serde(default)]
+        version: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct WgSource {
+        #[serde(default)]
+        packages: Vec<WgPkg>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct WgExport {
+        #[serde(default)]
+        sources: Vec<WgSource>,
+    }
+
+    let Ok(parsed) = serde_json::from_str::<WgExport>(raw) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for src in parsed.sources {
+        for pkg in src.packages {
+            let id = pkg.package_identifier.trim();
+            if id.is_empty() || !seen.insert(id.to_ascii_lowercase()) {
+                continue;
+            }
+            let name = id.rsplit('.').next().unwrap_or(id).to_owned();
+            out.push(BundlePackage {
+                id: id.to_owned(),
+                name,
+                manager: "winget".into(),
+                version: pkg.version.trim().to_owned(),
+            });
+        }
+    }
+    out
+}
+
+pub fn export_bundle() -> Result<PackageBundle, String> {
+    let mut packages = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    let tmp_path = std::env::temp_dir().join(format!(
+        "corewatch-winget-export-{}.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&tmp_path);
+    if let Ok(out) = Command::new("winget")
+        .args([
+            "export",
+            "-o",
+            &tmp_path.to_string_lossy(),
+            "--accept-source-agreements",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        && out.status.success()
+        && let Ok(raw) = std::fs::read_to_string(&tmp_path)
+    {
+        for pkg in parse_winget_export_json(&raw) {
+            let key = format!("{}|{}", pkg.manager, pkg.id.to_ascii_lowercase());
+            if seen.insert(key) {
+                packages.push(pkg);
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&tmp_path);
+
+    for app in crate::installed_apps::list() {
+        let mgr = app.source.to_ascii_lowercase();
+        if mgr != "scoop" && mgr != "chocolatey" {
+            continue;
+        }
+        let manager = if mgr == "chocolatey" {
+            "choco".to_owned()
+        } else {
+            "scoop".to_owned()
+        };
+        let id = app
+            .id
+            .split_once('|')
+            .map_or(app.name.as_str(), |(_, k)| k)
+            .trim();
+        if id.is_empty() {
+            continue;
+        }
+        let key = format!("{manager}|{}", id.to_ascii_lowercase());
+        if seen.insert(key) {
+            packages.push(BundlePackage {
+                id: id.to_owned(),
+                name: app.name,
+                manager,
+                version: app.version,
+            });
+        }
+    }
+
+    if packages.is_empty() {
+        return Err("No WinGet, Scoop, or Chocolatey packages were found to export.".into());
+    }
+
+    packages.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
+    let exported_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let device = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows-PC".into());
+    Ok(PackageBundle {
+        schema: "corewatch-bundle-v1".into(),
+        exported_at,
+        device,
+        packages,
+    })
+}
+
 pub fn launch_app(target: &str) -> Result<String, String> {
     let clean = target.trim();
     if clean.is_empty() {
@@ -2469,5 +2612,24 @@ mod tests {
             "No package found matching input criteria."
         ));
         assert!(scoop_bucket_installed("pwsh"));
+    }
+
+    #[test]
+    fn parses_winget_export_json_into_bundle_packages() {
+        let raw = r#"{
+            "Sources": [{
+                "Packages": [
+                    { "PackageIdentifier": "Git.Git", "Version": "2.47.1" },
+                    { "PackageIdentifier": "7zip.7zip" }
+                ]
+            }]
+        }"#;
+        let pkgs = parse_winget_export_json(raw);
+        assert_eq!(pkgs.len(), 2);
+        assert_eq!(pkgs[0].id, "Git.Git");
+        assert_eq!(pkgs[0].manager, "winget");
+        assert_eq!(pkgs[0].version, "2.47.1");
+        assert_eq!(pkgs[1].id, "7zip.7zip");
+        assert_eq!(pkgs[1].version, "");
     }
 }

@@ -31,14 +31,42 @@ pub struct InstalledApp {
     pub uninstaller_missing: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftoverFolder {
+    pub path: String,
+    pub size_bytes: u64,
+    pub root_label: String,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AppAction {
-    OpenFolder { path: String },
-    Uninstall { id: String },
-    UninstallTerminal { id: String },
-    RemoveStaleEntry { id: String },
-    Launch { target: String },
+    OpenFolder {
+        path: String,
+    },
+    Uninstall {
+        id: String,
+    },
+    UninstallTerminal {
+        id: String,
+    },
+    RemoveStaleEntry {
+        id: String,
+    },
+    ScanLeftovers {
+        app_name: String,
+        #[serde(default)]
+        publisher: String,
+        #[serde(default)]
+        install_location: String,
+    },
+    RecycleLeftovers {
+        paths: Vec<String>,
+    },
+    Launch {
+        target: String,
+    },
 }
 
 fn find_scoop_ps1() -> Option<PathBuf> {
@@ -678,6 +706,15 @@ pub fn execute(action: AppAction) -> Result<String, String> {
             ))
         }
         AppAction::RemoveStaleEntry { id } => remove_stale_uninstall_entry(&id),
+        AppAction::ScanLeftovers {
+            app_name,
+            publisher,
+            install_location,
+        } => {
+            let items = scan_leftover_folders(&app_name, &publisher, &install_location);
+            serde_json::to_string(&items).map_err(|e| e.to_string())
+        }
+        AppAction::RecycleLeftovers { paths } => recycle_leftover_folders(&paths),
         AppAction::Launch { target } => crate::app_installer::launch_app(&target),
     }
 }
@@ -858,6 +895,275 @@ fn remove_stale_uninstall_entry(id: &str) -> Result<String, String> {
     ))
 }
 
+fn leftover_allowed_roots() -> Vec<(&'static str, PathBuf)> {
+    let candidates = [
+        ("AppData Roaming", std::env::var_os("APPDATA")),
+        ("AppData Local", std::env::var_os("LOCALAPPDATA")),
+        ("ProgramData", std::env::var_os("ProgramData")),
+        ("Program Files", std::env::var_os("ProgramFiles")),
+        ("Program Files (x86)", std::env::var_os("ProgramFiles(x86)")),
+    ];
+    candidates
+        .into_iter()
+        .filter_map(|(label, val)| {
+            let p = PathBuf::from(val?);
+            p.is_dir().then_some((label, p))
+        })
+        .collect()
+}
+
+fn normalize_leftover_token(raw: &str) -> String {
+    let trimmed = raw
+        .split(['(', '['])
+        .next()
+        .unwrap_or(raw)
+        .trim()
+        .to_ascii_lowercase();
+    let mut words: Vec<&str> = trimmed.split_whitespace().collect();
+    while words.len() > 1
+        && let Some(last) = words.last()
+    {
+        let stripped = last.trim_start_matches(['v', 'V']);
+        let is_ver = !stripped.is_empty()
+            && stripped.chars().all(|c| c.is_ascii_digit() || c == '.')
+            && stripped.chars().any(|c| c.is_ascii_digit());
+        let is_arch = matches!(
+            *last,
+            "x64" | "x86" | "64-bit" | "32-bit" | "win64" | "win32" | "en-us"
+        );
+        if is_ver || is_arch {
+            words.pop();
+        } else {
+            break;
+        }
+    }
+    words
+        .join(" ")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect()
+}
+
+fn is_safe_leftover_name(norm_name: &str) -> bool {
+    if norm_name.len() < 4 {
+        return false;
+    }
+    !matches!(
+        norm_name,
+        "windows"
+            | "microsoft"
+            | "commonfiles"
+            | "system32"
+            | "syswow64"
+            | "temp"
+            | "packages"
+            | "programs"
+            | "corewatch"
+            | "rustcorewatch"
+            | "windowsapps"
+            | "internetexplorer"
+            | "dotnet"
+            | "nvidiacorporation"
+            | "nvidia"
+            | "intel"
+            | "google"
+            | "adobe"
+            | "steam"
+            | "common"
+            | "cache"
+            | "logs"
+            | "default"
+            | "public"
+            | "applicationdata"
+            | "roaming"
+            | "local"
+            | "programdata"
+            | "programfiles"
+            | "programfilesx86"
+    )
+}
+
+fn capped_dir_size(path: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![path.to_path_buf()];
+    let mut visited = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > 4000 {
+                return total;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+fn is_strict_child_of_root<'a>(
+    candidate: &Path,
+    roots: &'a [(&'static str, PathBuf)],
+) -> Option<&'a str> {
+    let cand_str = candidate.to_string_lossy().to_ascii_lowercase();
+    for (label, root) in roots {
+        let mut root_str = root.to_string_lossy().to_ascii_lowercase();
+        if !root_str.ends_with('\\') {
+            root_str.push('\\');
+        }
+        if cand_str.starts_with(&root_str) && cand_str.len() > root_str.len() {
+            return Some(*label);
+        }
+    }
+    None
+}
+
+pub fn scan_leftover_folders(
+    app_name: &str,
+    publisher: &str,
+    install_location: &str,
+) -> Vec<LeftoverFolder> {
+    let norm_app = normalize_leftover_token(app_name);
+    if !is_safe_leftover_name(&norm_app) {
+        return Vec::new();
+    }
+    let norm_pub = normalize_leftover_token(publisher);
+    let roots = leftover_allowed_roots();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+
+    let mut push_if_valid = |label: &str, dir: PathBuf| {
+        if !dir.is_dir() {
+            return;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&dir) else {
+            return;
+        };
+        if meta.file_type().is_symlink() {
+            return;
+        }
+        let Some(leaf) = dir.file_name().and_then(|s| s.to_str()) else {
+            return;
+        };
+        if !is_safe_leftover_name(&normalize_leftover_token(leaf)) {
+            return;
+        }
+        let key = dir.to_string_lossy().to_ascii_lowercase();
+        if seen.insert(key) {
+            let size_bytes = capped_dir_size(&dir);
+            out.push(LeftoverFolder {
+                path: dir.to_string_lossy().into_owned(),
+                size_bytes,
+                root_label: label.to_owned(),
+            });
+        }
+    };
+
+    let loc_trimmed = install_location.trim().trim_matches('"');
+    if !loc_trimmed.is_empty() {
+        let loc_path = PathBuf::from(loc_trimmed);
+        if let Some(label) = is_strict_child_of_root(&loc_path, &roots) {
+            push_if_valid(label, loc_path);
+        }
+    }
+
+    for (label, root) in &roots {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let dir_name = entry.file_name().to_string_lossy().into_owned();
+            let norm_dir = normalize_leftover_token(&dir_name);
+            if norm_dir == norm_app {
+                push_if_valid(label, path);
+                continue;
+            }
+            if norm_pub.len() >= 3
+                && is_safe_leftover_name(&norm_pub)
+                && (norm_dir == norm_pub || norm_pub.starts_with(&norm_dir))
+                && let Ok(sub_entries) = std::fs::read_dir(&path)
+            {
+                for sub in sub_entries.flatten() {
+                    let sub_path = sub.path();
+                    if !sub_path.is_dir() {
+                        continue;
+                    }
+                    let sub_name = sub.file_name().to_string_lossy().into_owned();
+                    if normalize_leftover_token(&sub_name) == norm_app {
+                        push_if_valid(label, sub_path);
+                    }
+                }
+            }
+        }
+    }
+
+    out.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
+    out
+}
+
+pub fn recycle_leftover_folders(paths: &[String]) -> Result<String, String> {
+    if paths.is_empty() {
+        return Err("Select at least one leftover folder to move to the Recycle Bin.".into());
+    }
+    let roots = leftover_allowed_roots();
+    let mut recycled = 0usize;
+    let mut errors = Vec::new();
+    for raw in paths {
+        let path = Path::new(raw.trim());
+        if is_strict_child_of_root(path, &roots).is_none() {
+            errors.push(format!(
+                "Refused '{}': outside allowed AppData/ProgramData/Program Files roots.",
+                path.display()
+            ));
+            continue;
+        }
+        let leaf_ok = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|n| is_safe_leftover_name(&normalize_leftover_token(n)));
+        if !leaf_ok {
+            errors.push(format!(
+                "Refused '{}': protected or generic folder name.",
+                path.display()
+            ));
+            continue;
+        }
+        match crate::dashboard_actions::recycle_path(path) {
+            Ok(()) => recycled += 1,
+            Err(e) => errors.push(format!("{}: {e}", path.display())),
+        }
+    }
+    if recycled == 0 && !errors.is_empty() {
+        return Err(errors.join(" | "));
+    }
+    if errors.is_empty() {
+        Ok(format!(
+            "Moved {recycled} leftover folder(s) to the Windows Recycle Bin."
+        ))
+    } else {
+        Ok(format!(
+            "Moved {recycled} folder(s) to Recycle Bin; {} skipped/failed: {}",
+            errors.len(),
+            errors.join(" | ")
+        ))
+    }
+}
+
 fn split_windows_command(raw: &str) -> Option<(String, Vec<String>)> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -981,5 +1287,18 @@ mod tests {
         let (_, path, key) = parse_stale_uninstall_key("Current User|MyOldApp").unwrap();
         assert!(path.ends_with("Uninstall"));
         assert_eq!(key, "MyOldApp");
+    }
+
+    #[test]
+    fn leftover_scanner_normalizes_and_guards_generic_names() {
+        assert_eq!(
+            normalize_leftover_token("Adobe Creative Cloud (64-bit) v6.9.1.13"),
+            "adobecreativecloud"
+        );
+        assert!(is_safe_leftover_name("adobecreativecloud"));
+        assert!(!is_safe_leftover_name("app"));
+        assert!(!is_safe_leftover_name("windows"));
+        assert!(!is_safe_leftover_name("microsoft"));
+        assert!(!is_safe_leftover_name("adobe"));
     }
 }

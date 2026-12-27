@@ -7,7 +7,7 @@ use std::{
     collections::HashMap,
     mem,
     net::{Ipv4Addr, Ipv6Addr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     ptr,
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
@@ -36,12 +36,20 @@ pub struct ProcessTelemetry {
     total_handles: u32,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessRule {
+    pub priority: Option<String>,
+    pub affinity: Option<String>,
+}
+
 #[derive(Serialize)]
 pub struct Snapshot {
     processes: Vec<Process>,
     services: Vec<ServiceRow>,
     sockets: Vec<Socket>,
     telemetry: ProcessTelemetry,
+    rules: HashMap<String, ProcessRule>,
     elevated: bool,
     errors: Vec<String>,
 }
@@ -53,6 +61,8 @@ struct Process {
     name: String,
     status: String,
     priority: &'static str,
+    affinity: String,
+    has_rule: bool,
     cpu: f32,
     ram: u64,
     handles: Option<u32>,
@@ -306,7 +316,8 @@ fn cached_wmi_counts() -> HashMap<u32, Counts> {
     fresh
 }
 
-pub fn snapshot(gpu_pct: Option<f32>) -> Snapshot {
+pub fn snapshot(gpu_pct: Option<f32>, rules_dir: Option<&Path>) -> Snapshot {
+    let rules = load_rules(rules_dir);
     let mut system = System::new();
     system.refresh_cpu_usage();
     system.refresh_memory();
@@ -347,7 +358,25 @@ pub fn snapshot(gpu_pct: Option<f32>) -> Snapshot {
             seen_pids.insert(pid);
             let name = process.name().to_string_lossy().into_owned();
             let info = counts.get(&pid);
-            let (token, priority) = inspect_process_win32(process);
+            let (token, mut priority, mut affinity) = inspect_process_win32(process);
+            let rule_key = name.to_ascii_lowercase();
+            let matched_rule = rules.get(&rule_key);
+            let has_rule = matched_rule.is_some();
+            if let (Some(tok), Some(rule)) = (token.as_deref(), matched_rule) {
+                if let Some(ref p_lvl) = rule.priority
+                    && let Ok(desired_class) = parse_priority_class(p_lvl)
+                    && priority != priority_class_label(desired_class)
+                    && set_priority(pid, tok, p_lvl).is_ok()
+                {
+                    priority = priority_class_label(desired_class);
+                }
+                if let Some(ref a_preset) = rule.affinity
+                    && set_affinity(pid, tok, a_preset).is_ok()
+                    && let Ok(m) = affinity_preset_mask(a_preset, cpus as usize)
+                {
+                    affinity = format_affinity_mask(m);
+                }
+            }
             let disk = process.disk_usage();
             let handles = info.map(|row| row.handle_count);
             let threads = info.map(|row| row.thread_count);
@@ -385,6 +414,8 @@ pub fn snapshot(gpu_pct: Option<f32>) -> Snapshot {
                 name,
                 status: format!("{:?}", process.status()),
                 priority,
+                affinity,
+                has_rule,
                 cpu: (process.cpu_usage() / cpus).clamp(0.0, 100.0),
                 ram: process.memory(),
                 path,
@@ -415,6 +446,8 @@ pub fn snapshot(gpu_pct: Option<f32>) -> Snapshot {
             name: name.to_owned(),
             status: "Run".into(),
             priority: "—",
+            affinity: "—".into(),
+            has_rule: false,
             cpu: 0.0,
             ram: info.working_set_size.unwrap_or(0),
             handles: Some(info.handle_count),
@@ -464,6 +497,7 @@ pub fn snapshot(gpu_pct: Option<f32>) -> Snapshot {
         services,
         sockets,
         telemetry,
+        rules,
         elevated: native::elevated(),
         errors,
     }
@@ -518,14 +552,77 @@ fn parse_priority_class(level: &str) -> Result<u32, String> {
     }
 }
 
-fn inspect_process_win32(process: &sysinfo::Process) -> (Option<String>, &'static str) {
+fn format_affinity_mask(mask: usize) -> String {
+    if mask == 0 {
+        return "—".into();
+    }
+    let bits = usize::BITS as usize;
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    while i < bits {
+        if (mask & (1usize << i)) != 0 {
+            let start = i;
+            while i + 1 < bits && (mask & (1usize << (i + 1))) != 0 {
+                i += 1;
+            }
+            if start == i {
+                ranges.push(start.to_string());
+            } else {
+                ranges.push(format!("{start}-{i}"));
+            }
+        }
+        i += 1;
+    }
+    if ranges.is_empty() {
+        "—".into()
+    } else {
+        ranges.join(",")
+    }
+}
+
+fn affinity_preset_mask(preset: &str, logical_cores: usize) -> Result<usize, String> {
+    let n = logical_cores.clamp(1, usize::BITS as usize - 1);
+    let all_mask = (1usize << n) - 1;
+    match preset.trim().to_ascii_lowercase().as_str() {
+        "all" => Ok(all_mask),
+        "first_half" => {
+            let half = (n / 2).max(1);
+            Ok((1usize << half) - 1)
+        }
+        "second_half" => {
+            if n < 2 {
+                return Ok(1);
+            }
+            let half = n / 2;
+            Ok(all_mask & !((1usize << half) - 1))
+        }
+        "even" => {
+            let mut m = 0usize;
+            for i in (0..n).step_by(2) {
+                m |= 1usize << i;
+            }
+            Ok(m.max(1))
+        }
+        other => Err(format!("Unsupported CPU affinity preset '{other}'.")),
+    }
+}
+
+fn inspect_process_win32(process: &sysinfo::Process) -> (Option<String>, &'static str, String) {
     let pid = process.pid().as_u32();
     let name = process.name().to_string_lossy();
     let Ok(handle) = ProcessHandle::open(pid, PROCESS_QUERY_LIMITED_INFORMATION) else {
-        return (None, "—");
+        return (None, "—", "—".into());
     };
     let class = unsafe { GetPriorityClass(handle.0) };
     let priority = priority_class_label(class);
+    let mut proc_mask = 0usize;
+    let mut sys_mask = 0usize;
+    let affinity =
+        if unsafe { GetProcessAffinityMask(handle.0, &mut proc_mask, &mut sys_mask) } != 0 {
+            format_affinity_mask(proc_mask)
+        } else {
+            "—".into()
+        };
     let token = if protected(pid, &name) {
         None
     } else {
@@ -536,7 +633,7 @@ fn inspect_process_win32(process: &sysinfo::Process) -> (Option<String>, &'stati
             })
             .map(|value| value.to_string())
     };
-    (token, priority)
+    (token, priority, affinity)
 }
 
 pub(crate) fn process_token(process: &sysinfo::Process) -> Option<String> {
@@ -667,6 +764,93 @@ pub fn set_priority(pid: u32, token: &str, level: &str) -> Result<(), String> {
     if unsafe { SetPriorityClass(handle.0, class) } == 0 {
         return Err(std::io::Error::last_os_error().to_string());
     }
+    Ok(())
+}
+
+pub fn set_affinity(pid: u32, token: &str, preset: &str) -> Result<(), String> {
+    let logical_cores = std::thread::available_parallelism().map_or(1, |c| c.get());
+    let desired = affinity_preset_mask(preset, logical_cores)?;
+    let handle = ProcessHandle::open(
+        pid,
+        PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION,
+    )?;
+    if !identity(&handle).is_some_and(|creation| token.parse::<u64>() == Ok(creation)) {
+        return Err(
+            "That process has exited or the PID has been reused. Refresh the snapshot.".into(),
+        );
+    }
+    let (mut critical, mut size) = (0, 32768);
+    let mut path = vec![0u16; size as usize];
+    if unsafe { IsProcessCritical(handle.0, &mut critical) } == 0
+        || critical != 0
+        || unsafe { QueryFullProcessImageNameW(handle.0, 0, path.as_mut_ptr(), &mut size) } == 0
+    {
+        return Err("Windows protects this process or its identity could not be verified.".into());
+    }
+    let path = String::from_utf16_lossy(&path[..size as usize]);
+    if protected(pid, path.rsplit('\\').next().unwrap_or(&path)) {
+        return Err("This Windows, CoreWatch, or anti-cheat process is protected.".into());
+    }
+    let mut proc_mask = 0usize;
+    let mut sys_mask = 0usize;
+    if unsafe { GetProcessAffinityMask(handle.0, &mut proc_mask, &mut sys_mask) } == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let effective = desired & sys_mask;
+    if effective == 0 {
+        return Err("Selected affinity preset has no active cores in system mask.".into());
+    }
+    if unsafe { SetProcessAffinityMask(handle.0, effective) } == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(())
+}
+
+const PROCESS_RULES_FILE: &str = "process-rules.json";
+
+pub fn load_rules(dir: Option<&Path>) -> HashMap<String, ProcessRule> {
+    let Some(path) = dir.map(|d| d.join(PROCESS_RULES_FILE)) else {
+        return HashMap::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+pub fn save_rule(
+    dir: Option<&Path>,
+    exe_name: &str,
+    priority: Option<String>,
+    affinity: Option<String>,
+) -> Result<(), String> {
+    let clean_name = exe_name.trim().to_ascii_lowercase();
+    if clean_name.is_empty() {
+        return Err("Process name is required for a persistent rule.".into());
+    }
+    if protected(9999, &clean_name) {
+        return Err("Refusing to create a persistent rule for a protected OS, CoreWatch, or anti-cheat process.".into());
+    }
+    if let Some(ref p) = priority {
+        parse_priority_class(p)?;
+    }
+    if let Some(ref a) = affinity {
+        affinity_preset_mask(a, 8)?;
+    }
+    let path = dir
+        .map(|d| d.join(PROCESS_RULES_FILE))
+        .ok_or("Preferences directory unavailable for saving process rules.")?;
+    let mut rules = load_rules(dir);
+    if priority.is_none() && affinity.is_none() {
+        rules.remove(&clean_name);
+    } else {
+        rules.insert(clean_name, ProcessRule { priority, affinity });
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let json = serde_json::to_string_pretty(&rules).map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| format!("Failed saving process rules: {e}"))?;
     Ok(())
 }
 
@@ -984,5 +1168,39 @@ mod tests {
         assert_eq!(parse_priority_class("high").unwrap(), HIGH_PRIORITY_CLASS);
         assert!(parse_priority_class("realtime").is_err());
         assert!(parse_priority_class("bogus").is_err());
+    }
+
+    #[test]
+    fn affinity_masks_and_persistent_rules_respect_protection() {
+        use super::{affinity_preset_mask, format_affinity_mask, load_rules, save_rule};
+
+        assert_eq!(format_affinity_mask(0b1111_1111), "0-7");
+        assert_eq!(format_affinity_mask(0b0101_0101), "0,2,4,6");
+        assert_eq!(format_affinity_mask(0), "—");
+
+        assert_eq!(affinity_preset_mask("all", 8).unwrap(), 0b1111_1111);
+        assert_eq!(affinity_preset_mask("first_half", 8).unwrap(), 0b0000_1111);
+        assert_eq!(affinity_preset_mask("second_half", 8).unwrap(), 0b1111_0000);
+        assert_eq!(affinity_preset_mask("even", 8).unwrap(), 0b0101_0101);
+        assert!(affinity_preset_mask("invalid", 8).is_err());
+
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(save_rule(Some(tmp.path()), "vgc.exe", Some("idle".into()), None).is_err());
+        assert!(save_rule(Some(tmp.path()), "lsass.exe", Some("idle".into()), None).is_err());
+
+        save_rule(
+            Some(tmp.path()),
+            "MyApp.exe",
+            Some("below_normal".into()),
+            Some("even".into()),
+        )
+        .unwrap();
+        let rules = load_rules(Some(tmp.path()));
+        let r = rules.get("myapp.exe").unwrap();
+        assert_eq!(r.priority.as_deref(), Some("below_normal"));
+        assert_eq!(r.affinity.as_deref(), Some("even"));
+
+        save_rule(Some(tmp.path()), "MyApp.exe", None, None).unwrap();
+        assert!(load_rules(Some(tmp.path())).is_empty());
     }
 }

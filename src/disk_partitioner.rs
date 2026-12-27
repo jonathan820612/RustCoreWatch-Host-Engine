@@ -40,6 +40,8 @@ pub struct DiskSegment {
     pub used_pct: Option<f64>,
     pub min_size_gb: Option<f64>,
     pub max_size_gb: Option<f64>,
+    pub aligned_4k: bool,
+    pub bitlocker_status: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -59,6 +61,9 @@ pub struct DiskEntry {
     pub health_status: String,
     pub operational_status: String,
     pub partition_count: usize,
+    pub temperature_c: Option<i32>,
+    pub is_virtual: bool,
+    pub vhd_path: Option<String>,
     pub segments: Vec<DiskSegment>,
 }
 
@@ -134,6 +139,41 @@ pub enum PartitionAction {
     SetOnline {
         disk: u32,
         online: bool,
+    },
+    SplitPartition {
+        disk: u32,
+        partition: u32,
+        new_size_mb: u64,
+        file_system: String,
+        label: String,
+        drive_letter: Option<String>,
+        #[serde(default)]
+        no_letter: bool,
+        #[serde(default)]
+        cluster_size: Option<u32>,
+    },
+    ValidateMbr2Gpt {
+        disk: u32,
+    },
+    ConvertMbr2Gpt {
+        disk: u32,
+        #[serde(default)]
+        confirm_token: Option<String>,
+    },
+    RepairVolume {
+        drive_letter: String,
+        #[serde(default)]
+        spot_fix: bool,
+    },
+    MountVhd {
+        path: String,
+    },
+    DetachVhd {
+        path: String,
+    },
+    CreateVhd {
+        path: String,
+        size_mb: u64,
     },
     OpenDiskMgmt,
 }
@@ -356,6 +396,8 @@ pub fn list_disks(rescan: bool, notice: String, notice_error: bool) -> DiskParti
     } else {
         HashMap::new()
     };
+    let bitlocker_by_letter = query_bitlocker_by_letter();
+    let temps_by_disk = query_disk_temperatures(storage.as_ref());
 
     type VolMeta = (String, String, u64, u64, String);
     let mut volumes_by_letter: HashMap<char, VolMeta> = HashMap::new();
@@ -410,7 +452,7 @@ pub fn list_disks(rescan: bool, notice: String, notice_error: bool) -> DiskParti
 
     let mut raw_disks = rows(
         storage.as_ref(),
-        "SELECT Number, FriendlyName, BusType, PartitionStyle, Size, AllocatedSize, IsOffline, IsReadOnly, IsSystem, IsBoot, HealthStatus FROM MSFT_Disk",
+        "SELECT Number, FriendlyName, BusType, PartitionStyle, Size, AllocatedSize, IsOffline, IsReadOnly, IsSystem, IsBoot, HealthStatus, Location FROM MSFT_Disk",
     );
     raw_disks.sort_by_key(|row| number(row, "Number").unwrap_or(u64::MAX));
 
@@ -462,6 +504,8 @@ pub fn list_disks(rescan: bool, notice: String, notice_error: bool) -> DiskParti
                     used_pct: None,
                     min_size_gb: None,
                     max_size_gb: None,
+                    aligned_4k: true,
+                    bitlocker_status: String::new(),
                 });
             }
         } else {
@@ -504,6 +548,10 @@ pub fn list_disks(rescan: bool, notice: String, notice_error: bool) -> DiskParti
                     .get(&(disk_num, p_num))
                     .map(|&(mn, mx)| (Some(mn), Some(mx)))
                     .unwrap_or((None, None));
+                let bitlocker_status = letter_char
+                    .and_then(|c| bitlocker_by_letter.get(&c))
+                    .cloned()
+                    .unwrap_or_default();
 
                 segments.push(DiskSegment {
                     kind: "partition",
@@ -530,6 +578,8 @@ pub fn list_disks(rescan: bool, notice: String, notice_error: bool) -> DiskParti
                     used_pct,
                     min_size_gb,
                     max_size_gb,
+                    aligned_4k: is_4k_aligned(offset),
+                    bitlocker_status,
                 });
                 let end = offset.saturating_add(size);
                 if end > cursor {
@@ -543,12 +593,25 @@ pub fn list_disks(rescan: bool, notice: String, notice_error: bool) -> DiskParti
         }
 
         let is_offline = flag(&row, "IsOffline");
+        let bus_type = bus_type_name(number(&row, "BusType")).to_owned();
+        let is_virtual = matches!(bus_type.as_str(), "File Backed" | "Virtual");
+        let vhd_path = if is_virtual {
+            text(&row, "Location")
+                .map(str::trim)
+                .filter(|p| {
+                    let lower = p.to_ascii_lowercase();
+                    lower.ends_with(".vhd") || lower.ends_with(".vhdx")
+                })
+                .map(str::to_owned)
+        } else {
+            None
+        };
         disks.push(DiskEntry {
             number: disk_num,
             friendly_name: text(&row, "FriendlyName")
                 .unwrap_or("Physical Disk")
                 .to_owned(),
-            bus_type: bus_type_name(number(&row, "BusType")).to_owned(),
+            bus_type,
             partition_style: part_style,
             size_bytes: disk_bytes,
             size_gb: disk_gb,
@@ -560,6 +623,9 @@ pub fn list_disks(rescan: bool, notice: String, notice_error: bool) -> DiskParti
             health_status: health_name(number(&row, "HealthStatus")).to_owned(),
             operational_status: if is_offline { "Offline" } else { "Online" }.to_owned(),
             partition_count: disk_parts.len(),
+            temperature_c: temps_by_disk.get(&disk_num).copied(),
+            is_virtual,
+            vhd_path,
             segments,
         });
     }
@@ -617,7 +683,89 @@ fn make_unalloc_segment(disk_number: u32, offset: u64, size: u64, disk_bytes: u6
         used_pct: None,
         min_size_gb: None,
         max_size_gb: None,
+        aligned_4k: true,
+        bitlocker_status: String::new(),
     }
+}
+
+fn is_4k_aligned(offset_bytes: u64) -> bool {
+    offset_bytes.is_multiple_of(4096)
+}
+
+fn bitlocker_status_label(protection: u64, conversion: u64, lock: u64) -> &'static str {
+    if lock == 1 {
+        "Locked"
+    } else if protection == 1 || conversion == 1 {
+        "Encrypted"
+    } else if conversion == 2 {
+        "Encrypting"
+    } else {
+        ""
+    }
+}
+
+fn query_bitlocker_by_letter() -> HashMap<char, String> {
+    let mut map = HashMap::new();
+    let Ok(wmi) =
+        WMIConnection::with_namespace_path(r"ROOT\CIMV2\Security\MicrosoftVolumeEncryption")
+    else {
+        return map;
+    };
+    for row in rows(
+        Some(&wmi),
+        "SELECT DriveLetter, ProtectionStatus, ConversionStatus, LockStatus FROM Win32_EncryptableVolume",
+    ) {
+        let Some(ch) = text(&row, "DriveLetter")
+            .and_then(|s| s.trim().chars().next())
+            .filter(|c| c.is_ascii_alphabetic())
+            .map(|c| c.to_ascii_uppercase())
+        else {
+            continue;
+        };
+        let label = bitlocker_status_label(
+            number(&row, "ProtectionStatus").unwrap_or(0),
+            number(&row, "ConversionStatus").unwrap_or(0),
+            number(&row, "LockStatus").unwrap_or(0),
+        );
+        if !label.is_empty() {
+            map.insert(ch, label.to_owned());
+        }
+    }
+    map
+}
+
+fn query_disk_temperatures(storage: Option<&WMIConnection>) -> HashMap<u32, i32> {
+    let mut map = HashMap::new();
+    for row in rows(
+        storage,
+        "SELECT DeviceId, Temperature FROM MSFT_StorageReliabilityCounter",
+    ) {
+        let Some(disk_num) = text(&row, "DeviceId").and_then(|s| s.trim().parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if let Some(temp) = number(&row, "Temperature").and_then(|n| i32::try_from(n).ok())
+            && (1..=120).contains(&temp)
+        {
+            map.insert(disk_num, temp);
+        }
+    }
+    map
+}
+
+fn validate_vhd_path(raw: &str) -> Result<String, String> {
+    let clean = raw.trim().trim_matches('"');
+    if clean.is_empty()
+        || clean.contains(['"', '\'', '\r', '\n', '\0'])
+        || !std::path::Path::new(clean).is_absolute()
+    {
+        return Err("Provide a valid absolute .vhd or .vhdx file path.".into());
+    }
+    let lower = clean.to_ascii_lowercase();
+    if !lower.ends_with(".vhd") && !lower.ends_with(".vhdx") {
+        return Err("Virtual disk path must end with .vhd or .vhdx.".into());
+    }
+    Ok(clean.to_owned())
 }
 
 fn sanitize_label(raw: &str) -> String {
@@ -971,6 +1119,196 @@ pub fn execute_action(action: PartitionAction) -> Result<DiskPartitionerState, S
                 if online { "Online" } else { "Offline" }
             )
         }
+        PartitionAction::SplitPartition {
+            disk,
+            partition,
+            new_size_mb,
+            file_system,
+            label,
+            drive_letter,
+            no_letter,
+            cluster_size,
+        } => {
+            let seg = find_part(disk, partition)?;
+            if seg.is_protected || is_non_resizable_type(&seg.part_type) {
+                return Err(
+                    "Refused: System, Boot, C:, EFI, Reserved, and Recovery partitions cannot be split."
+                        .into(),
+                );
+            }
+            if let Some(reason) = partition_runtime_block_reason(&seg.drive_letter) {
+                return Err(reason.into());
+            }
+            if new_size_mb < 64 {
+                return Err("New split partition size must be at least 64 MB.".into());
+            }
+            let cur_mb = seg.size_bytes / (1024 * 1024);
+            if new_size_mb + 64 > cur_mb {
+                return Err("Not enough space in the source partition to split that size.".into());
+            }
+            let shrink_target_mb = cur_mb - new_size_mb;
+            let fs = validate_fs(&file_system)?;
+            let cluster = validate_cluster(cluster_size)?;
+            let clean_label = sanitize_label(&label);
+            let letter = validate_letter(drive_letter.as_deref())?;
+            let letter_arg = if no_letter {
+                String::new()
+            } else {
+                match letter {
+                    Some(ch) => format!("-DriveLetter '{ch}'"),
+                    None => "-AssignDriveLetter".into(),
+                }
+            };
+            let label_arg = if clean_label.is_empty() {
+                String::new()
+            } else {
+                format!(" -NewFileSystemLabel '{clean_label}'")
+            };
+            let cluster_arg = cluster
+                .map(|c| format!(" -AllocationUnitSize {c}"))
+                .unwrap_or_default();
+            run_powershell(&format!(
+                "$s = Get-PartitionSupportedSize -DiskNumber {disk} -PartitionNumber {partition} -ErrorAction Stop; $target = ({shrink_target_mb} * 1MB); if ($target -lt $s.SizeMin) {{ throw \"Cannot shrink below minimum supported size ($([math]::Ceiling($s.SizeMin / 1MB)) MB).\" }}; Resize-Partition -DiskNumber {disk} -PartitionNumber {partition} -Size $target -ErrorAction Stop; $np = New-Partition -DiskNumber {disk} -Size ({new_size_mb} * 1MB) {letter_arg} -ErrorAction Stop; Format-Volume -Partition $np -FileSystem {fs}{label_arg}{cluster_arg} -Confirm:$false -Force -ErrorAction Stop | Out-Null"
+            ))?;
+            format!("Split {new_size_mb} MB ({fs}) off Disk {disk} Partition {partition}.")
+        }
+        PartitionAction::ValidateMbr2Gpt { disk } => {
+            let entry = find_disk(disk)?;
+            if entry.partition_style != "MBR" {
+                return Err(format!(
+                    "Disk {disk} is already {} (MBR2GPT only applies to MBR disks).",
+                    entry.partition_style
+                ));
+            }
+            let mbr2gpt = crate::network::system_directory()?.join("mbr2gpt.exe");
+            let out = Command::new(mbr2gpt)
+                .args(["/validate", &format!("/disk:{disk}"), "/allowFullOS"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Failed invoking mbr2gpt.exe: {e}"))?;
+            let msg = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+            .trim()
+            .to_owned();
+            if out.status.success() {
+                format!(
+                    "MBR → GPT validation PASSED for Disk {disk}. Ready for lossless conversion."
+                )
+            } else {
+                return Err(format!(
+                    "MBR → GPT validation failed for Disk {disk}: {msg}"
+                ));
+            }
+        }
+        PartitionAction::ConvertMbr2Gpt {
+            disk,
+            confirm_token,
+        } => {
+            let entry = find_disk(disk)?;
+            if entry.partition_style != "MBR" {
+                return Err(format!("Disk {disk} is already {}.", entry.partition_style));
+            }
+            let expected = format!("CONVERT DISK {disk}");
+            if confirm_token
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(|t| !t.eq_ignore_ascii_case(&expected))
+            {
+                return Err(format!(
+                    "Safety verification failed: type '{expected}' to convert Disk {disk} to GPT."
+                ));
+            }
+            let mbr2gpt = crate::network::system_directory()?.join("mbr2gpt.exe");
+            let out = Command::new(mbr2gpt)
+                .args(["/convert", &format!("/disk:{disk}"), "/allowFullOS"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Failed invoking mbr2gpt.exe: {e}"))?;
+            if !out.status.success() {
+                let msg = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                return Err(format!("MBR → GPT conversion failed: {}", msg.trim()));
+            }
+            format!(
+                "Converted Disk {disk} from MBR to GPT. Switch firmware to UEFI before rebooting if OS disk."
+            )
+        }
+        PartitionAction::RepairVolume {
+            drive_letter,
+            spot_fix,
+        } => {
+            let ch = drive_letter
+                .trim()
+                .chars()
+                .next()
+                .filter(|c| c.is_ascii_alphabetic())
+                .map(|c| c.to_ascii_uppercase())
+                .ok_or("A valid drive letter is required for Repair-Volume.")?;
+            let mode = if spot_fix { "-SpotFix" } else { "-Scan" };
+            let out = run_powershell(&format!(
+                "Repair-Volume -DriveLetter '{ch}' {mode} -ErrorAction Stop | Out-String"
+            ))?;
+            let clean = out.trim();
+            if clean.is_empty() {
+                format!("Repair-Volume {mode} completed on {ch}:.")
+            } else {
+                format!("Volume {ch}: ({mode}): {clean}")
+            }
+        }
+        PartitionAction::MountVhd { path } => {
+            let clean = validate_vhd_path(&path)?;
+            let escaped = clean.replace('\'', "''");
+            run_powershell(&format!(
+                "Mount-DiskImage -ImagePath '{escaped}' -ErrorAction Stop | Out-Null"
+            ))?;
+            format!("Mounted virtual disk '{clean}'.")
+        }
+        PartitionAction::DetachVhd { path } => {
+            let clean = validate_vhd_path(&path)?;
+            let escaped = clean.replace('\'', "''");
+            run_powershell(&format!(
+                "Dismount-DiskImage -ImagePath '{escaped}' -ErrorAction Stop | Out-Null"
+            ))?;
+            format!("Detached virtual disk '{clean}'.")
+        }
+        PartitionAction::CreateVhd { path, size_mb } => {
+            let clean = validate_vhd_path(&path)?;
+            if !(64..=2_097_152).contains(&size_mb) {
+                return Err(
+                    "Virtual disk size must be between 64 MB and 2,097,152 MB (2 TB).".into(),
+                );
+            }
+            if std::path::Path::new(&clean).exists() {
+                return Err("A file already exists at that .vhdx path.".into());
+            }
+            let script_path =
+                std::env::temp_dir().join(format!("corewatch-dp-vhd-{}.txt", std::process::id()));
+            let script = format!(
+                "create vdisk file=\"{clean}\" maximum={size_mb} type=expandable\r\nselect vdisk file=\"{clean}\"\r\nattach vdisk\r\n"
+            );
+            std::fs::write(&script_path, script)
+                .map_err(|e| format!("Failed writing diskpart script: {e}"))?;
+            let dp_exe = crate::network::system_directory()?.join("diskpart.exe");
+            let out = Command::new(dp_exe)
+                .args(["/s", &script_path.to_string_lossy()])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+            let _ = std::fs::remove_file(&script_path);
+            let out = out.map_err(|e| format!("Failed invoking diskpart.exe: {e}"))?;
+            if !out.status.success() {
+                return Err(format!(
+                    "Failed creating virtual disk: {}",
+                    String::from_utf8_lossy(&out.stdout).trim()
+                ));
+            }
+            format!("Created and attached virtual disk '{clean}' ({size_mb} MB).")
+        }
         PartitionAction::OpenDiskMgmt | PartitionAction::SetLabel { .. } => unreachable!(),
     };
 
@@ -1018,5 +1356,23 @@ mod tests {
                 .is_ok()
         );
         assert!(verify_partition_confirm_token("DELETE", 1, 2, "D", None).is_err());
+    }
+
+    #[test]
+    fn checks_4k_alignment_and_validates_vhd_paths() {
+        assert!(is_4k_aligned(1_048_576));
+        assert!(is_4k_aligned(4096));
+        assert!(!is_4k_aligned(4097));
+
+        assert_eq!(bitlocker_status_label(1, 1, 0), "Encrypted");
+        assert_eq!(bitlocker_status_label(0, 1, 1), "Locked");
+        assert_eq!(bitlocker_status_label(0, 2, 0), "Encrypting");
+        assert_eq!(bitlocker_status_label(0, 0, 0), "");
+
+        assert!(validate_vhd_path(r"D:\VMs\Scratch.vhdx").is_ok());
+        assert!(validate_vhd_path(r"D:\VMs\Legacy.vhd").is_ok());
+        assert!(validate_vhd_path(r"relative\disk.vhdx").is_err());
+        assert!(validate_vhd_path(r"D:\VMs\bad.iso").is_err());
+        assert!(validate_vhd_path(r#"D:\VMs\bad"quote.vhdx"#).is_err());
     }
 }

@@ -8,10 +8,15 @@ function createDiskPartitioner(invoke) {
     const inspectorEl = byId("dpInspector");
     const statusEl = byId("dpStatusText");
     const adminBanner = byId("dpAdminBanner");
+    const queueBar = byId("dpQueueBar");
+    const extraBar = byId("dpExtraBar");
+    const queueModeBtn = byId("dpQueueModeBtn");
     let state = null;
     let selectedDisk = null;
     let selectedSegmentKey = null;
     const collapsedDisks = new Set();
+    let queueMode = localStorage.getItem("cw.dp.queueMode") === "true";
+    const pendingQueue = [];
     let busy = false;
     let scanning = false;
     let opening = false;
@@ -34,11 +39,12 @@ function createDiskPartitioner(invoke) {
         }
         if (message) statusEl.textContent = message;
         if (!next) {
-            for (const id of ["dpCloseBtn", "dpRescanBtn", "dpDiskMgmtBtn"]) {
+            for (const id of ["dpCloseBtn", "dpRescanBtn", "dpDiskMgmtBtn", "dpQueueModeBtn", "dpVhdBtn", "dpBackupBtn", "dpCompareBtn"]) {
                 const btn = byId(id);
                 if (btn) btn.disabled = false;
             }
             if (state) renderInspector();
+            renderQueueBar();
         }
     }
 
@@ -69,8 +75,111 @@ function createDiskPartitioner(invoke) {
         }
     }
 
+    function describeAction(action) {
+        switch (action.kind) {
+            case "initialize": return `Initialize Disk ${action.disk} as ${action.style}`;
+            case "create_partition": return `Create ${action.file_system} partition on Disk ${action.disk}${action.size_mb ? ` (${action.size_mb} MB)` : " (Max)"}`;
+            case "format_partition": return `Format Disk ${action.disk} Part ${action.partition} (${action.file_system})`;
+            case "resize_partition": return `Resize Disk ${action.disk} Part ${action.partition} → ${action.size_mb} MB`;
+            case "split_partition": return `Split ${action.new_size_mb} MB (${action.file_system}) off Disk ${action.disk} Part ${action.partition}`;
+            case "set_letter": return `${action.drive_letter ? `Assign ${action.drive_letter}:` : "Remove letter"} on Disk ${action.disk} Part ${action.partition}`;
+            case "set_label": return `Set label '${action.label}' on Disk ${action.disk} Part ${action.partition}`;
+            case "delete_partition": return `Delete Disk ${action.disk} Part ${action.partition}`;
+            case "clear_disk": return `Clear all partitions on Disk ${action.disk}`;
+            case "set_online": return `Set Disk ${action.disk} ${action.online ? "Online" : "Offline"}`;
+            default: return action.kind;
+        }
+    }
+
+    const READ_ONLY_KINDS = new Set(["open_disk_mgmt", "validate_mbr2_gpt", "repair_volume", "mount_vhd", "detach_vhd", "create_vhd", "convert_mbr2_gpt"]);
+
+    function renderQueueBar() {
+        if (queueModeBtn) {
+            queueModeBtn.classList.toggle("active", queueMode);
+            queueModeBtn.setAttribute("aria-pressed", String(queueMode));
+            queueModeBtn.textContent = queueMode
+                ? `📋 Queue: ON${pendingQueue.length ? ` (${pendingQueue.length})` : ""}`
+                : "📋 Queue: OFF";
+        }
+        if (!queueBar) return;
+        if (!pendingQueue.length && !queueMode) {
+            queueBar.hidden = true;
+            queueBar.replaceChildren();
+            return;
+        }
+        queueBar.hidden = false;
+        queueBar.replaceChildren();
+        const head = element("div", "dp-action-title");
+        head.textContent = pendingQueue.length
+            ? `Pending Operations Queue (${pendingQueue.length})`
+            : "Queue Mode Active — operations you perform will be staged here before applying.";
+        queueBar.append(head);
+        if (pendingQueue.length) {
+            const list = document.createElement("div");
+            list.style.display = "flex";
+            list.style.flexDirection = "column";
+            list.style.gap = "3px";
+            list.style.margin = "4px 0 6px";
+            pendingQueue.forEach((item, idx) => {
+                const row = element("div", "dashboard-hint");
+                row.textContent = `${idx + 1}. ${item.label}`;
+                list.append(row);
+            });
+            const acts = element("div", "panel-actions");
+            const undoBtn = actionButton("↩ Undo", () => {
+                pendingQueue.pop();
+                renderQueueBar();
+            });
+            const discardBtn = actionButton("✕ Discard All", () => {
+                pendingQueue.length = 0;
+                renderQueueBar();
+            });
+            const applyBtn = actionButton(`▶ Apply All (${pendingQueue.length})`, async () => {
+                if (busy || !pendingQueue.length) return;
+                const summary = pendingQueue.map((x, i) => `${i + 1}. ${x.label}`).join("\n");
+                if (!(await confirmDashboardAction(
+                    `Apply ${pendingQueue.length} Queued Operation(s)?`,
+                    `Execute the following storage changes in order:\n\n${summary}`,
+                    `Apply ${pendingQueue.length} Change(s)`
+                ))) return;
+                setBusy(true, `Applying ${pendingQueue.length} queued operation(s)…`);
+                let applied = 0;
+                try {
+                    while (pendingQueue.length) {
+                        const next = pendingQueue[0];
+                        statusEl.textContent = `Executing (${applied + 1}): ${next.label}…`;
+                        state = await invoke("dp_action", { action: next.action });
+                        pendingQueue.shift();
+                        applied++;
+                    }
+                    render();
+                    statusEl.textContent = `Applied ${applied} queued operation(s).` + stampText();
+                    window.showToast?.(`Applied ${applied} storage operation(s)`, "ok");
+                } catch (err) {
+                    render();
+                    statusEl.textContent = `Queue stopped after ${applied} operation(s): ${String(err)}`;
+                    window.showToast?.(String(err), "crit", 4500);
+                } finally {
+                    setBusy(false);
+                }
+            });
+            applyBtn.className = "console-clear-btn btn-accent-action";
+            applyBtn.disabled = !state?.isAdmin;
+            acts.append(undoBtn, discardBtn, applyBtn);
+            queueBar.append(list, acts);
+        }
+    }
+
     async function runAction(action, confirmTitle, confirmBody) {
         if (busy) return;
+        if (queueMode && !READ_ONLY_KINDS.has(action.kind)) {
+            const label = describeAction(action);
+            pendingQueue.push({ label, action });
+            renderQueueBar();
+            statusEl.textContent = `Queued: ${label} (${pendingQueue.length} pending). Click 'Apply All' to commit.`;
+            window.showToast?.(`Queued: ${label}`, "info", 1800);
+            return;
+        }
         if (confirmTitle && !(await confirmDashboardAction(confirmTitle, confirmBody, "Confirm"))) return;
         setBusy(true, "Executing Windows storage operation…");
         try {
@@ -127,6 +236,12 @@ function createDiskPartitioner(invoke) {
                 element("span", "diag-pill " + (disk.isSystemDisk ? "diag-warn" : "diag-neutral"), disk.isSystemDisk ? "System/Boot" : disk.busType),
                 element("span", "diag-pill " + (disk.isOffline ? "diag-crit" : "diag-ok"), disk.operationalStatus)
             );
+            if (disk.temperatureC != null) {
+                title.append(element("span", "diag-pill " + (disk.temperatureC >= 60 ? "diag-crit" : disk.temperatureC >= 50 ? "diag-warn" : "diag-neutral"), `🌡️ ${disk.temperatureC}°C`));
+            }
+            if (disk.isVirtual) {
+                title.append(element("span", "diag-pill diag-ok", "VHDX"));
+            }
             const meta = element("div", "dp-disk-meta",
                 `${disk.partitionStyle} · ${disk.sizeGb} GB (${disk.unallocatedGb} GB unallocated) · ${disk.healthStatus}`);
             head.append(title, meta);
@@ -154,9 +269,9 @@ function createDiskPartitioner(invoke) {
                         : `${seg.driveLetter ? seg.driveLetter + ": " : ""}${seg.label || seg.partType}`;
                     const subText = seg.kind === "unallocated"
                         ? `${seg.sizeGb} GB`
-                        : `${seg.sizeGb} GB${seg.fileSystem ? " · " + seg.fileSystem : ""}${seg.usedPct != null ? ` (${Math.round(seg.usedPct)}%)` : ""}${seg.isProtected ? " 🔒" : ""}`;
+                        : `${seg.sizeGb} GB${seg.fileSystem ? " · " + seg.fileSystem : ""}${seg.usedPct != null ? ` (${Math.round(seg.usedPct)}%)` : ""}${seg.bitlockerStatus ? " 🔒BL" : ""}${!seg.aligned4k ? " ⚠4K" : ""}${seg.isProtected ? " 🔒" : ""}`;
                     segBtn.append(element("span", "dp-seg-top", topText), element("span", "dp-seg-sub", subText));
-                    segBtn.title = `${topText} (${subText})${seg.freeGb != null ? ` · ${seg.freeGb} GB free` : ""}`;
+                    segBtn.title = `${topText} (${subText})${seg.freeGb != null ? ` · ${seg.freeGb} GB free` : ""}${seg.bitlockerStatus ? ` · BitLocker: ${seg.bitlockerStatus}` : ""}`;
                     segBtn.addEventListener("click", (ev) => {
                         ev.stopPropagation();
                         selectedDisk = disk.number;
@@ -204,16 +319,52 @@ function createDiskPartitioner(invoke) {
                 blk.append(row);
                 card.append(blk);
             }
-            if (!disk.isSystemDisk) {
+            if (!disk.isSystemDisk || disk.vhdPath) {
                 const stateBlk = element("div", "dp-action-block");
                 stateBlk.append(element("div", "dp-action-title", "Disk Controls"));
                 const sRow = element("div", "panel-actions");
-                const onlineBtn = actionButton(disk.isOffline ? "Bring Online" : "Set Offline", () =>
-                    runAction({ kind: "set_online", disk: disk.number, online: disk.isOffline }, `${disk.isOffline ? "Bring Disk Online" : "Take Disk Offline"}?`, `Change operational state of Disk ${disk.number}?`));
-                onlineBtn.disabled = !state.isAdmin;
-                sRow.append(onlineBtn);
+                if (!disk.isSystemDisk) {
+                    const onlineBtn = actionButton(disk.isOffline ? "Bring Online" : "Set Offline", () =>
+                        runAction({ kind: "set_online", disk: disk.number, online: disk.isOffline }, `${disk.isOffline ? "Bring Disk Online" : "Take Disk Offline"}?`, `Change operational state of Disk ${disk.number}?`));
+                    onlineBtn.disabled = !state.isAdmin;
+                    sRow.append(onlineBtn);
+                }
+                if (disk.vhdPath) {
+                    const detachBtn = actionButton("⏏ Detach VHDX", () =>
+                        runAction({ kind: "detach_vhd", path: disk.vhdPath }, `Detach Virtual Disk?`, `Detach '${disk.vhdPath}' from Windows?`));
+                    detachBtn.disabled = !state.isAdmin;
+                    sRow.append(detachBtn);
+                }
                 stateBlk.append(sRow);
                 card.append(stateBlk);
+            }
+            if (disk.partitionStyle === "MBR") {
+                const mbrBlk = element("div", "dp-action-block");
+                mbrBlk.append(
+                    element("div", "dp-action-title", "Lossless MBR → GPT Conversion (UEFI / Secure Boot)"),
+                    element("p", "dashboard-hint", "Uses Windows mbr2gpt.exe without data loss. Run Validate first to verify partition count and EFI room.")
+                );
+                const mRow = element("div", "panel-actions");
+                const valBtn = actionButton("🔍 Validate (mbr2gpt)", () =>
+                    runAction({ kind: "validate_mbr2_gpt", disk: disk.number }));
+                valBtn.disabled = !state.isAdmin;
+                const convBtn = actionButton("🔄 Convert to GPT", async () => {
+                    const expected = `CONVERT DISK ${disk.number}`;
+                    const typed = await askDashboard(
+                        `Convert Disk ${disk.number} from MBR to GPT?`,
+                        `This converts Disk ${disk.number} (${disk.friendlyName}) to GPT for UEFI. If it is your OS disk, switch BIOS/UEFI to UEFI mode on next boot. Type "${expected}" to confirm:`,
+                        { label: `Type ${expected}`, value: "" },
+                        0,
+                        "Convert to GPT"
+                    );
+                    if (typeof typed !== "string") return;
+                    await runAction({ kind: "convert_mbr2_gpt", disk: disk.number, confirm_token: typed.trim() });
+                });
+                convBtn.className = "console-clear-btn btn-danger";
+                convBtn.disabled = !state.isAdmin;
+                mRow.append(valBtn, convBtn);
+                mbrBlk.append(mRow);
+                card.append(mbrBlk);
             }
             if (!disk.isSystemDisk && disk.partitionStyle !== "RAW") {
                 const danger = element("div", "dp-action-block dp-danger-block");
@@ -302,7 +453,7 @@ function createDiskPartitioner(invoke) {
         // Existing partition inspector
         card.append(
             element("div", "dp-action-title", `Disk ${disk.number} · Partition ${seg.partitionNumber} ${seg.driveLetter ? "(" + seg.driveLetter + ":)" : ""}`),
-            element("p", "dashboard-hint", `${seg.partType} · ${seg.sizeGb} GB${seg.fileSystem ? " · " + seg.fileSystem : ""}${seg.freeGb != null ? ` · ${seg.freeGb} GB free` : ""}${seg.isProtected ? " · 🔒 Protected OS Partition" : ""}`)
+            element("p", "dashboard-hint", `${seg.partType} · ${seg.sizeGb} GB${seg.fileSystem ? " · " + seg.fileSystem : ""}${seg.freeGb != null ? ` · ${seg.freeGb} GB free` : ""}${seg.aligned4k ? " · ✓ 4K Aligned" : " · ⚠ Misaligned (non-4K)"}${seg.bitlockerStatus ? ` · 🔒 BitLocker: ${seg.bitlockerStatus}` : ""}${seg.isProtected ? " · 🔒 Protected OS Partition" : ""}`)
         );
 
         // Label + Letter block (native Win32 SetVolumeLabelW!)
@@ -366,14 +517,30 @@ function createDiskPartitioner(invoke) {
             resizeInput.type = "number";
             resizeInput.className = "tab-search-input";
             resizeInput.value = String(curMb);
-            slider.addEventListener("input", () => { resizeInput.value = slider.value; });
+            const resizeReadout = element("div", "dashboard-hint", `Current: ${(curMb / 1024).toFixed(2)} GB`);
+            const updateReadout = (valMb) => {
+                const deltaMb = valMb - curMb;
+                const sign = deltaMb >= 0 ? "+" : "";
+                resizeReadout.textContent = `New: ${(valMb / 1024).toFixed(2)} GB (${sign}${(deltaMb / 1024).toFixed(2)} GB)`;
+            };
+            slider.addEventListener("input", () => {
+                resizeInput.value = slider.value;
+                updateReadout(Number(slider.value));
+            });
             resizeInput.addEventListener("input", () => {
                 const v = Number(resizeInput.value);
-                if (Number.isFinite(v)) slider.value = String(Math.min(maxMb, Math.max(minMb, v)));
+                if (Number.isFinite(v)) {
+                    slider.value = String(Math.min(maxMb, Math.max(minMb, v)));
+                    updateReadout(v);
+                }
             });
             const presets = element("div", "panel-actions");
             for (const [lbl, val] of [["Min", minMb], ["Half", Math.round((minMb + maxMb) / 2)], ["Max", maxMb]]) {
-                const b = actionButton(lbl, () => { resizeInput.value = String(val); slider.value = String(val); });
+                const b = actionButton(lbl, () => {
+                    resizeInput.value = String(val);
+                    slider.value = String(val);
+                    updateReadout(val);
+                });
                 b.className = "diagx-code-btn";
                 b.disabled = !state.isAdmin || maxMb <= minMb;
                 presets.append(b);
@@ -387,8 +554,72 @@ function createDiskPartitioner(invoke) {
             resizeBtn.disabled = !state.isAdmin;
             const rRow = element("div", "panel-actions");
             rRow.append(resizeInput, resizeBtn);
-            resizeBlk.append(slider, presets, rRow);
+            resizeBlk.append(slider, resizeReadout, presets, rRow);
             card.append(resizeBlk);
+
+            // 1-Click Split Partition Wizard
+            const maxSplitMb = curMb - minMb;
+            if (!seg.isProtected && maxSplitMb >= 256) {
+                const splitBlk = element("div", "dp-action-block");
+                splitBlk.append(element("div", "dp-action-title", `✂️ Split Partition (Up to ${maxSplitMb} MB)`));
+                const spSize = document.createElement("input");
+                spSize.type = "number";
+                spSize.className = "tab-search-input";
+                spSize.min = "64";
+                spSize.max = String(maxSplitMb);
+                spSize.value = String(Math.min(maxSplitMb, Math.max(256, Math.floor(maxSplitMb / 2))));
+                spSize.placeholder = "New Partition MB";
+                const spLabel = document.createElement("input");
+                spLabel.className = "tab-search-input";
+                spLabel.placeholder = "New Label (e.g. Games)";
+                spLabel.maxLength = 32;
+                const spFs = document.createElement("select");
+                spFs.className = "tab-sort-select";
+                for (const fs of ["NTFS", "exFAT", "FAT32"]) spFs.append(new Option(fs, fs));
+                const spLtr = document.createElement("select");
+                spLtr.className = "tab-sort-select";
+                spLtr.append(new Option("Auto Letter", ""), new Option("No Letter", "__none__"));
+                for (const l of state.availableLetters) spLtr.append(new Option(l + ":", l));
+                const spBtn = actionButton("✂️ Split Partition", () => {
+                    const mb = Math.floor(Number(spSize.value) || 0);
+                    const noLetter = spLtr.value === "__none__";
+                    return runAction({
+                        kind: "split_partition",
+                        disk: disk.number,
+                        partition: seg.partitionNumber,
+                        new_size_mb: mb,
+                        file_system: spFs.value,
+                        label: spLabel.value,
+                        drive_letter: noLetter ? null : (spLtr.value || null),
+                        no_letter: noLetter,
+                        cluster_size: null
+                    }, `Split Partition ${seg.partitionNumber}?`, `Shrink Partition ${seg.partitionNumber} by ${mb} MB and create a new ${spFs.value} volume?`);
+                });
+                spBtn.disabled = !state.isAdmin;
+                const spRow = element("div", "panel-actions");
+                spRow.append(spSize, spLabel, spFs, spLtr, spBtn);
+                splitBlk.append(spRow);
+                card.append(splitBlk);
+            }
+        }
+
+        if (seg.driveLetter) {
+            const healthBlk = element("div", "dp-action-block");
+            healthBlk.append(element("div", "dp-action-title", "Volume Health & Space Analysis"));
+            const hRow = element("div", "panel-actions");
+            const scanBtn = actionButton("🩺 Scan Volume", () =>
+                runAction({ kind: "repair_volume", drive_letter: seg.driveLetter, spot_fix: false }));
+            scanBtn.disabled = !state.isAdmin;
+            const fixBtn = actionButton("🔧 Spot-Fix Errors", () =>
+                runAction({ kind: "repair_volume", drive_letter: seg.driveLetter, spot_fix: true }, `Spot-Fix ${seg.driveLetter}:?`, `Run Repair-Volume -SpotFix on ${seg.driveLetter}:?`));
+            fixBtn.disabled = !state.isAdmin;
+            const mapBtn = actionButton("🗺️ Analyze in Disk Map", async () => {
+                await close();
+                byId("tabDiskMap")?.click();
+            });
+            hRow.append(scanBtn, fixBtn, mapBtn);
+            healthBlk.append(hRow);
+            card.append(healthBlk);
         }
 
         if (!seg.isProtected) {
@@ -606,6 +837,114 @@ function createDiskPartitioner(invoke) {
     byId("dpCloseBtn")?.addEventListener("click", close);
     byId("dpRescanBtn")?.addEventListener("click", () => loadDisks(true));
     byId("dpDiskMgmtBtn")?.addEventListener("click", () => runAction({ kind: "open_disk_mgmt" }));
+    queueModeBtn?.addEventListener("click", () => {
+        queueMode = !queueMode;
+        localStorage.setItem("cw.dp.queueMode", String(queueMode));
+        renderQueueBar();
+    });
+    byId("dpVhdBtn")?.addEventListener("click", () => {
+        if (!extraBar) return;
+        if (!extraBar.hidden && extraBar.dataset.mode === "vhd") {
+            extraBar.hidden = true;
+            extraBar.replaceChildren();
+            return;
+        }
+        extraBar.hidden = false;
+        extraBar.dataset.mode = "vhd";
+        extraBar.replaceChildren();
+        const head = element("div", "dp-action-title", "💿 Virtual Disk (.vhdx) — Create or Mount");
+        const pathIn = document.createElement("input");
+        pathIn.className = "tab-search-input";
+        pathIn.style.minWidth = "260px";
+        pathIn.placeholder = "Full path (e.g. D:\\VMs\\Scratch.vhdx)";
+        const sizeIn = document.createElement("input");
+        sizeIn.type = "number";
+        sizeIn.className = "tab-search-input";
+        sizeIn.style.width = "100px";
+        sizeIn.value = "4096";
+        sizeIn.placeholder = "MB";
+        const row = element("div", "panel-actions");
+        const mountBtn = actionButton("Mount .vhdx", () => runAction({ kind: "mount_vhd", path: pathIn.value }));
+        mountBtn.disabled = !state?.isAdmin;
+        const createBtn = actionButton("Create & Mount .vhdx", () =>
+            runAction({ kind: "create_vhd", path: pathIn.value, size_mb: Math.floor(Number(sizeIn.value) || 0) }));
+        createBtn.className = "console-clear-btn btn-accent-action";
+        createBtn.disabled = !state?.isAdmin;
+        const closeExtra = actionButton("✕", () => { extraBar.hidden = true; extraBar.replaceChildren(); });
+        row.append(pathIn, sizeIn, mountBtn, createBtn, closeExtra);
+        extraBar.append(head, row);
+    });
+    byId("dpBackupBtn")?.addEventListener("click", () => {
+        if (!state?.disks?.length) return;
+        const snap = {
+            schema: "corewatch-disk-layout-v1",
+            exportedAt: new Date().toISOString(),
+            disks: state.disks.map((d) => ({
+                number: d.number,
+                friendlyName: d.friendlyName,
+                partitionStyle: d.partitionStyle,
+                sizeBytes: d.sizeBytes,
+                segments: d.segments.filter((s) => s.kind === "partition").map((s) => ({
+                    partitionNumber: s.partitionNumber,
+                    offsetBytes: s.offsetBytes,
+                    sizeBytes: s.sizeBytes,
+                    driveLetter: s.driveLetter,
+                    label: s.label,
+                    fileSystem: s.fileSystem,
+                    partType: s.partType
+                }))
+            }))
+        };
+        const blob = new Blob([JSON.stringify(snap, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `corewatch-disk-layout-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        statusEl.textContent = `Exported partition layout snapshot (${a.download}).`;
+        window.showToast?.("Saved partition layout snapshot", "ok");
+    });
+    byId("dpCompareBtn")?.addEventListener("click", () => byId("dpCompareFile")?.click());
+    byId("dpCompareFile")?.addEventListener("change", async (ev) => {
+        const file = ev.target.files?.[0];
+        ev.target.value = "";
+        if (!file || !state?.disks || !extraBar) return;
+        try {
+            const saved = JSON.parse(await file.text());
+            const oldDisks = Array.isArray(saved?.disks) ? saved.disks : [];
+            const diffs = [];
+            for (const od of oldDisks) {
+                const cur = state.disks.find((d) => d.number === od.number);
+                if (!cur) { diffs.push(`- Disk ${od.number} (${od.friendlyName}) missing now`); continue; }
+                if (cur.partitionStyle !== od.partitionStyle) diffs.push(`~ Disk ${od.number} style: ${od.partitionStyle} → ${cur.partitionStyle}`);
+                const curParts = cur.segments.filter((s) => s.kind === "partition");
+                for (const op of (od.segments || [])) {
+                    const cp = curParts.find((p) => p.partitionNumber === op.partitionNumber);
+                    if (!cp) diffs.push(`- Disk ${od.number} Part ${op.partitionNumber} (${op.driveLetter || op.label || op.partType}) removed`);
+                    else if (cp.sizeBytes !== op.sizeBytes || cp.driveLetter !== op.driveLetter || cp.label !== op.label) {
+                        diffs.push(`~ Disk ${od.number} Part ${op.partitionNumber}: ${(op.sizeBytes / 1073741824).toFixed(2)} GB (${op.driveLetter || "—"}) → ${(cp.sizeBytes / 1073741824).toFixed(2)} GB (${cp.driveLetter || "—"})`);
+                    }
+                }
+                for (const cp of curParts) {
+                    if (!(od.segments || []).some((op) => op.partitionNumber === cp.partitionNumber)) {
+                        diffs.push(`+ Disk ${od.number} Part ${cp.partitionNumber} (${cp.driveLetter || cp.label || cp.partType}) added`);
+                    }
+                }
+            }
+            extraBar.hidden = false;
+            extraBar.dataset.mode = "compare";
+            extraBar.replaceChildren();
+            const head = element("div", "dp-action-title", `🔍 Layout Comparison vs ${file.name}`);
+            const body = element("pre", "dashboard-hint", diffs.length ? diffs.join("\n") : "No partition layout differences detected.");
+            const closeExtra = actionButton("✕ Close", () => { extraBar.hidden = true; extraBar.replaceChildren(); });
+            extraBar.append(head, body, closeExtra);
+        } catch (err) {
+            window.showToast?.(`Invalid layout JSON: ${String(err)}`, "crit");
+        }
+    });
     maxBtn?.addEventListener("click", () => setMaximized(!modal.classList.contains("is-maximized")));
     modal.querySelector(".dashboard-panel-header")?.addEventListener("dblclick", (ev) => {
         if (ev.target.closest("button")) return;

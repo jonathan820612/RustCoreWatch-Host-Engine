@@ -72,17 +72,17 @@ For all shipped features and past changelogs, see **[Release Notes](https://gith
 
 - [ ] **🔓 File Locksmith ("Who's Locking This File?")**
   - Uses the native Win32 Restart Manager API (`RmStartSession` / `RmGetList`, zero kernel drivers) inside **Tasks & Ports** / **Disk Map** to show which processes lock a file or folder, with safe termination (protecting OS & anti-cheat processes).
-- [ ] **📦 App Center: Pin / Ignore Versions & Package Bundle Export/Import**
+- [x] **📦 App Center: Pin / Ignore Versions & Package Bundle Export/Import**
   - Let users **Pin** or **Skip Version** on noisy apps in Updates, and **Export / Import a Package Bundle (`.json`)** to 1-click reinstall their software stack on a fresh Windows setup.
-- [ ] **🗑️ App Center: Bulk Uninstall & Post-Uninstall Leftover Folder Scanner**
+- [x] **🗑️ App Center: Bulk Uninstall & Post-Uninstall Leftover Folder Scanner**
   - Multi-select checkboxes for sequential **Bulk Uninstall**, plus an optional post-uninstall scan of `AppData`, `ProgramData`, and `Program Files` for leftover app folders (sent safely to the **Recycle Bin** — zero snake-oil registry cleaners).
 - [ ] **🧹 Safe Disk & Cache Cleaner**
   - Dry-run preview of real GB-level caches (`%TEMP%`, Windows Update cache, crash minidumps, DirectX/NVIDIA/AMD shader caches, and Discord/Steam/VS Code caches) integrated with **Disk Map**.
 - [ ] **📝 Hosts File & Environment Variables (`PATH`) Editor**
   - Clean toggleable `hosts` file editor (with automatic backup) and User/System `PATH` inspector that highlights missing or duplicate directories.
-- [ ] **📊 Pro Processes Workbench (Process Lasso–Inspired)**
+- [x] **📊 Pro Processes Workbench (Process Lasso–Inspired)**
   - Collapsible top telemetry strip (**CPU / GPU / RAM** live timeline graph + per-core/CCD utilization bars), **`All Processes` / `Active Processes`** filter tabs, compact dense table with real process icons + **Priority / Affinity / I/O Priority / Threads / Status** columns + right-click persistent rules (respecting **Anti-Cheat Safe Mode**), and a live bottom summary bar.
-- [ ] **💿 Disk Partitioner Pro Upgrades**
+- [x] **💿 Disk Partitioner Pro Upgrades**
   - **Pending Operations Queue & Visual Preview**: Queue multi-step partition edits (*Shrink*, *Create*, *Format*, *Set Letter*) with a live disk-bar layout preview, **Undo / Discard All**, and single-confirmation **Apply All** execution.
   - **Interactive Resize Slider & 1-Click Split Partition Wizard**: Visual min/max resize slider backed by `Get-PartitionSupportedSize` (showing used floor, new size, and freed space) plus a single-dialog shrink-and-create **Split Partition** workflow.
   - **Lossless MBR → GPT Pre-Flight & Converter (`mbr2gpt`)**: Run `mbr2gpt /validate` with a pass/fail readiness checklist before lossless conversion for UEFI / Secure Boot / Resizable BAR.
