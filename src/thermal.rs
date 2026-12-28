@@ -773,17 +773,21 @@ fn evaluate_channel_health(
         };
     }
 
-    // 1b. Unplugged / tach-less motherboard headers (never spun, no baseline, not pump/cpu/gpu)
-    //     Keep them 100% healthy and controllable without false "Seized Fan" alarms!
-    let never_spun =
-        tracker.rpm_max.is_none() && baseline_samples == 0 && tracker.pending_cmd.is_none();
-    if rpm == Some(0) && never_spun && !matches!(role, "pump" | "cpu" | "gpu") {
+    // 1b. Unplugged / tach-less motherboard headers (never spun in current session, not pump/cpu/gpu)
+    //     Keep them 100% healthy and controllable without false "Seized Fan" alarms from stale baselines!
+    let is_critical_role = matches!(role, "pump" | "cpu" | "gpu");
+    let never_spun = if is_critical_role {
+        tracker.rpm_max.is_none() && baseline_samples == 0 && tracker.pending_cmd.is_none()
+    } else {
+        tracker.rpm_max.is_none() && tracker.pending_cmd.is_none()
+    };
+    if rpm == Some(0) && never_spun && !is_critical_role {
         return HealthEvaluation {
             score: 100,
             status: "Idle / No Tach",
             expected_rpm: None,
             jitter_pct: 0.0,
-            baseline_samples: 0,
+            baseline_samples,
             issues,
         };
     }
@@ -793,21 +797,26 @@ fn evaluate_channel_health(
         || (role == "pump" && host_temp_c.unwrap_or(0.0) >= 45.0)
         || (role == "cpu" && host_temp_c.unwrap_or(0.0) >= 62.0)
         || (role == "gpu" && host_temp_c.unwrap_or(0.0) >= 65.0);
-    if rpm == Some(0) && demanded && tracker.zero_streak >= 2 {
+    let required_streak = if is_critical_role { 2 } else { 6 };
+    if rpm == Some(0) && demanded && tracker.zero_streak >= required_streak {
         let is_pump = role == "pump";
+        let is_hot_chassis = !is_critical_role && host_temp_c.unwrap_or(45.0) >= 70.0;
+        let severe = is_critical_role || is_hot_chassis;
         let code = if is_pump { "PUMP_STALL" } else { "FAN_STALL" };
         let key = format!("{code}::{channel_id}");
         if !is_silenced(silenced, &key) {
-            score -= 70;
+            score -= if severe { 70 } else { 20 };
             issues.push(HealthFinding {
                 key,
-                severity: "crit",
+                severity: if severe { "crit" } else { "warn" },
                 code,
                 channel: channel_name.to_owned(),
                 title: if is_pump {
                     format!("{channel_name}: AIO Pump Stalled (0 RPM)")
-                } else {
+                } else if severe {
                     format!("{channel_name}: Fan Stalled / Seized (0 RPM)")
+                } else {
+                    format!("{channel_name}: No Tach Signal / Fan Stopped")
                 },
                 detail: format!(
                     "Reporting 0 RPM despite {:.0}% PWM / {:.0}°C load for {} consecutive samples.",
@@ -817,8 +826,10 @@ fn evaluate_channel_health(
                 ),
                 advice: if is_pump {
                     "Inspect pump power/SATA/header cable immediately. A stalled AIO pump causes rapid CPU overheating — avoid heavy loads until resolved.".into()
-                } else {
+                } else if severe {
                     "Check for cable obstruction, dust buildup, or seized fan bearing. Replace fan if it fails to spin at 75% PWM.".into()
+                } else {
+                    "Verify the fan's tachometer wire is seated or run Fan & Pump Health Check if this header uses a 3-pin/splitter cable.".into()
                 },
             });
         }
@@ -3217,14 +3228,20 @@ impl ThermalEngine {
                     drop(guard);
                     return Ok(self.tick_once());
                 }
-                let controllable: Vec<(String, String, &'static str, u8)> = snap_before
+                let controllable: Vec<(String, String, &'static str, u8, u32)> = snap_before
                     .fans
                     .iter()
                     .filter_map(|f| {
                         if !f.hidden && f.controllable {
-                            f.control_id
-                                .as_ref()
-                                .map(|cid| (f.id.clone(), cid.clone(), f.role, f.min_pct))
+                            f.control_id.as_ref().map(|cid| {
+                                (
+                                    f.id.clone(),
+                                    cid.clone(),
+                                    f.role,
+                                    f.min_pct,
+                                    f.rpm.unwrap_or(0),
+                                )
+                            })
                         } else {
                             None
                         }
@@ -3246,7 +3263,7 @@ impl ThermalEngine {
                 // Step 1: 45% (pumps stay >= 65% safety)
                 {
                     let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    for (_, cid, role, min_p) in &controllable {
+                    for (_, cid, role, min_p, _) in &controllable {
                         let low = if *role == "pump" {
                             65
                         } else {
@@ -3299,7 +3316,7 @@ impl ThermalEngine {
                 // Step 2: 75% (pumps >= 85%)
                 {
                     let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    for (_, cid, role, _) in &controllable {
+                    for (_, cid, role, _, _) in &controllable {
                         let high = if *role == "pump" { 85 } else { 75 };
                         let _ = Self::apply_control_channel(&mut guard, cid, high);
                     }
@@ -3321,11 +3338,15 @@ impl ThermalEngine {
                         }
                     }
                     // Compare low vs high RPM response and record fresh baselines
-                    for (fid, _, role, _) in &controllable {
+                    for (fid, _, role, _, pre_rpm) in &controllable {
                         let low_f = low_snap.fans.iter().find(|f| &f.id == fid);
                         let high_f = high_snap.fans.iter().find(|f| &f.id == fid);
                         let name = high_f.map_or(fid.as_str(), |f| f.name.as_str());
                         match (low_f.and_then(|f| f.rpm), high_f.and_then(|f| f.rpm)) {
+                            (Some(0), Some(0)) if *pre_rpm == 0 && !matches!(*role, "pump" | "cpu" | "gpu") => {
+                                passed += 1;
+                                warnings.push(format!("{name}: Idle / No Tach (no tach wire detected)"));
+                            }
                             (Some(0), Some(0)) => {
                                 warnings.push(format!("{name}: STALLED (0 RPM at 75% PWM)"));
                             }
@@ -3509,16 +3530,19 @@ mod tests {
         assert_eq!(silenced_pump.score, 100);
         assert!(silenced_pump.issues.is_empty());
 
-        // Unplugged motherboard chassis header (never spun) => Idle / No Tach (no false stall)
+        // Unplugged motherboard chassis header (never spun in current session, even with stale baseline)
+        // => Idle / No Tach (no false stall alarm)
+        let mut stale_base = ChannelBaseline::default();
+        stale_base.buckets.insert(6, (1150.0, 200));
         let unplugged = evaluate_channel_health(
             "fan6",
             "Fan #6",
             "chassis",
             Some(0),
-            Some(50.0),
+            Some(63.0),
             Some(42.0),
             &tracker,
-            None,
+            Some(&stale_base),
             &[],
         );
         assert_eq!(unplugged.status, "Idle / No Tach");

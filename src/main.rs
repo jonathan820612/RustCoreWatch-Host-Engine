@@ -68,10 +68,12 @@ mod smart_alerts;
 mod snapshots;
 mod ssh_certs;
 mod startup;
+mod game_stores;
 mod steam_profile;
 mod storage;
 mod system_controls;
 mod system_log;
+mod power_tools;
 mod tasks;
 mod telemetry_hub;
 mod thermal;
@@ -1589,6 +1591,21 @@ enum TasksAction {
         name: String,
         action: tasks::ServiceAction,
     },
+}
+
+#[tauri::command]
+async fn power_tools_action(
+    dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+    action: power_tools::PowerToolsAction,
+) -> Result<serde_json::Value, String> {
+    if dashboard.smoke_test {
+        return Err("Power-User Utility actions are disabled during smoke tests.".into());
+    }
+    let dir = store.directory().map(std::path::Path::to_path_buf);
+    tauri::async_runtime::spawn_blocking(move || power_tools::execute(action, dir.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -4398,6 +4415,39 @@ async fn steam_profile_action(
 }
 
 #[tauri::command]
+async fn game_stores_load(
+    dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+) -> Result<game_stores::GameStoresSnapshot, String> {
+    if dashboard.smoke_test {
+        return Ok(game_stores::GameStoresSnapshot {
+            stores: Vec::new(),
+            total_installed: 0,
+            total_installed_bytes: 0,
+        });
+    }
+    let dir = store.directory().map(std::path::Path::to_path_buf);
+    tauri::async_runtime::spawn_blocking(move || game_stores::load_snapshot(dir.as_deref()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn game_stores_action(
+    dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+    action: game_stores::GameStoreAction,
+) -> Result<String, String> {
+    if dashboard.smoke_test {
+        return Ok("Game store actions disabled during smoke test.".into());
+    }
+    let dir = store.directory().map(std::path::Path::to_path_buf);
+    tauri::async_runtime::spawn_blocking(move || game_stores::execute(dir.as_deref(), action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn check_gpu_driver_update(
     gpu_name: String,
     driver_version: String,
@@ -4604,12 +4654,14 @@ async fn phone_link_snapshot(
 #[tauri::command]
 async fn phone_link_action(
     dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
     action: phone_link::PhoneLinkAction,
 ) -> Result<String, String> {
     if dashboard.smoke_test {
         return Ok("Phone Link actions disabled during smoke test.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || phone_link::execute(action))
+    let dir = store.directory().map(std::path::Path::to_path_buf);
+    tauri::async_runtime::spawn_blocking(move || phone_link::execute(dir.as_deref(), action))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -4663,11 +4715,46 @@ async fn proxmox_action(
 ) -> Result<proxmox::ProxmoxResponse, String> {
     let mgr = mgr.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let overview_id = match &action {
+            proxmox::ProxmoxAction::Overview { id } => Some(id.clone()),
+            _ => None,
+        };
         let conn = match action.node_id() {
             Some(id) => Some(mgr.proxmox_connection(id)?),
             None => None,
         };
-        proxmox::execute(conn.as_ref(), action)
+        match proxmox::execute(conn.as_ref(), action) {
+            Ok(mut resp) => {
+                if let Some(ov_id) = overview_id {
+                    let disc_mac = resp
+                        .data
+                        .get("discoveredMac")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_owned);
+                    let updated =
+                        mgr.mark_live_status(&ov_id, true, &resp.message, disc_mac.as_deref());
+                    let saved_mac = updated
+                        .iter()
+                        .find(|n| n.id == ov_id)
+                        .and_then(|n| n.mac_address.clone());
+                    if let Some(obj) = resp.data.as_object_mut() {
+                        if let Some(mac) = saved_mac {
+                            obj.insert("savedMac".into(), serde_json::json!(mac));
+                        }
+                        if let Ok(val) = serde_json::to_value(&updated) {
+                            obj.insert("homelabNodes".into(), val);
+                        }
+                    }
+                }
+                Ok(resp)
+            }
+            Err(err) => {
+                if let Some(ov_id) = overview_id {
+                    let _ = mgr.mark_live_status(&ov_id, false, &err, None);
+                }
+                Err(err)
+            }
+        }
     })
     .await
     .map_err(|e| e.to_string())?
@@ -6735,6 +6822,7 @@ fn main() {
             export_named_report,
             tasks_snapshot,
             tasks_action,
+            power_tools_action,
             disk_map_drives,
             disk_map_scan,
             disk_map_cancel,
@@ -6838,6 +6926,8 @@ fn main() {
             update_center_action,
             steam_profile_load,
             steam_profile_action,
+            game_stores_load,
+            game_stores_action,
             check_gpu_driver_update,
             open_gpu_driver_url,
             open_board_manual_search,

@@ -6,6 +6,7 @@
 /build/wizard-*.png
 
 # Local runtime dependencies & staging outputs
+.agents/
 AI.notes/
 bin/
 tools/

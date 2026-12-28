@@ -1553,10 +1553,28 @@ function openAppContextMenu(event) {
             { id: "refresh", name: "↻ Refresh", run: () => app?.refreshCurrentTab?.() || byId("refresh")?.click() }
         );
     } else if (activeView !== "dashboard") {
+        const activeEntry = views.find(([v]) => v === activeView);
+        const activeMod = activeEntry?.[3];
         items.push(
             { id: "popout-active-ctx", name: "↗ Pop Out This Tab", run: () => app?.popoutTab?.(activeView) },
             { id: "refresh", name: "↻ Refresh Tab", run: () => app?.refreshCurrentTab?.() || byId("refresh")?.click() },
-            { id: "go-dashboard-ctx", name: "🏠 Back to Dashboard", run: () => app?.selectView?.("dashboard") },
+            { id: "go-dashboard-ctx", name: "🏠 Back to Dashboard", run: () => app?.selectView?.("dashboard") }
+        );
+        if (activeMod) {
+            items.push({
+                id: "hide-active-ctx",
+                name: "🙈 Hide This Section",
+                run: () => app?.hideModuleSection?.(activeMod, viewLabel(activeView))
+            });
+        }
+        if (hiddenModules.length > 0) {
+            items.push({
+                id: "restore-hidden-ctx",
+                name: `👁️ Restore Hidden Sections (${hiddenModules.length})…`,
+                run: () => app?.openModuleHub?.()
+            });
+        }
+        items.push(
             { id: "streamer-ctx", name: streamerOn ? "🎥 Streamer Mode: Turn Off" : "🎥 Streamer Mode: Turn On", run: () => byId("btnStreamerMode")?.click() },
             { id: "cmdk-ctx", name: "⌘ Command Palette (Ctrl+K)", run: () => app?.openCommandPalette?.() }
         );
@@ -1863,11 +1881,31 @@ async function start() {
         return gameProfiles;
     });
     const ensureSteamProfile = () => steamProfile ? Promise.resolve(steamProfile) : loadOnce("steamprofile", async () => {
-        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("steam-profile.css"), ensureScript("steam-profile.js")]);
+        await Promise.all([
+            ensureStyle("style-modules.css"),
+            ensureStyle("modules-hub.css"),
+            ensureStyle("steam-profile.css"),
+            ensureStyle("game-stores.css"),
+            ensureScript("steam-profile.js"),
+            ensureScript("game-stores.js")
+        ]);
         withPanelsMounted(["viewSteamProfilePanel"], () => {
-            steamProfile = typeof createSteamProfile === "function"
+            const baseSteam = typeof createSteamProfile === "function"
                 ? createSteamProfile(invoke, { openView: (v) => void selectView(v) })
                 : null;
+            const gameStores = typeof createGameStores === "function"
+                ? createGameStores(invoke)
+                : null;
+            steamProfile = {
+                show() {
+                    gameStores?.show?.();
+                    return baseSteam?.show?.();
+                },
+                leave() {
+                    baseSteam?.leave?.();
+                    gameStores?.leave?.();
+                }
+            };
         });
         return steamProfile;
     });
@@ -1918,10 +1956,11 @@ async function start() {
             : null;
         return moduleHubCtrl;
     });
-    byId("btnHeaderModuleHub")?.addEventListener("click", () => {
+    const openModuleHub = () => {
         closeDropdowns();
         void ensureModuleHub().then((mh) => mh?.open?.());
-    });
+    };
+    byId("btnHeaderModuleHub")?.addEventListener("click", openModuleHub);
 
     let boardMapCtrl = null;
     let boardMapQuickRun = false;
@@ -2772,7 +2811,7 @@ async function start() {
         }
         const crumbEl = byId("hdrBreadcrumb");
         if (crumbEl) {
-            const subNames = { adapters: "Adapters & IP", diagnostics: "Active Diagnostics", wifiroutes: "Routes & ARP", traffic: "App Traffic & Firewall" };
+            const subNames = { adapters: "Adapters & IP", diagnostics: "Active Diagnostics", wifiroutes: "Routes & ARP", traffic: "App Traffic & Firewall", hosts: "Hosts File" };
             crumbEl.textContent = name === "network" && subview && subNames[subview]
                 ? `📡 Network › ${subNames[subview]}`
                 : (name === "wifianalyzer" ? "📶 Network › Wi-Fi Analyzer" : name === "creatorstudio" ? "🎙️ Gaming & Creator › Creator Studio" : viewLabel(name));
@@ -3317,6 +3356,8 @@ async function start() {
         isPopout: () => Boolean(panels.kind),
         refreshCurrentTab: () => refreshTabView(currentView),
         openCommandPalette: () => byId("cmd-palette-toggle")?.click(),
+        hideModuleSection,
+        openModuleHub,
         openSlowdownCheck: (recheck = false) => openSlowdownCheck(recheck),
         applyLayoutPreset: (name) => Boolean(document.querySelector(`[data-layout-preset="${String(name || "").toLowerCase()}"]`)?.click(), document.querySelector(`[data-layout-preset="${String(name || "").toLowerCase()}"]`)),
         showToast,
@@ -3341,6 +3382,17 @@ async function start() {
         }
     };
 
+    async function hideModuleSection(modId, label) {
+        if (!modId || hiddenModules.includes(modId)) return;
+        const nextDisabled = [...new Set([...hiddenModules, modId])];
+        await preferences.setDisabledModules(nextDisabled);
+        const activeEntry = views.find(([v]) => v === currentView);
+        if (activeEntry && activeEntry[3] === modId) {
+            await selectView("dashboard");
+        }
+        showToast(`Hidden "${label}" — restore anytime in 🧩 Modules.`, "info", 4200);
+    }
+
     const boundTabButtons = new Set();
     for (const [view, button, , module] of views) {
         const tab = byId(button);
@@ -3361,9 +3413,20 @@ async function start() {
                     { id: "streamer-toggle", name: streamerOn ? "🎥 Streamer Mode: Turn Off" : "🎥 Streamer Mode: Turn On", run: () => byId("btnStreamerMode")?.click() },
                     { id: "hud-toggle", name: "🖥️ Toggle Micro-HUD", run: () => byId("btnHeaderHud")?.click() }
                 );
+                if (hiddenModules.length > 0) {
+                    items.push(
+                        { separator: true },
+                        {
+                            id: "restore-hidden",
+                            name: `👁️ Restore Hidden Sections (${hiddenModules.length})…`,
+                            run: openModuleHub
+                        }
+                    );
+                }
                 return items;
             }
             const popped = panels.targets.has("tab-" + view);
+            const lbl = viewLabel(view);
             const items = [];
             if (popped) {
                 items.push(
@@ -3389,16 +3452,21 @@ async function start() {
             }
             items.push(
                 { id: "pin-fav", name: pinnedViews.includes(view) ? "✕ Unpin from Favorites" : "📌 Pin to Favorites", run: () => togglePinnedView(view) },
-                { kind: "separator" },
-                {
-                    id: "manage-modules",
-                    name: "⚙️ Manage Modules in Settings…",
-                    run: () => {
-                        byId("preferences-toggle")?.click();
-                        setTimeout(() => document.querySelector('[data-settings-tab="modules"]')?.click(), 30);
-                    }
-                }
+                { id: "hide-section", name: `🙈 Hide "${lbl}"`, run: () => void hideModuleSection(module, lbl) },
+                { separator: true }
             );
+            if (hiddenModules.length > 0) {
+                items.push({
+                    id: "restore-hidden",
+                    name: `👁️ Restore Hidden Sections (${hiddenModules.length})…`,
+                    run: openModuleHub
+                });
+            }
+            items.push({
+                id: "manage-modules",
+                name: "🧩 Manage Modules…",
+                run: openModuleHub
+            });
             return items;
         });
     }

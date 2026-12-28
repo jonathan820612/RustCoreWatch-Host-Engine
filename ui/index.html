@@ -121,6 +121,7 @@
                     <button id="tabNetDiag" class="cw-sb-item" type="button" data-net-sub="diagnostics" title="Active Network Diagnostics"><span class="cw-sb-ico">🧪</span><span class="cw-sb-lbl">Active Diagnostics</span></button>
                     <button id="tabNetWifiRoutes" class="cw-sb-item" type="button" data-net-sub="wifiroutes" title="Wi-Fi, Routes &amp; ARP"><span class="cw-sb-ico">🌐</span><span class="cw-sb-lbl">Routes &amp; ARP</span></button>
                     <button id="tabNetTraffic" class="cw-sb-item" type="button" data-net-sub="traffic" title="Per-App Network Traffic &amp; Firewall"><span class="cw-sb-ico">📊</span><span class="cw-sb-lbl">App Traffic &amp; Firewall</span></button>
+                    <button id="tabNetHosts" class="cw-sb-item" type="button" data-net-sub="hosts" title="Windows Hosts File Editor"><span class="cw-sb-ico">📝</span><span class="cw-sb-lbl">Hosts File</span></button>
                     <button id="tabHomelab" class="cw-sb-item" type="button" title="CoreWatch LAN Mesh &amp; Homelab Fleet"><span class="cw-sb-ico">🕸️</span><span class="cw-sb-lbl">LAN Mesh &amp; Homelab</span></button>
                     <button id="tabSharing" class="cw-sb-item" type="button" title="SMB Sharing Center"><span class="cw-sb-ico">📂</span><span class="cw-sb-lbl">SMB Sharing</span></button>
                 </div>
@@ -150,7 +151,7 @@
                     <button id="tabCreatorStudio" class="cw-sb-item" type="button" aria-controls="viewCreatorStudioPanel" title="Creator Studio — OBS, Audio Guard, USB Map, Key Lights, Control Deck &amp; Media Pipeline"><span class="cw-sb-ico">🎙️</span><span class="cw-sb-lbl">Creator Studio</span></button>
                     <button id="tabGameProfiles" class="cw-sb-item" type="button" title="Game Profiles"><span class="cw-sb-ico">🎮</span><span class="cw-sb-lbl">Game Profiles</span></button>
                     <button id="tabGameBlackbox" class="cw-sb-item" type="button" title="Gaming Capture &amp; Compare"><span class="cw-sb-ico">📊</span><span class="cw-sb-lbl">Capture &amp; Compare</span></button>
-                    <button id="tabSteamProfile" class="cw-sb-item" type="button" title="Steam Profile &amp; Library"><span class="cw-sb-ico">🎲</span><span class="cw-sb-lbl">Steam Library</span></button>
+                    <button id="tabSteamProfile" class="cw-sb-item" type="button" title="Gaming Library — Steam, Epic, GOG, EA, Ubisoft &amp; Game Roulette"><span class="cw-sb-ico">🎲</span><span class="cw-sb-lbl">Gaming Library</span></button>
                     <button id="tabGamepadLab" class="cw-sb-item" type="button" title="Input &amp; HID Lab"><span class="cw-sb-ico">🕹️</span><span class="cw-sb-lbl">Input &amp; HID Lab</span></button>
                     <button id="tabRgbStudio" class="cw-sb-item" type="button" title="RGB Lighting Studio"><span class="cw-sb-ico">🌈</span><span class="cw-sb-lbl">RGB Studio</span></button>
                 </div>
@@ -876,7 +877,7 @@
                 <button type="button" class="console-clear-btn btn-accent-action" id="refresh-network">Refresh</button>
             </div>
         </div>
-        <p>Configure IP and DNS settings, run connectivity diagnostics, and inspect Wi-Fi, routes, and ARP.</p>
+        <p id="netManagerIntro">Configure IP and DNS settings, run connectivity diagnostics, and inspect Wi-Fi, routes, and ARP.</p>
 
         <!-- NETWORK SUB-VIEW NAVIGATION PILLS -->
         <div class="tab-filter-pills" id="netSubViewPills" style="margin-bottom: 8px;">
@@ -884,6 +885,7 @@
             <button type="button" class="filter-pill" data-netview="diagnostics" >🧪 Active Diagnostics</button>
             <button type="button" class="filter-pill" data-netview="wifiroutes" >📶 Wi-Fi &amp; Routing</button>
             <button type="button" class="filter-pill" data-netview="traffic" >📊 App Traffic</button>
+            <button type="button" class="filter-pill" data-netview="hosts" >📝 Hosts File</button>
         </div>
 
         <div id="netManagerStatus" class="sharing-status" role="status">Evaluating connected network interfaces...</div>
@@ -1126,13 +1128,44 @@
                 <div id="netTrafficBlockedList" class="net-stat-strip"></div>
             </div>
         </div>
+
+        <!-- SUB-VIEW E: HOSTS FILE EDITOR -->
+        <div id="netSubHosts" class="organizer-scroll-area" hidden>
+            <div class="organizer-section">
+                <div class="organizer-section-header">
+                    <h3>📝 Windows Hosts File Editor <span id="netHostsAdminPill" class="diag-pill diag-neutral">Checking…</span></h3>
+                    <div class="panel-actions" style="flex-wrap:wrap;">
+                        <select id="netHostsBackupSelect" class="tab-sort-select" aria-label="Hosts backups"><option value="">Backups…</option></select>
+                        <button id="netHostsRestoreBtn" type="button" class="console-clear-btn">↩ Restore Backup</button>
+                        <button id="netHostsRefreshBtn" type="button" class="console-clear-btn">↻ Reload</button>
+                        <button id="netHostsSaveBtn" type="button" class="console-clear-btn btn-accent-action">💾 Save &amp; Flush DNS</button>
+                    </div>
+                </div>
+                <div class="mod-card-sub" id="netHostsPathLbl">Automatic backup created before every save. Saving flushes Windows DNS cache.</div>
+                <form id="netHostsAddForm" class="panel-actions" style="flex-wrap:wrap;gap:6px;margin-top:8px;">
+                    <input name="ip" class="tab-search-input" style="max-width:155px;" placeholder="127.0.0.1" required aria-label="IP Address">
+                    <input name="hostnames" class="tab-search-input" style="max-width:240px;" placeholder="myapp.local www.myapp.local" required aria-label="Hostnames">
+                    <input name="comment" class="tab-search-input flex-fill" placeholder="Optional note / comment" aria-label="Comment">
+                    <button type="submit" class="console-clear-btn btn-accent-action">+ Add Entry</button>
+                </form>
+                <div class="panel-actions" style="margin-top:8px;">
+                    <input id="netHostsFilter" type="search" class="tab-search-input flex-fill" placeholder="Filter hosts entries by IP, hostname, or note…">
+                </div>
+                <div class="tp-table-scroll" style="max-height:360px;margin-top:8px;">
+                    <table class="tp-data-table">
+                        <thead><tr><th style="width:42px;">On</th><th>IP Address</th><th>Hostname(s)</th><th>Comment</th><th style="width:68px;">Action</th></tr></thead>
+                        <tbody id="netHostsRows"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
     </section>
     </template>
     <template id="tpl-viewTasksPortsPanel">
     <section id="viewTasksPortsPanel" class="tab-view-panel tasks-panel" hidden aria-labelledby="tasks-title">
         <header class="tasks-header">
             <h2 id="tasks-title">🧭 Tasks, Windows Services &amp; Open Ports Inspector</h2>
-            <div class="panel-actions"><button id="tasks-slowdown-btn" type="button" class="console-clear-btn" title="Run on-demand Why is my PC slow? diagnostic">🐢 Slowdown Check</button><span id="tasks-stamp">Snapshot: —</span><button id="tasks-graph-toggle" type="button" class="console-clear-btn active" aria-pressed="true" title="Show or hide live CPU/RAM/GPU telemetry graph">📊 Hide Graph</button><button id="tasks-live" type="button" class="console-clear-btn" aria-pressed="false">Live: OFF</button><button id="tasks-refresh" type="button" class="console-clear-btn btn-accent-action">Refresh Snapshot</button></div>
+            <div class="panel-actions"><button id="tasks-locksmith-toggle" type="button" class="console-clear-btn" title="Find which processes are locking a file or folder (Restart Manager API)">🔓 File Locksmith</button><button id="tasks-path-toggle" type="button" class="console-clear-btn" title="Inspect and clean User/System PATH environment variables">🔧 PATH Editor</button><button id="tasks-slowdown-btn" type="button" class="console-clear-btn" title="Run on-demand Why is my PC slow? diagnostic">🐢 Slowdown Check</button><span id="tasks-stamp">Snapshot: —</span><button id="tasks-graph-toggle" type="button" class="console-clear-btn active" aria-pressed="true" title="Show or hide live CPU/RAM/GPU telemetry graph">📊 Hide Graph</button><button id="tasks-live" type="button" class="console-clear-btn" aria-pressed="false">Live: OFF</button><button id="tasks-refresh" type="button" class="console-clear-btn btn-accent-action">Refresh Snapshot</button></div>
         </header>
         <p class="tasks-intro">Inspect local process resources, stopped automatic services, and TCP or UDP sockets by owning process.</p>
         <div id="tasks-summary" class="tasks-summary"></div>
@@ -1163,6 +1196,37 @@
         </div>
         <div id="tasks-filters" class="panel-actions" hidden></div>
         <p id="tasks-status" class="sharing-status" role="status">Loading local snapshot…</p>
+        <div id="tasks-locksmith-box" class="tasks-detail-card" hidden>
+            <div class="mod-card-head">
+                <strong>🔓 File Locksmith — Who's Locking This File?</strong>
+                <button id="tasks-locksmith-close" class="console-clear-btn" type="button">✕ Close</button>
+            </div>
+            <div class="mod-card-sub">Uses the native Windows Restart Manager API (zero kernel drivers). OS &amp; anti-cheat processes are protected.</div>
+            <form id="tasks-locksmith-form" class="panel-actions" style="flex-wrap:wrap;gap:6px;margin-top:6px;">
+                <input id="tasks-locksmith-path" class="tab-search-input flex-fill" placeholder="C:\path\to\locked-file-or-folder" required>
+                <button type="submit" class="console-clear-btn btn-accent-action">🔍 Find Lockers</button>
+            </form>
+            <div id="tasks-locksmith-results" style="margin-top:6px;"></div>
+        </div>
+        <div id="tasks-path-box" class="tasks-detail-card" hidden>
+            <div class="mod-card-head">
+                <strong>🔧 Environment Variables (PATH) Editor</strong>
+                <div class="panel-actions">
+                    <button type="button" class="filter-pill active" data-path-scope="user">Current User</button>
+                    <button type="button" class="filter-pill" data-path-scope="machine">System (Machine)</button>
+                    <button id="tasks-path-close" class="console-clear-btn" type="button">✕ Close</button>
+                </div>
+            </div>
+            <div id="tasks-path-kpi" class="mod-kpi-strip" style="margin:6px 0;"></div>
+            <div class="panel-actions" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                <input id="tasks-path-add-input" class="tab-search-input flex-fill" placeholder="C:\tools\bin (add directory to PATH)">
+                <button id="tasks-path-add-btn" class="console-clear-btn" type="button">+ Add</button>
+                <button id="tasks-path-dedup-btn" class="console-clear-btn" type="button">🧹 Deduplicate</button>
+                <button id="tasks-path-prune-btn" class="console-clear-btn" type="button">🗑 Remove Missing</button>
+                <button id="tasks-path-save-btn" class="console-clear-btn btn-accent-action" type="button">💾 Save PATH</button>
+            </div>
+            <div id="tasks-path-list" style="max-height:240px;overflow:auto;"></div>
+        </div>
         <div id="tasks-detail-panel" class="tasks-detail-card" hidden></div>
         <div class="tasks-scroll" tabindex="0" aria-label="Task inspector results"><table class="tasks-table"><thead id="tasks-columns"></thead><tbody id="tasks-rows"></tbody></table></div>
         <footer id="tasks-footer-bar" class="tasks-footer-bar" aria-label="Live system telemetry summary"></footer>
@@ -1242,9 +1306,34 @@
     <section id="viewDiskMapPanel" class="tab-view-panel tasks-panel" hidden aria-labelledby="disk-map-title">
         <header class="tasks-header">
             <h2 id="disk-map-title">🗺️ Disk Map &amp; Storage Inspector</h2>
-            <div class="panel-actions"><button id="disk-map-slowdown-btn" class="console-clear-btn" type="button" title="Run on-demand Why is my PC slow? check">🐢 Slowdown Check</button><button id="disk-map-refresh" class="console-clear-btn" type="button">Refresh Drives</button><button id="disk-map-scan" class="console-clear-btn btn-accent-action" type="button">Scan Now</button><button id="disk-map-cancel" class="console-clear-btn" type="button" hidden>Cancel Scan</button></div>
+            <div class="panel-actions"><button id="disk-map-cache-toggle" class="console-clear-btn" type="button" title="Scan and safely clean Temp, Windows Update, Crash Dump, GPU Shader &amp; App caches">🧹 Cache Cleaner</button><button id="disk-map-slowdown-btn" class="console-clear-btn" type="button" title="Run on-demand Why is my PC slow? check">🐢 Slowdown Check</button><button id="disk-map-refresh" class="console-clear-btn" type="button">Refresh Drives</button><button id="disk-map-scan" class="console-clear-btn btn-accent-action" type="button">Scan Now</button><button id="disk-map-cancel" class="console-clear-btn" type="button" hidden>Cancel Scan</button></div>
         </header>
         <div id="disk-map-drives-strip" class="disk-map-drives-strip" aria-label="Quick drive selector"></div>
+        <div id="disk-map-cache-box" class="disk-map-insights" hidden>
+            <div class="disk-map-insights-head">
+                <div class="disk-map-insights-kpis">
+                    <strong>🧹 Safe Disk &amp; Cache Cleaner</strong>
+                    <span id="disk-map-cache-found" class="diag-pill diag-neutral">Reclaimable: —</span>
+                    <span id="disk-map-cache-total" class="diag-pill diag-ok">Selected: 0 B</span>
+                </div>
+                <div class="panel-actions">
+                    <button id="disk-map-cache-selall" class="console-clear-btn" type="button">Select All</button>
+                    <button id="disk-map-cache-clear" class="console-clear-btn" type="button">Clear</button>
+                    <label class="settings-check"><input id="disk-map-cache-recycle" type="checkbox" checked> Move to Recycle Bin</label>
+                    <button id="disk-map-cache-scan" class="console-clear-btn" type="button">↻ Scan Caches</button>
+                    <button id="disk-map-cache-clean" class="console-clear-btn btn-danger" type="button" disabled>🧹 Clean Selected</button>
+                    <button id="disk-map-cache-close" class="console-clear-btn" type="button">✕ Close</button>
+                </div>
+            </div>
+            <div id="disk-map-cache-list" class="disk-map-cache-grid"></div>
+        </div>
+        <div id="disk-map-locksmith-box" class="disk-map-insights" hidden>
+            <div class="disk-map-insights-head">
+                <strong id="disk-map-locksmith-title">🔓 File Locksmith</strong>
+                <button id="disk-map-locksmith-close" class="console-clear-btn" type="button">✕ Close</button>
+            </div>
+            <div id="disk-map-locksmith-results"></div>
+        </div>
         <div id="disk-map-health-banner" class="disk-map-health-banner" hidden></div>
         <div id="disk-map-known-folders" class="disk-map-drives-strip" aria-label="Windows Known Folders (OneDrive redirection &amp; local footprint)"></div>
         <div class="disk-map-controls">
@@ -1284,6 +1373,7 @@
                 <button id="disk-map-sel-zoom" class="console-clear-btn btn-accent-action" type="button">📂 Zoom In</button>
                 <button id="disk-map-sel-open" class="console-clear-btn" type="button">📁 Reveal</button>
                 <button id="disk-map-sel-copy" class="console-clear-btn" type="button">📋 Copy Path</button>
+                <button id="disk-map-sel-locksmith" class="console-clear-btn" type="button" title="Check which processes are locking this file or folder">🔓 Who's Locking?</button>
                 <button id="disk-map-sel-recycle" class="console-clear-btn btn-danger" type="button">🗑 Recycle</button>
             </div>
         </div>
@@ -1626,7 +1716,7 @@
         </div>
         <p id="snapshots-status" class="mod-status" role="status">Capture lightweight native Rust snapshots of apps, startup, services, hosts, network, and signed drivers.</p>
         <div class="mod-scroll">
-            <div id="snap-auto-bar" class="mod-toolbar" style="margin-bottom:8px;">
+            <div id="snap-auto-bar" class="mod-option-bar">
                 <label class="settings-check"><input id="snap-auto-enabled" type="checkbox"> ⏱️ Auto-Snapshot</label>
                 <label>Frequency
                     <select id="snap-auto-interval" class="tab-sort-select">
@@ -1647,21 +1737,26 @@
                 </label>
                 <span id="snap-auto-status" class="diag-pill diag-neutral">Off</span>
             </div>
-            <div class="mod-table-wrap">
+            <div class="mod-table-wrap snap-table-wrap">
                 <table class="mod-table"><thead><tr><th>Label</th><th>Captured</th><th>Contents</th><th>Actions</th></tr></thead><tbody id="snapshots-rows"></tbody></table>
             </div>
-            <div class="mod-toolbar">
-                <label>Before <select id="snap-before" class="tab-sort-select"></select></label>
-                <label>After <select id="snap-after" class="tab-sort-select"></select></label>
-                <button id="snap-diff-btn" class="console-clear-btn btn-accent-action" type="button">🔍 Compare Diff</button>
-                <button id="snap-export-btn" class="console-clear-btn" type="button">💾 Export Diff (.md)</button>
+            <div class="mod-card snap-diff-section">
+                <div class="mod-card-head">
+                    <strong>🔍 Compare Snapshots</strong>
+                    <div class="panel-actions" style="flex-wrap:wrap;">
+                        <label style="display:inline-flex;align-items:center;gap:4px;">Before <select id="snap-before" class="tab-sort-select"></select></label>
+                        <label style="display:inline-flex;align-items:center;gap:4px;">After <select id="snap-after" class="tab-sort-select"></select></label>
+                        <button id="snap-diff-btn" class="console-clear-btn btn-accent-action" type="button">🔍 Compare Diff</button>
+                        <button id="snap-export-btn" class="console-clear-btn" type="button">💾 Export Diff (.md)</button>
+                    </div>
+                </div>
+                <div id="snap-diff-visual" class="snap-diff-grid"></div>
+                <details class="dashboard-option-group mod-collapsible">
+                    <summary>📄 Raw Diff Text (Exportable Markdown)</summary>
+                    <pre id="snap-diff-output" class="mod-pre" style="margin-top:6px;">Select two snapshots (or a snapshot vs. Current Live System) and click Compare Diff.</pre>
+                </details>
             </div>
-            <div id="snap-diff-visual" class="snap-diff-grid"></div>
-            <details class="dashboard-option-group mod-collapsible">
-                <summary>📄 Raw Diff Text (Exportable Markdown)</summary>
-                <pre id="snap-diff-output" class="mod-pre" style="margin-top:6px;">Select two snapshots (or a snapshot vs. Current Live System) and click Compare Diff.</pre>
-            </details>
-            <div class="mod-card snap-timeline-wrap" style="margin-top:10px;">
+            <div class="mod-card snap-timeline-wrap">
                 <div class="mod-card-head">
                     <strong>🕒 System Change Timeline (&ldquo;What Changed?&rdquo;)</strong>
                     <div class="panel-actions">
@@ -2164,7 +2259,8 @@
                         <div id="pve-insp-tabs" class="mod-filter-bar" role="tablist">
                             <button type="button" class="mod-filter-pill active" data-pve-insp-tab="config">⚙️ Config &amp; Hardware</button>
                             <button type="button" class="mod-filter-pill" data-pve-insp-tab="snapshots">📸 Snapshots</button>
-                            <button type="button" class="mod-filter-pill" data-pve-insp-tab="backupclone">💾 Backup, Clone &amp; Migrate</button>
+                            <button type="button" class="mod-filter-pill" data-pve-insp-tab="firewall">🛡️ Firewall</button>
+                            <button type="button" class="mod-filter-pill" data-pve-insp-tab="backupclone">💾 Backup, Clone &amp; Lifecycle</button>
                         </div>
 
                         <div id="pve-insp-pane-config" class="pve-insp-pane">
@@ -2191,7 +2287,34 @@
                                     <button id="pve-cdrom-eject" class="console-clear-btn" type="button">⏏ Eject</button>
                                 </div>
                             </div>
+                            <div id="pve-resize-box" class="pve-subbox" hidden>
+                                <div class="mod-card-head">
+                                    <strong>📏 Grow Guest Disk</strong>
+                                    <span class="mod-card-sub">Expands virtual disk online (Proxmox only allows growing, never shrinking).</span>
+                                </div>
+                                <div class="panel-actions pve-cdrom-row">
+                                    <select id="pve-resize-disk" class="tab-sort-select" aria-label="Disk to resize"></select>
+                                    <input id="pve-resize-size" class="tab-search-input" style="max-width:120px;" placeholder="+10G" value="+10G" aria-label="Size increment">
+                                    <button id="pve-resize-btn" class="console-clear-btn btn-accent-action" type="button">📏 Grow Disk</button>
+                                </div>
+                            </div>
                             <div id="pve-hw-summary" class="pve-hw-grid"></div>
+                        </div>
+
+                        <div id="pve-insp-pane-firewall" class="pve-insp-pane" hidden>
+                            <div class="mod-card-head">
+                                <div class="panel-actions">
+                                    <strong>🛡️ Guest Firewall</strong>
+                                    <span id="pve-fw-state-pill" class="diag-pill diag-neutral">—</span>
+                                </div>
+                                <button id="pve-fw-toggle-btn" class="console-clear-btn btn-accent-action" type="button">Toggle Firewall</button>
+                            </div>
+                            <div class="mod-table-wrap pve-subtable-wrap">
+                                <table class="mod-table">
+                                    <thead><tr><th>#</th><th>Action</th><th>Type</th><th>Proto</th><th>Source</th><th>Dest</th><th>Port</th><th>Comment</th></tr></thead>
+                                    <tbody id="pve-fw-rows"></tbody>
+                                </table>
+                            </div>
                         </div>
 
                         <div id="pve-insp-pane-snapshots" class="pve-insp-pane" hidden>
@@ -2239,6 +2362,17 @@
                                 <label class="settings-check"><input name="online" type="checkbox" checked> Live / Online Migration</label>
                                 <button type="submit" class="console-clear-btn btn-accent-action">⇄ Migrate</button>
                             </form>
+                            <div class="pve-danger-box">
+                                <div class="mod-card-head">
+                                    <strong>⚠️ Guest Lifecycle &amp; Danger Zone</strong>
+                                    <div class="panel-actions">
+                                        <label class="settings-check"><input id="pve-delete-purge" type="checkbox" checked> Purge from jobs</label>
+                                        <button id="pve-template-btn" class="console-clear-btn" type="button">📋 Convert to Template</button>
+                                        <button id="pve-delete-guest-btn" class="console-clear-btn btn-danger" type="button">🗑 Destroy Guest</button>
+                                    </div>
+                                </div>
+                                <div class="mod-card-sub">Converting to a template is one-way (irreversible). Destroying requires typing the guest VMID to confirm.</div>
+                            </div>
                         </div>
                     </div>
 
@@ -2319,9 +2453,36 @@
                                     <button id="pve-storage-browser-close" class="console-clear-btn" type="button">✕ Close</button>
                                 </div>
                             </div>
+                            <div id="pve-dl-bar" class="pve-dl-bar" hidden>
+                                <form id="pve-dl-form" class="panel-actions" style="flex-wrap:wrap;gap:6px;width:100%;">
+                                    <select name="content" class="tab-sort-select" aria-label="Download content type">
+                                        <option value="iso">ISO Image</option>
+                                        <option value="vztmpl">CT Template</option>
+                                    </select>
+                                    <input name="filename" class="tab-search-input" style="max-width:210px;" placeholder="ubuntu-24.04.iso" required aria-label="Target filename">
+                                    <input name="url" class="tab-search-input flex-fill" placeholder="https://releases.ubuntu.com/.../image.iso" required aria-label="Download URL">
+                                    <button type="submit" class="console-clear-btn btn-accent-action">⬇ Download to Storage</button>
+                                </form>
+                            </div>
+                            <div id="pve-restore-box" class="pve-subbox" style="margin-bottom:8px;" hidden>
+                                <div class="mod-card-head">
+                                    <strong>♻️ Restore Backup Archive (vzdump)</strong>
+                                    <button id="pve-restore-close" class="console-clear-btn" type="button">✕ Close</button>
+                                </div>
+                                <form id="pve-restore-form" class="mod-form">
+                                    <label style="grid-column:1 / -1;">Archive Volume ID<input name="archive" id="pve-restore-archive" class="tab-search-input mod-mono" readonly></label>
+                                    <label>Guest Type<select name="guestType" id="pve-restore-type" class="tab-sort-select"><option value="qemu">QEMU VM</option><option value="lxc">LXC Container</option></select></label>
+                                    <label>Target VMID<input name="vmid" id="pve-restore-vmid" type="number" min="100" class="tab-search-input" required></label>
+                                    <label>Target Storage<select name="storage" id="pve-restore-storage" class="tab-sort-select"></select></label>
+                                    <label class="settings-check"><input name="force" type="checkbox"> Overwrite existing VMID</label>
+                                    <div class="mod-form-actions">
+                                        <button type="submit" class="console-clear-btn btn-accent-action">♻️ Start Restore</button>
+                                    </div>
+                                </form>
+                            </div>
                             <div class="mod-table-wrap pve-subtable-wrap">
                                 <table class="mod-table">
-                                    <thead><tr><th>Volume ID</th><th>Content</th><th>Format</th><th>Size</th><th>VMID</th><th>Created</th></tr></thead>
+                                    <thead><tr><th>Volume ID</th><th>Content</th><th>Format</th><th>Size</th><th>VMID</th><th>Created</th><th>Actions</th></tr></thead>
                                     <tbody id="pve-storage-rows"></tbody>
                                 </table>
                             </div>
@@ -2337,6 +2498,7 @@
                                     <span id="pve-task-log-status" class="diag-pill diag-neutral"></span>
                                 </div>
                                 <div class="panel-actions">
+                                    <button id="pve-task-log-stop" class="console-clear-btn btn-danger" type="button" hidden>⏹ Stop Task</button>
                                     <button id="pve-task-log-refresh" class="console-clear-btn" type="button">↻ Refresh Log</button>
                                     <button id="pve-task-log-close" class="console-clear-btn" type="button">✕ Close</button>
                                 </div>
@@ -3981,19 +4143,34 @@
     <template id="tpl-viewSteamProfilePanel">
     <section id="viewSteamProfilePanel" class="tab-view-panel mod-panel" hidden aria-labelledby="steamProfileTitle">
         <div class="mod-head">
-            <h2 id="steamProfileTitle" data-abbr="🎲 STEAM PROFILE &amp; LIBRARY|🎲 STEAM PROFILE|🎲 STEAM">🎲 STEAM PROFILE &amp; LIBRARY</h2>
+            <h2 id="steamProfileTitle" data-abbr="🎲 GAMING LIBRARY|🎲 LIBRARY|🎲 GAMES">🎲 GAMING LIBRARY</h2>
             <div class="mod-toolbar">
-                <span class="diag-pill diag-ok" title="Active gaming platform">Steam</span>
-                <span class="diag-pill diag-neutral" title="Planned future platform integrations">Epic · GOG Planned</span>
-                <form id="sp-search-form" class="panel-actions" style="margin:0;">
-                    <input id="sp-search-input" class="tab-search-input" aria-label="Search SteamID64, vanity name, or profile URL" placeholder="SteamID64, vanity ID, or profile URL…">
-                    <button class="console-clear-btn btn-accent-action" type="submit">🔍 Lookup</button>
-                </form>
-                <button id="sp-refresh-btn" class="console-clear-btn" type="button" title="Refresh local Steam manifests &amp; profile">↻ Refresh</button>
-                <button id="sp-apikey-toggle" class="console-clear-btn" type="button" title="Configure optional Steam Web API key (encrypted via Windows DPAPI)">🔑 API Key</button>
+                <span id="gl-steam-toolbar" class="panel-actions" style="margin:0;">
+                    <form id="sp-search-form" class="panel-actions" style="margin:0;">
+                        <input id="sp-search-input" class="tab-search-input" aria-label="Search SteamID64, vanity name, or profile URL" placeholder="SteamID64, vanity ID, or profile URL…">
+                        <button class="console-clear-btn btn-accent-action" type="submit">🔍 Lookup</button>
+                    </form>
+                    <button id="sp-refresh-btn" class="console-clear-btn" type="button" title="Refresh local Steam manifests &amp; profile">↻ Refresh</button>
+                    <button id="gl-open-steam" class="console-clear-btn" type="button" title="Open Steam client">🚀 Open Steam</button>
+                    <button id="sp-apikey-toggle" class="console-clear-btn" type="button" title="Configure optional Steam Web API key (encrypted via Windows DPAPI)">🔑 API Key</button>
+                </span>
+                <span id="gl-store-toolbar" class="panel-actions" style="margin:0;" hidden>
+                    <button id="gl-open-store-client" class="console-clear-btn" type="button" hidden>🚀 Open Launcher</button>
+                    <button id="gl-stores-refresh" class="console-clear-btn" type="button" title="Rescan installed game stores &amp; manifests">↻ Rescan Stores</button>
+                </span>
             </div>
         </div>
 
+        <div id="gl-provider-tabs" class="panel-actions gl-provider-bar" role="tablist" aria-label="Gaming Library providers">
+            <button type="button" class="filter-pill active" data-gl-tab="steam" role="tab" aria-selected="true">🎲 Steam</button>
+            <button type="button" class="filter-pill" data-gl-tab="epic" role="tab" aria-selected="false">🏪 Epic Games</button>
+            <button type="button" class="filter-pill" data-gl-tab="gog" role="tab" aria-selected="false">🌌 GOG</button>
+            <button type="button" class="filter-pill" data-gl-tab="ea" role="tab" aria-selected="false">🟠 EA</button>
+            <button type="button" class="filter-pill" data-gl-tab="ubisoft" role="tab" aria-selected="false">🌀 Ubisoft</button>
+            <button type="button" class="filter-pill" data-gl-tab="roulette" role="tab" aria-selected="false">🎰 Game Roulette</button>
+        </div>
+
+        <div id="gl-pane-steam" class="gl-pane">
         <div id="sp-apikey-card" class="mod-card" style="margin-bottom:8px;" hidden>
             <div class="mod-card-head">
                 <strong>🔑 Steam Web API Key (Encrypted via Windows DPAPI)</strong>
@@ -4061,6 +4238,9 @@
                 <div id="sp-show-more-wrap" class="mod-show-more-bar" hidden></div>
             </div>
         </div>
+        </div>
+        <div id="gl-pane-store" class="gl-pane" hidden></div>
+        <div id="gl-pane-roulette" class="gl-pane" hidden></div>
     </section>
     </template>
 
@@ -4113,6 +4293,96 @@
         <p id="pl-status" class="mod-status" role="status">Scanning ADB devices…</p>
         <div class="mod-scroll">
             <div id="pl-devices-grid" class="mod-grid"></div>
+
+            <div id="pl-hub-card" class="mod-card" style="margin-top:10px;" hidden>
+                <div class="mod-card-head" style="flex-wrap:wrap;gap:8px;">
+                    <strong>📲 Android Hub — Notifications, SMS &amp; Clipboard Sync</strong>
+                    <div class="panel-actions" style="flex-wrap:wrap;">
+                        <select id="pl-hub-device" class="tab-sort-select" aria-label="Select connected Android device"></select>
+                        <div class="mod-filter-bar" style="margin:0;" role="tablist" aria-label="Android Hub sections">
+                            <button type="button" class="mod-filter-pill active" data-pl-tab="notifs">🔔 Notifications</button>
+                            <button type="button" class="mod-filter-pill" data-pl-tab="sms">💬 SMS &amp; Messaging</button>
+                            <button type="button" class="mod-filter-pill" data-pl-tab="clip">📋 Clipboard Sync</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="pl-pane-notifs" style="margin-top:8px;">
+                    <div class="pl-guide-banner">
+                        Mirrors active Android notifications over USB or Wi-Fi ADB (read-only). Toggle <strong>Show Ongoing</strong> to include media players and background status notifications.
+                    </div>
+                    <div class="mod-toolbar" style="margin-bottom:8px;flex-wrap:wrap;">
+                        <button id="pl-notifs-load" class="console-clear-btn btn-accent-action" type="button">↻ Refresh</button>
+                        <label class="settings-check"><input id="pl-notifs-ongoing" type="checkbox"> Show Ongoing</label>
+                        <label class="settings-check"><input id="pl-notifs-auto" type="checkbox"> Auto-Refresh (10s)</label>
+                        <span id="pl-notifs-status" class="mod-card-sub">Loading active Android notifications…</span>
+                    </div>
+                    <div id="pl-notifs-list" class="mod-grid"></div>
+                </div>
+
+                <div id="pl-pane-sms" style="margin-top:8px;" hidden>
+                    <div class="mod-toolbar" style="margin-bottom:8px;flex-wrap:wrap;">
+                        <button id="pl-sms-load" class="console-clear-btn btn-accent-action" type="button">↻ Refresh</button>
+                        <button id="pl-sms-mirror-app" class="console-clear-btn" type="button" title="Open your phone's Messages app and launch scrcpy mirroring">📱 Mirror Messages App</button>
+                        <button id="pl-sms-web" class="console-clear-btn" type="button" title="Open messages.google.com/web">🌐 Google Messages Web</button>
+                        <span id="pl-sms-live-badge" class="diag-pill diag-ok" title="Automatically updates when a new message arrives on your phone">● Live Sync</span>
+                        <span id="pl-sms-status" class="mod-card-sub"></span>
+                    </div>
+                    <div class="pl-sms-layout">
+                        <aside class="pl-sms-sidebar">
+                            <div class="pl-sms-side-head">
+                                <strong>Conversations</strong>
+                                <button id="pl-sms-new" class="console-clear-btn" type="button">+ New</button>
+                            </div>
+                            <div id="pl-sms-convs" class="pl-sms-conv-list"></div>
+
+                            <div class="pl-sms-side-head" style="margin-top:4px;">
+                                <strong>Quick Contacts</strong>
+                                <span id="pl-contacts-hint" class="mod-card-sub"></span>
+                            </div>
+                            <div id="pl-sms-contacts" class="pl-sms-conv-list"></div>
+                            <form id="pl-contact-form" class="pl-contact-form">
+                                <input id="pl-contact-name" class="tab-search-input" placeholder="Contact name" required>
+                                <input id="pl-contact-phone" class="tab-search-input" placeholder="Recipient's #" required>
+                                <button class="console-clear-btn" type="submit">+ Save</button>
+                            </form>
+                        </aside>
+
+                        <div class="pl-sms-main">
+                            <div class="pl-sms-thread-head">
+                                <strong id="pl-sms-thread-title">New Message</strong>
+                                <span id="pl-sms-thread-badge" class="diag-pill diag-neutral">Draft</span>
+                            </div>
+                            <div id="pl-sms-thread" class="pl-sms-thread"></div>
+                            <form id="pl-sms-form" class="pl-sms-composer">
+                                <label class="pl-sms-field">
+                                    <span>To</span>
+                                    <input id="pl-sms-phone" class="tab-search-input" placeholder="Recipient phone number (e.g. +1 555-123-4567)" required>
+                                </label>
+                                <label class="pl-sms-field">
+                                    <span>Message</span>
+                                    <div class="pl-sms-send-row">
+                                        <input id="pl-sms-body" class="tab-search-input flex-fill" placeholder="Type a message… (Enter to send)" required>
+                                        <button id="pl-sms-send-btn" class="console-clear-btn btn-accent-action" type="submit">➤ Send</button>
+                                    </div>
+                                </label>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="pl-pane-clip" style="margin-top:8px;" hidden>
+                    <div class="mod-toolbar" style="margin-bottom:8px;flex-wrap:wrap;">
+                        <button id="pl-clip-push-pc" class="console-clear-btn btn-accent-action" type="button">📤 PC Clipboard → Phone</button>
+                        <button id="pl-clip-pull-phone" class="console-clear-btn" type="button">📥 Phone Clipboard → PC</button>
+                    </div>
+                    <form id="pl-clip-form" class="mod-toolbar" style="flex-wrap:wrap;">
+                        <input id="pl-clip-input" class="tab-search-input flex-fill" placeholder="Optional custom text to push directly to your Android clipboard…">
+                        <button class="console-clear-btn" type="submit">📤 Push Custom Text</button>
+                    </form>
+                    <pre id="pl-clip-preview" class="mod-card-sub mod-mono" style="white-space:pre-wrap;margin-top:8px;"></pre>
+                </div>
+            </div>
         </div>
     </section>
     </template>

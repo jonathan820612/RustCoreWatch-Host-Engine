@@ -17,7 +17,7 @@
       "backgroundColor": "#10131b"
     }],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' http://corewatch-wallpaper.localhost http://corewatch-icon.localhost https://avatars.steamstatic.com https://avatars.akamai.steamstatic.com https://avatars.cloudflare.steamstatic.com https://avatars.fastly.steamstatic.com https://shared.akamai.steamstatic.com https://shared.fastly.steamstatic.com https://cdn.cloudflare.steamstatic.com https://cdn.akamai.steamstatic.com https://cdn.fastly.steamstatic.com https://steamcdn-a.akamaihd.net; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data: http://corewatch-wallpaper.localhost http://corewatch-icon.localhost https://*.steamstatic.com https://*.akamaihd.net https://avatars.steamstatic.com https://avatars.akamai.steamstatic.com https://avatars.cloudflare.steamstatic.com https://avatars.fastly.steamstatic.com https://shared.akamai.steamstatic.com https://shared.fastly.steamstatic.com https://cdn.cloudflare.steamstatic.com https://cdn.akamai.steamstatic.com https://cdn.fastly.steamstatic.com https://steamcdn-a.akamaihd.net; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": { "active": false, "publisher": "CoreWatch", "icon": ["icons/icon.ico"] }

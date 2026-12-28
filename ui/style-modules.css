@@ -76,6 +76,8 @@
     margin-bottom: 10px;
     flex: 0 0 auto;
 }
+#netSubViewPills { display: none; }
+html[data-popout-kind="tab"] #netSubViewPills { display: flex; }
 .filter-pill {
     background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
     border: 1px solid var(--cw-border-strong);

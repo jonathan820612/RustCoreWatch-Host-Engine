@@ -32,6 +32,9 @@ function createSteamProfile(invoke) {
         const h = mins / 60;
         return h >= 100 ? `${Math.round(h)} h` : `${h.toFixed(1)} h`;
     }
+    function isLikelyApiKey(s) {
+        return /^[a-f0-9]{32}$/i.test((s || "").trim());
+    }
 
     let snapshot = null;
     let activeFilter = "all";
@@ -121,6 +124,7 @@ function createSteamProfile(invoke) {
             img.src = p.avatarUrl;
             img.alt = `${p.personaName} avatar`;
             img.className = "sp-avatar";
+            img.referrerPolicy = "no-referrer";
             img.loading = "lazy";
             img.onerror = () => {
                 if (img.parentNode) img.replaceWith(makeFallback());
@@ -241,6 +245,7 @@ function createSteamProfile(invoke) {
         img.src = game.headerImage;
         img.alt = game.name;
         img.className = "sp-roulette-thumb";
+        img.referrerPolicy = "no-referrer";
         img.loading = "lazy";
         img.onerror = () => { img.style.display = "none"; };
 
@@ -353,6 +358,7 @@ function createSteamProfile(invoke) {
                 img.src = g.headerImage;
                 img.alt = "";
                 img.className = "sp-game-thumb";
+                img.referrerPolicy = "no-referrer";
                 img.loading = "lazy";
                 img.onerror = () => { img.style.display = "none"; };
                 const titleWrap = el("div", "sp-game-title-wrap");
@@ -488,9 +494,18 @@ function createSteamProfile(invoke) {
 
     byId("sp-search-form")?.addEventListener("submit", (ev) => {
         ev.preventDefault();
-        const q = byId("sp-search-input")?.value.trim() || "";
+        const inp = byId("sp-search-input");
+        const q = inp?.value.trim() || "";
         if (!q) {
             toast("Enter a SteamID64, vanity name, or Steam profile URL.", "info");
+            return;
+        }
+        if (isLikelyApiKey(q)) {
+            if (inp) inp.value = "";
+            const keyCard = byId("sp-apikey-card");
+            if (keyCard) keyCard.hidden = false;
+            byId("sp-apikey-input")?.focus();
+            toast("That looks like a Steam Web API key — paste it in 🔑 API Key instead.", "warn", 4200);
             return;
         }
         void loadSnapshot(q);
@@ -504,6 +519,8 @@ function createSteamProfile(invoke) {
         ev.preventDefault();
         const key = byId("sp-apikey-input")?.value.trim() || "";
         if (!key) return;
+        const searchInp = byId("sp-search-input");
+        if (searchInp && isLikelyApiKey(searchInp.value)) searchInp.value = "";
         const ok = await runSteamAction({ kind: "save_api_key", api_key: key }, true);
         if (ok) {
             const inp = byId("sp-apikey-input");

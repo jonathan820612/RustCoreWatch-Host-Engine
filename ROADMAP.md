@@ -41,9 +41,9 @@ For all shipped features and past changelogs, see **[Release Notes](https://gith
 
 ## 3. Gaming, Phone Link & Peripheral Expansion
 
-- [ ] **Multi-Store Game Library (Epic Games, GOG, EA, Ubisoft)**
+- [x] **Multi-Store Game Library (Epic Games, GOG, EA, Ubisoft)** *(Implemented on `dev-beta`)*
   - Expand **Steam Profile & Library** and **Game Roulette** with local manifest detection and unified owned/installed tracking across additional PC game stores.
-- [ ] **Phone Link Phase 2 (SMS, Notifications & Clipboard Sync)**
+- [x] **Phone Link Phase 2 (SMS, Notifications & Clipboard Sync)** *(Implemented on `dev-beta`)*
   - Add SMS read/reply, Android notification mirroring, and secure local clipboard sync on top of the Phase 1 ADB + `scrcpy` Android Hub.
 
 ---
@@ -70,15 +70,15 @@ For all shipped features and past changelogs, see **[Release Notes](https://gith
 
 ## 6. Power-User Utilities & Process Workbench
 
-- [ ] **🔓 File Locksmith ("Who's Locking This File?")**
+- [x] **🔓 File Locksmith ("Who's Locking This File?")** *(Implemented on `dev-beta`)*
   - Uses the native Win32 Restart Manager API (`RmStartSession` / `RmGetList`, zero kernel drivers) inside **Tasks & Ports** / **Disk Map** to show which processes lock a file or folder, with safe termination (protecting OS & anti-cheat processes).
 - [x] **📦 App Center: Pin / Ignore Versions & Package Bundle Export/Import**
   - Let users **Pin** or **Skip Version** on noisy apps in Updates, and **Export / Import a Package Bundle (`.json`)** to 1-click reinstall their software stack on a fresh Windows setup.
 - [x] **🗑️ App Center: Bulk Uninstall & Post-Uninstall Leftover Folder Scanner**
   - Multi-select checkboxes for sequential **Bulk Uninstall**, plus an optional post-uninstall scan of `AppData`, `ProgramData`, and `Program Files` for leftover app folders (sent safely to the **Recycle Bin** — zero snake-oil registry cleaners).
-- [ ] **🧹 Safe Disk & Cache Cleaner**
+- [x] **🧹 Safe Disk & Cache Cleaner** *(Implemented on `dev-beta`)*
   - Dry-run preview of real GB-level caches (`%TEMP%`, Windows Update cache, crash minidumps, DirectX/NVIDIA/AMD shader caches, and Discord/Steam/VS Code caches) integrated with **Disk Map**.
-- [ ] **📝 Hosts File & Environment Variables (`PATH`) Editor**
+- [x] **📝 Hosts File & Environment Variables (`PATH`) Editor** *(Implemented on `dev-beta`)*
   - Clean toggleable `hosts` file editor (with automatic backup) and User/System `PATH` inspector that highlights missing or duplicate directories.
 - [x] **📊 Pro Processes Workbench (Process Lasso–Inspired)**
   - Collapsible top telemetry strip (**CPU / GPU / RAM** live timeline graph + per-core/CCD utilization bars), **`All Processes` / `Active Processes`** filter tabs, compact dense table with real process icons + **Priority / Affinity / I/O Priority / Threads / Status** columns + right-click persistent rules (respecting **Anti-Cheat Safe Mode**), and a live bottom summary bar.

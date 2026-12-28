@@ -163,6 +163,72 @@ $BuildEngineScript = {
         return $clean
     }
 
+    function Resolve-RcPath {
+        $kitsRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
+        if (Test-Path -LiteralPath $kitsRoot) {
+            $rc = Get-ChildItem -Path $kitsRoot -Recurse -Filter "rc.exe" -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -like "*\x64\*" } |
+                Sort-Object FullName -Descending |
+                Select-Object -First 1 -ExpandProperty FullName
+            if ($rc) { return $rc }
+        }
+        $cmd = Get-Command "rc.exe" -ErrorAction SilentlyContinue
+        if ($cmd) { return $cmd.Source }
+        return $null
+    }
+
+    function Format-BuildDuration {
+        param([double]$Seconds)
+        $s = [Math]::Max(0, [int][Math]::Round($Seconds))
+        $ts = [TimeSpan]::FromSeconds($s)
+        if ($ts.TotalHours -ge 1) { return ("{0}:{1:D2}:{2:D2}" -f [int]$ts.TotalHours, $ts.Minutes, $ts.Seconds) }
+        return ("{0:D2}:{1:D2}" -f [int][Math]::Floor($ts.TotalMinutes), $ts.Seconds)
+    }
+
+    function Get-BuilderTimings {
+        param([string]$DistRoot)
+        $defaults = [ordered]@{ CargoWarmSec = 25.0; CargoColdSec = 135.0; ZipSec = 6.0; IsccSec = 12.0 }
+        $path = Join-Path $DistRoot ".builder-timings.json"
+        if (Test-Path -LiteralPath $path) {
+            try {
+                $raw = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+                if ($raw.CargoWarmSec -gt 1) { $defaults.CargoWarmSec = [double]$raw.CargoWarmSec }
+                if ($raw.CargoColdSec -gt 5) { $defaults.CargoColdSec = [double]$raw.CargoColdSec }
+                if ($raw.ZipSec -gt 0.5)     { $defaults.ZipSec       = [double]$raw.ZipSec }
+                if ($raw.IsccSec -gt 1)      { $defaults.IsccSec      = [double]$raw.IsccSec }
+            } catch {}
+        }
+        return $defaults
+    }
+
+    function Save-BuilderTimings {
+        param([string]$DistRoot, [hashtable]$Timings)
+        try {
+            if (-not (Test-Path -LiteralPath $DistRoot)) {
+                $null = New-Item -ItemType Directory -Path $DistRoot -Force
+            }
+            $path = Join-Path $DistRoot ".builder-timings.json"
+            ($Timings | ConvertTo-Json -Depth 2) | Set-Content -LiteralPath $path -Encoding UTF8
+        } catch {}
+    }
+
+    function Set-BuildStage {
+        param(
+            [hashtable]$ProgressState,
+            [string]$Stage,
+            [double]$MinPct,
+            [double]$MaxPct,
+            [double]$EstSec
+        )
+        if ($null -eq $ProgressState) { return }
+        $ProgressState.Stage = $Stage
+        $ProgressState.StageStartUtc = [DateTime]::UtcNow
+        $ProgressState.StageMinPct = $MinPct
+        $ProgressState.StageMaxPct = $MaxPct
+        $ProgressState.StageEstSec = [Math]::Max(1.0, $EstSec)
+        if ($MinPct -gt $ProgressState.Percent) { $ProgressState.Percent = $MinPct }
+    }
+
     function Update-ProcessPathFromRegistry {
         $parts = New-Object System.Collections.Generic.List[string]
         $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
@@ -172,6 +238,12 @@ $BuildEngineScript = {
             (Join-Path $env:USERPROFILE ".cargo\bin"),
             $env:PATH
         )
+        $rcPath = Resolve-RcPath
+        if ($rcPath) {
+            $env:RC = $rcPath
+            $rcDir = Split-Path -Parent $rcPath
+            if ($rcDir -and $seen.Add($rcDir)) { $parts.Add($rcDir) }
+        }
         foreach ($src in $sources) {
             if ([string]::IsNullOrWhiteSpace($src)) { continue }
             foreach ($p in ($src -split ';')) {
@@ -406,7 +478,8 @@ $BuildEngineScript = {
             [string]$FilePath,
             [string[]]$Arguments,
             [string]$WorkingDirectory,
-            [System.Collections.Concurrent.ConcurrentQueue[string]]$LogQueue
+            [System.Collections.Concurrent.ConcurrentQueue[string]]$LogQueue,
+            [scriptblock]$OnLine = $null
         )
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $FilePath
@@ -441,6 +514,9 @@ $BuildEngineScript = {
             param([string]$Text)
             if ([string]::IsNullOrWhiteSpace($Text)) { return }
             $LogQueue.Enqueue($Text)
+            if ($null -ne $OnLine) {
+                try { & $OnLine $Text } catch {}
+            }
             $tail.Add($Text)
             if ($tail.Count -gt 10) { $tail.RemoveAt(0) }
             if ($firstErrors.Count -lt 6 -and $Text -match '(?i)(^error[:\[]|linker .* not found|cannot find|edition2024|not recognized|fatal error)') {
@@ -497,12 +573,14 @@ $BuildEngineScript = {
     function Invoke-InstallPrerequisites {
         param(
             [string]$WorkingDirectory,
-            [System.Collections.Concurrent.ConcurrentQueue[string]]$LogQueue
+            [System.Collections.Concurrent.ConcurrentQueue[string]]$LogQueue,
+            [hashtable]$ProgressState = $null
         )
         $Log = { param($m) $LogQueue.Enqueue($m) }
         $prereq = Get-BuilderPrerequisites
         if ($prereq.AllReady) {
             & $Log "All required build tools are already installed and ready."
+            if ($null -ne $ProgressState) { $ProgressState.Percent = 100; $ProgressState.Stage = "All requirements ready!" }
             return $prereq
         }
 
@@ -513,6 +591,7 @@ $BuildEngineScript = {
         & $Log "Installing missing build tools: $($prereq.MissingNames -join ', ')..."
 
         # Step 1: Rust Compiler (1.85+)
+        Set-BuildStage -ProgressState $ProgressState -Stage "[1/3] Checking / installing Rust Compiler..." -MinPct 5 -MaxPct 30 -EstSec 60
         if (-not $prereq.RustOk) {
             $rustup = Resolve-RustupPath
             if (-not $rustup) {
@@ -542,6 +621,7 @@ $BuildEngineScript = {
         }
 
         # Step 2: Microsoft C++ Build Tools & Windows SDK
+        Set-BuildStage -ProgressState $ProgressState -Stage "[2/3] Checking / installing C++ Build Tools & Windows SDK..." -MinPct 30 -MaxPct 80 -EstSec 240
         if (-not $prereq.MsvcOk) {
             & $Log "[2/3] Installing Microsoft C++ Build Tools & Windows SDK (this may take 3-8 minutes; accept the Windows permission prompt if shown)..."
             $vcArgs = @(
@@ -560,6 +640,7 @@ $BuildEngineScript = {
         }
 
         # Step 3: Inno Setup 6
+        Set-BuildStage -ProgressState $ProgressState -Stage "[3/3] Checking / installing Inno Setup 6..." -MinPct 80 -MaxPct 98 -EstSec 30
         if (-not $prereq.IsccOk) {
             & $Log "[3/3] Installing Inno Setup 6 (JRSoftware.InnoSetup)..."
             $isccArgs = @(
@@ -579,8 +660,10 @@ $BuildEngineScript = {
         $after = Get-BuilderPrerequisites
         if ($after.AllReady) {
             & $Log "All required build tools are now installed and ready!"
+            if ($null -ne $ProgressState) { $ProgressState.Percent = 100; $ProgressState.Stage = "All requirements installed!" }
         } else {
             & $Log "Still missing after setup: $($after.MissingNames -join ', '). If a tool just finished installing, try restarting this window or restarting Windows."
+            if ($null -ne $ProgressState) { $ProgressState.Percent = 100; $ProgressState.Stage = "Setup finished (review missing items)" }
         }
         return $after
     }
@@ -871,7 +954,8 @@ $BuildEngineScript = {
             [bool]$WithPawnIo,
             [bool]$WithPortableZip,
             [bool]$AdminDefault,
-            [System.Collections.Concurrent.ConcurrentQueue[string]]$LogQueue
+            [System.Collections.Concurrent.ConcurrentQueue[string]]$LogQueue,
+            [hashtable]$ProgressState = $null
         )
 
         $Log = { param($m) $LogQueue.Enqueue($m) }
@@ -881,6 +965,26 @@ $BuildEngineScript = {
             $missingBullets = ($prereq.MissingNames | ForEach-Object { "  - $_" }) -join "`n"
             throw "This PC is missing required build tools:`n$missingBullets`n`nClick 'Install Missing Requirements' in the right panel to install them automatically, then try building again."
         }
+
+        $timings = Get-BuilderTimings $Ctx.CustomDistRoot
+        $releaseExe = Join-Path $Ctx.ProjectRoot "target\release\RustCoreWatch.exe"
+        $agentExe   = Join-Path $Ctx.ProjectRoot "target\release\corewatch-agent.exe"
+        $isWarm = (Test-Path -LiteralPath $releaseExe)
+        $cargoEst = if ($isWarm) { [double]$timings.CargoWarmSec } else { [double]$timings.CargoColdSec }
+        $zipEst   = if ($WithPortableZip) { [double]$timings.ZipSec } else { 0.0 }
+        $isccEst  = [double]$timings.IsccSec
+        $stageEst = 4.0
+        $totalEst = $cargoEst + $stageEst + $zipEst + $isccEst + 2.0
+
+        if ($null -ne $ProgressState) {
+            $ProgressState.TotalEstSec = $totalEst
+            $ProgressState.CratesCompiled = 0
+        }
+        $cargoMax = if ($WithPortableZip) { 70.0 } else { 74.0 }
+        $stageMax = if ($WithPortableZip) { 76.0 } else { 80.0 }
+        $zipMax   = if ($WithPortableZip) { 84.0 } else { 80.0 }
+
+        Set-BuildStage -ProgressState $ProgressState -Stage "Preparing custom build configuration..." -MinPct 1 -MaxPct 4 -EstSec 2
 
         $safeTag = Get-SafeTag $RawTag
         $selectedOrdered = @($Ctx.AllModuleIds | Where-Object { $SelectedIds -contains $_ })
@@ -899,16 +1003,34 @@ $BuildEngineScript = {
         & $Log "Preparing custom build '$safeTag' (Mode: $BuildMode, Modules: $($selectedOrdered.Count)/$($Ctx.AllModuleIds.Count))..."
         & $Log "Stack Code: $stackCode"
 
-        $releaseExe = Join-Path $Ctx.ProjectRoot "target\release\RustCoreWatch.exe"
-        $agentExe   = Join-Path $Ctx.ProjectRoot "target\release\corewatch-agent.exe"
-
         $cargoExe = $prereq.CargoPath
         $cargoArgs = @("build", "--release", "--locked", "--bin", "RustCoreWatch")
         if ($WithFleetAgent) {
             $cargoArgs += @("--features", "fleet-agent", "--bin", "corewatch-agent")
         }
+        Set-BuildStage -ProgressState $ProgressState -Stage "Compiling release binary (cargo build)..." -MinPct 4 -MaxPct $cargoMax -EstSec $cargoEst
+        $cargoSw = [System.Diagnostics.Stopwatch]::StartNew()
+        $cargoOnLine = {
+            param([string]$line)
+            if ($null -eq $ProgressState) { return }
+            if ($line -match '^\s*Compiling\s+([^\s]+)') {
+                $crate = $Matches[1]
+                $ProgressState.CratesCompiled = [int]$ProgressState.CratesCompiled + 1
+                if ($crate -eq 'corewatch-rust') {
+                    $ProgressState.Stage = "Compiling & linking RustCoreWatch.exe..."
+                    $bump = 4.0 + (($cargoMax - 4.0) * 0.72)
+                    if ($bump -gt $ProgressState.Percent) { $ProgressState.Percent = $bump }
+                } else {
+                    $ProgressState.Stage = "Compiling $crate ($($ProgressState.CratesCompiled) crate(s))..."
+                }
+            } elseif ($line -match '^\s*Finished\b') {
+                $ProgressState.Stage = "Release binary compiled."
+                $ProgressState.Percent = $cargoMax
+            }
+        }
         & $Log "Running: $cargoExe $($cargoArgs -join ' ')"
-        $cargoRes = Invoke-HiddenProcess -FilePath $cargoExe -Arguments $cargoArgs -WorkingDirectory $Ctx.ProjectRoot -LogQueue $LogQueue
+        $cargoRes = Invoke-HiddenProcess -FilePath $cargoExe -Arguments $cargoArgs -WorkingDirectory $Ctx.ProjectRoot -LogQueue $LogQueue -OnLine $cargoOnLine
+        $cargoSw.Stop()
         if ($cargoRes.ExitCode -ne 0) {
             $lines = New-Object System.Collections.Generic.List[string]
             foreach ($e in $cargoRes.FirstErrors) { $lines.Add($e) }
@@ -926,6 +1048,15 @@ $BuildEngineScript = {
         if (-not (Test-Path -LiteralPath $releaseExe)) {
             throw "Release binary not found at $releaseExe"
         }
+        if ($cargoSw.Elapsed.TotalSeconds -gt 2) {
+            if ($isWarm) {
+                $timings.CargoWarmSec = [Math]::Round(($timings.CargoWarmSec * 0.6) + ($cargoSw.Elapsed.TotalSeconds * 0.4), 1)
+            } else {
+                $timings.CargoColdSec = [Math]::Round(($timings.CargoColdSec * 0.6) + ($cargoSw.Elapsed.TotalSeconds * 0.4), 1)
+            }
+        }
+
+        Set-BuildStage -ProgressState $ProgressState -Stage "Staging files, artwork & Inno Setup script..." -MinPct $cargoMax -MaxPct $stageMax -EstSec $stageEst
 
         if (Test-Path -LiteralPath $stageDir) {
             Remove-Item -LiteralPath $stageDir -Recurse -Force
@@ -1019,9 +1150,15 @@ $BuildEngineScript = {
 
         $artifacts = New-Object System.Collections.Generic.List[string]
         if ($WithPortableZip) {
+            Set-BuildStage -ProgressState $ProgressState -Stage "Packaging Portable .zip archive..." -MinPct $stageMax -MaxPct $zipMax -EstSec $timings.ZipSec
+            $zipSw = [System.Diagnostics.Stopwatch]::StartNew()
             & $Log "Packaging Portable ZIP: $zipOut"
             if (Test-Path -LiteralPath $zipOut) { Remove-Item -LiteralPath $zipOut -Force }
             Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipOut -CompressionLevel Optimal -Force
+            $zipSw.Stop()
+            if ($zipSw.Elapsed.TotalSeconds -gt 0.5) {
+                $timings.ZipSec = [Math]::Round(($timings.ZipSec * 0.6) + ($zipSw.Elapsed.TotalSeconds * 0.4), 1)
+            }
             $artifacts.Add($zipOut)
         }
 
@@ -1030,6 +1167,19 @@ $BuildEngineScript = {
             throw "Inno Setup 6 (ISCC.exe) was not found. Install it via: winget install JRSoftware.InnoSetup"
         }
 
+        Set-BuildStage -ProgressState $ProgressState -Stage "Compiling Inno Setup installer (LZMA2)..." -MinPct $zipMax -MaxPct 96 -EstSec $isccEst
+        $isccSw = [System.Diagnostics.Stopwatch]::StartNew()
+        $isccOnLine = {
+            param([string]$line)
+            if ($null -eq $ProgressState) { return }
+            if ($line -match '^\s*Compressing\s+(.+)$') {
+                $leaf = Split-Path -Leaf ($Matches[1].Trim())
+                $ProgressState.Stage = "Compressing installer: $leaf"
+            } elseif ($line -match 'Successful compile') {
+                $ProgressState.Stage = "Installer compiled."
+                $ProgressState.Percent = 96
+            }
+        }
         & $Log "Compiling installer with Inno Setup ($iscc)..."
         $setupArgs = @(
             "/DMyAppVersion=$($Ctx.AppVersion)",
@@ -1044,7 +1194,8 @@ $BuildEngineScript = {
         }
         $setupArgs += $issOut
 
-        $isccRes = Invoke-HiddenProcess -FilePath $iscc -Arguments $setupArgs -WorkingDirectory $Ctx.BuildDir -LogQueue $LogQueue
+        $isccRes = Invoke-HiddenProcess -FilePath $iscc -Arguments $setupArgs -WorkingDirectory $Ctx.BuildDir -LogQueue $LogQueue -OnLine $isccOnLine
+        $isccSw.Stop()
         if ($isccRes.ExitCode -ne 0) {
             $errLines = New-Object System.Collections.Generic.List[string]
             foreach ($e in $isccRes.FirstErrors) { $errLines.Add($e) }
@@ -1057,14 +1208,23 @@ $BuildEngineScript = {
         if (-not (Test-Path -LiteralPath $setupOut)) {
             throw "Expected custom installer not found at $setupOut"
         }
+        if ($isccSw.Elapsed.TotalSeconds -gt 1) {
+            $timings.IsccSec = [Math]::Round(($timings.IsccSec * 0.6) + ($isccSw.Elapsed.TotalSeconds * 0.4), 1)
+        }
         $artifacts.Add($setupOut)
 
+        Set-BuildStage -ProgressState $ProgressState -Stage "Computing SHA-256 checksums..." -MinPct 96 -MaxPct 99 -EstSec 1
         $sumLines = New-Object System.Collections.Generic.List[string]
         foreach ($f in $artifacts) {
             $h = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant()
             $sumLines.Add("$h  $(Split-Path -Leaf $f)")
         }
         $sumLines | Set-Content -LiteralPath $sumsOut -Encoding ASCII
+        Save-BuilderTimings $Ctx.CustomDistRoot $timings
+        if ($null -ne $ProgressState) {
+            $ProgressState.Percent = 100
+            $ProgressState.Stage = "Build complete!"
+        }
 
         & $Log "SUCCESS! Custom installer built: $setupOut"
         return [ordered]@{
@@ -1101,7 +1261,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="RustCoreWatch - Interactive Custom Installer Builder"
-        Width="1120" Height="800" MinWidth="960" MinHeight="660"
+        Width="1120" Height="840" MinWidth="960" MinHeight="720"
         WindowStartupLocation="CenterScreen"
         Background="#0F172A" Foreground="#E2E8F0" FontFamily="Segoe UI">
     <Window.Resources>
@@ -1273,14 +1433,27 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
             </Border>
         </Grid>
 
-        <!-- Bottom Log + Actions -->
+        <!-- Bottom Progress + Log + Actions -->
         <Grid Grid.Row="4" Margin="0,10,0,0">
             <Grid.RowDefinitions>
-                <RowDefinition Height="145"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="135"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <TextBox x:Name="LogBox" Grid.Row="0" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11.5" Margin="0,0,0,8"/>
-            <DockPanel Grid.Row="1">
+            <Border x:Name="BuildProgressCard" Grid.Row="0" Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="9,7" Margin="0,0,0,8">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,5">
+                        <TextBlock x:Name="TxtBuildStage" Text="Ready to build" FontSize="11.5" FontWeight="SemiBold" Foreground="#CBD5E1" TextTrimming="CharacterEllipsis" DockPanel.Dock="Left"/>
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
+                            <TextBlock x:Name="TxtBuildEta" Text="Elapsed 00:00  |  Est. —" FontSize="11" Foreground="#94A3B8" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtBuildPercent" Text="0%" FontSize="12" FontWeight="Bold" Foreground="#38BDF8" MinWidth="36" TextAlignment="Right" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <ProgressBar x:Name="BuildProgressBar" Height="11" Minimum="0" Maximum="100" Value="0" Background="#0F172A" Foreground="#38BDF8" BorderBrush="#334155" BorderThickness="1"/>
+                </StackPanel>
+            </Border>
+            <TextBox x:Name="LogBox" Grid.Row="1" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11.5" Margin="0,0,0,8"/>
+            <DockPanel Grid.Row="2">
                 <TextBlock x:Name="IsccStatusText" DockPanel.Dock="Left" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="11.5"/>
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
                     <Button x:Name="BtnOpenOut" Content="Open Output Folder"/>
@@ -1309,6 +1482,10 @@ $ChkPawnIo       = $window.FindName("ChkPawnIo")
 $ChkAdmin        = $window.FindName("ChkAdmin")
 $ChkZip          = $window.FindName("ChkZip")
 $LogBox          = $window.FindName("LogBox")
+$BuildProgressBar = $window.FindName("BuildProgressBar")
+$TxtBuildStage    = $window.FindName("TxtBuildStage")
+$TxtBuildEta      = $window.FindName("TxtBuildEta")
+$TxtBuildPercent  = $window.FindName("TxtBuildPercent")
 $IsccStatusText  = $window.FindName("IsccStatusText")
 $BtnBuild        = $window.FindName("BtnBuild")
 $BtnOpenOut      = $window.FindName("BtnOpenOut")
@@ -1328,10 +1505,41 @@ $ChkHideUnselected.IsChecked = $true
 
 $brushOk      = [Windows.Media.BrushConverter]::new().ConvertFromString("#22C55E")
 $brushWarn    = [Windows.Media.BrushConverter]::new().ConvertFromString("#F59E0B")
+$brushErr     = [Windows.Media.BrushConverter]::new().ConvertFromString("#EF4444")
+$brushProgRun = [Windows.Media.BrushConverter]::new().ConvertFromString("#38BDF8")
 $brushReadyBg = [Windows.Media.BrushConverter]::new().ConvertFromString("#14532D")
 $brushReadyBd = [Windows.Media.BrushConverter]::new().ConvertFromString("#22C55E")
 $brushNeedBg  = [Windows.Media.BrushConverter]::new().ConvertFromString("#B45309")
 $brushNeedBd  = [Windows.Media.BrushConverter]::new().ConvertFromString("#F59E0B")
+
+$UpdateProgressUi = {
+    param([hashtable]$psState)
+    if ($null -eq $psState) { return }
+    $elapsedSec = ([DateTime]::UtcNow - $psState.StartedAtUtc).TotalSeconds
+    $stageElapsed = ([DateTime]::UtcNow - $psState.StageStartUtc).TotalSeconds
+    $minPct = [double]$psState.StageMinPct
+    $maxPct = [double]$psState.StageMaxPct
+    $stageEst = [Math]::Max(1.0, [double]$psState.StageEstSec)
+    $frac = [Math]::Min(0.95, $stageElapsed / $stageEst)
+    $interp = $minPct + (($maxPct - $minPct) * $frac)
+    $pct = [Math]::Max([double]$psState.Percent, $interp)
+    $pct = [Math]::Min([Math]::Max(0.0, $pct), 99.0)
+    $psState.Percent = $pct
+    $pctInt = [int][Math]::Round($pct)
+    $BuildProgressBar.Value = $pct
+    $TxtBuildPercent.Text = "$pctInt%"
+    $TxtBuildStage.Text = [string]$psState.Stage
+    $totalEst = [double]$psState.TotalEstSec
+    $etaSec = if ($totalEst -gt $elapsedSec) {
+        $totalEst - $elapsedSec
+    } elseif ($pct -gt 5) {
+        [Math]::Max(0.0, ($elapsedSec * (100.0 - $pct)) / $pct)
+    } else {
+        0.0
+    }
+    $etaLabel = if ($etaSec -gt 0.5) { "~$(Format-BuildDuration $etaSec) left" } else { "finishing…" }
+    $TxtBuildEta.Text = "Elapsed $(Format-BuildDuration $elapsedSec)  |  Est. $etaLabel"
+}
 
 $symCheck = [string][char]0x2713
 $symCross = [string][char]0x2717
@@ -1556,9 +1764,11 @@ $InstallTimer.Add_Tick({
     while ($st.LogQueue.TryDequeue([ref]$line)) {
         & $AppendLog $line
     }
+    & $UpdateProgressUi $st.ProgressState
 
     if ($st.Handle.IsCompleted) {
         $InstallTimer.Stop()
+        $elapsedFinal = Format-BuildDuration (([DateTime]::UtcNow - $st.ProgressState.StartedAtUtc).TotalSeconds)
         try {
             $res = $st.PowerShell.EndInvoke($st.Handle)
             while ($st.LogQueue.TryDequeue([ref]$line)) {
@@ -1566,9 +1776,19 @@ $InstallTimer.Add_Tick({
             }
             if ($st.PowerShell.HadErrors) {
                 $errMsg = ($st.PowerShell.Streams.Error | ForEach-Object { $_.ToString() }) -join "`n"
+                $BuildProgressBar.Foreground = $brushErr
+                $TxtBuildPercent.Foreground = $brushErr
+                $TxtBuildStage.Text = "Requirement setup failed"
+                $TxtBuildEta.Text = "Elapsed $elapsedFinal"
                 & $AppendLog "ERROR: $errMsg"
                 [Windows.MessageBox]::Show($errMsg, "Requirement Setup Issue", "OK", "Warning") | Out-Null
             } else {
+                $BuildProgressBar.Value = 100
+                $BuildProgressBar.Foreground = $brushOk
+                $TxtBuildPercent.Text = "100%"
+                $TxtBuildPercent.Foreground = $brushOk
+                $TxtBuildStage.Text = [string]$st.ProgressState.Stage
+                $TxtBuildEta.Text = "Completed in $elapsedFinal"
                 $after = $res | Select-Object -Last 1
                 if ($after -and $after.AllReady) {
                     [Windows.MessageBox]::Show(
@@ -1640,6 +1860,21 @@ $BtnInstallDeps.Add_Click({
     $BtnRecheckDeps.IsEnabled = $false
 
     $logQueue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
+    $progState = [hashtable]::Synchronized(@{
+        Percent        = 0.0
+        Stage          = "Starting requirement setup..."
+        StartedAtUtc   = [DateTime]::UtcNow
+        StageStartUtc  = [DateTime]::UtcNow
+        StageMinPct    = 0.0
+        StageMaxPct    = 5.0
+        StageEstSec    = 5.0
+        TotalEstSec    = 330.0
+        CratesCompiled = 0
+    })
+    $BuildProgressBar.Foreground = $brushProgRun
+    $TxtBuildPercent.Foreground = $brushProgRun
+    $BuildProgressBar.Value = 0
+    $TxtBuildPercent.Text = "0%"
     $rs = [runspacefactory]::CreateRunspace()
     $rs.Open()
     $ps = [powershell]::Create()
@@ -1647,16 +1882,17 @@ $BtnInstallDeps.Add_Click({
 
     $null = $ps.AddScript($BuildEngineScript)
     $null = $ps.AddScript({
-        param($WorkDir, $LogQueue)
-        Invoke-InstallPrerequisites -WorkingDirectory $WorkDir -LogQueue $LogQueue
-    }).AddArgument($ProjectRoot).AddArgument($logQueue)
+        param($WorkDir, $LogQueue, $ProgState)
+        Invoke-InstallPrerequisites -WorkingDirectory $WorkDir -LogQueue $LogQueue -ProgressState $ProgState
+    }).AddArgument($ProjectRoot).AddArgument($logQueue).AddArgument($progState)
 
     $handle = $ps.BeginInvoke()
     $script:InstallState = @{
-        Runspace   = $rs
-        PowerShell = $ps
-        Handle     = $handle
-        LogQueue   = $logQueue
+        Runspace      = $rs
+        PowerShell    = $ps
+        Handle        = $handle
+        LogQueue      = $logQueue
+        ProgressState = $progState
     }
     $InstallTimer.Start()
 })
@@ -1671,9 +1907,11 @@ $BuildTimer.Add_Tick({
     while ($st.LogQueue.TryDequeue([ref]$line)) {
         & $AppendLog $line
     }
+    & $UpdateProgressUi $st.ProgressState
 
     if ($st.Handle.IsCompleted) {
         $BuildTimer.Stop()
+        $elapsedFinal = Format-BuildDuration (([DateTime]::UtcNow - $st.ProgressState.StartedAtUtc).TotalSeconds)
         try {
             $res = $st.PowerShell.EndInvoke($st.Handle)
             while ($st.LogQueue.TryDequeue([ref]$line)) {
@@ -1681,13 +1919,23 @@ $BuildTimer.Add_Tick({
             }
             if ($st.PowerShell.HadErrors) {
                 $errMsg = ($st.PowerShell.Streams.Error | ForEach-Object { $_.ToString() }) -join "`n"
+                $BuildProgressBar.Foreground = $brushErr
+                $TxtBuildPercent.Foreground = $brushErr
+                $TxtBuildStage.Text = "Build failed"
+                $TxtBuildEta.Text = "Elapsed $elapsedFinal"
                 & $AppendLog "ERROR: $errMsg"
                 [Windows.MessageBox]::Show($errMsg, "Custom Build Failed", "OK", "Error") | Out-Null
             } else {
+                $BuildProgressBar.Value = 100
+                $BuildProgressBar.Foreground = $brushOk
+                $TxtBuildPercent.Text = "100%"
+                $TxtBuildPercent.Foreground = $brushOk
+                $TxtBuildStage.Text = "Build complete!"
+                $TxtBuildEta.Text = "Completed in $elapsedFinal"
                 $outInfo = $res | Select-Object -Last 1
                 if ($outInfo -and $outInfo.SetupPath) {
                     [Windows.MessageBox]::Show(
-                        "Custom installer created!`n`n$($outInfo.SetupPath)`n`nStack Code: $($outInfo.StackCode)",
+                        "Custom installer created in $elapsedFinal!`n`n$($outInfo.SetupPath)`n`nStack Code: $($outInfo.StackCode)",
                         "RustCoreWatch Custom Builder",
                         "OK",
                         "Information"
@@ -1695,6 +1943,10 @@ $BuildTimer.Add_Tick({
                 }
             }
         } catch {
+            $BuildProgressBar.Foreground = $brushErr
+            $TxtBuildPercent.Foreground = $brushErr
+            $TxtBuildStage.Text = "Build failed"
+            $TxtBuildEta.Text = "Elapsed $elapsedFinal"
             & $AppendLog "ERROR: $($_.Exception.Message)"
             [Windows.MessageBox]::Show($_.Exception.Message, "Custom Build Failed", "OK", "Error") | Out-Null
         } finally {
@@ -1731,6 +1983,27 @@ $BtnBuild.Add_Click({
     $selected = @($ModuleCheckboxes.Keys | Where-Object { $ModuleCheckboxes[$_].IsChecked -eq $true })
     $chosenMode = if ($ChkHideUnselected.IsChecked -eq $true) { "baked" } else { "preset" }
 
+    $timingsNow = Get-BuilderTimings $CustomDistRoot
+    $warmNow = Test-Path -LiteralPath (Join-Path $ProjectRoot "target\release\RustCoreWatch.exe")
+    $estInit = (if ($warmNow) { [double]$timingsNow.CargoWarmSec } else { [double]$timingsNow.CargoColdSec }) + 4.0 + (if ($ChkZip.IsChecked -eq $true) { [double]$timingsNow.ZipSec } else { 0.0 }) + [double]$timingsNow.IsccSec + 2.0
+    $progState = [hashtable]::Synchronized(@{
+        Percent        = 0.0
+        Stage          = "Starting custom build..."
+        StartedAtUtc   = [DateTime]::UtcNow
+        StageStartUtc  = [DateTime]::UtcNow
+        StageMinPct    = 0.0
+        StageMaxPct    = 4.0
+        StageEstSec    = 2.0
+        TotalEstSec    = $estInit
+        CratesCompiled = 0
+    })
+    $BuildProgressBar.Foreground = $brushProgRun
+    $TxtBuildPercent.Foreground = $brushProgRun
+    $BuildProgressBar.Value = 0
+    $TxtBuildPercent.Text = "0%"
+    $TxtBuildStage.Text = "Starting custom build..."
+    $TxtBuildEta.Text = "Elapsed 00:00  |  Est. ~$(Format-BuildDuration $estInit) left"
+
     $logQueue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'
     $rs = [runspacefactory]::CreateRunspace()
     $rs.Open()
@@ -1739,7 +2012,7 @@ $BtnBuild.Add_Click({
 
     $null = $ps.AddScript($BuildEngineScript)
     $null = $ps.AddScript({
-        param($Ctx, $SelectedIds, $BuildMode, $RawTag, $WithFleetAgent, $WithSensors, $WithPawnIo, $WithPortableZip, $AdminDefault, $LogQueue)
+        param($Ctx, $SelectedIds, $BuildMode, $RawTag, $WithFleetAgent, $WithSensors, $WithPawnIo, $WithPortableZip, $AdminDefault, $LogQueue, $ProgState)
         Invoke-CustomBuild `
             -Ctx $Ctx `
             -SelectedIds $SelectedIds `
@@ -1750,15 +2023,17 @@ $BtnBuild.Add_Click({
             -WithPawnIo $WithPawnIo `
             -WithPortableZip $WithPortableZip `
             -AdminDefault $AdminDefault `
-            -LogQueue $LogQueue
-    }).AddArgument($BuilderContext).AddArgument($selected).AddArgument($chosenMode).AddArgument($OutputTagBox.Text).AddArgument($ChkAgent.IsChecked -eq $true).AddArgument($ChkSensors.IsChecked -eq $true).AddArgument($ChkPawnIo.IsChecked -eq $true).AddArgument($ChkZip.IsChecked -eq $true).AddArgument($ChkAdmin.IsChecked -eq $true).AddArgument($logQueue)
+            -LogQueue $LogQueue `
+            -ProgressState $ProgState
+    }).AddArgument($BuilderContext).AddArgument($selected).AddArgument($chosenMode).AddArgument($OutputTagBox.Text).AddArgument($ChkAgent.IsChecked -eq $true).AddArgument($ChkSensors.IsChecked -eq $true).AddArgument($ChkPawnIo.IsChecked -eq $true).AddArgument($ChkZip.IsChecked -eq $true).AddArgument($ChkAdmin.IsChecked -eq $true).AddArgument($logQueue).AddArgument($progState)
 
     $handle = $ps.BeginInvoke()
     $script:BuildState = @{
-        Runspace   = $rs
-        PowerShell = $ps
-        Handle     = $handle
-        LogQueue   = $logQueue
+        Runspace      = $rs
+        PowerShell    = $ps
+        Handle        = $handle
+        LogQueue      = $logQueue
+        ProgressState = $progState
     }
     $BuildTimer.Start()
 })

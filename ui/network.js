@@ -3,7 +3,7 @@
 function createNetworkView(invoke) {
     const view = byId("viewNetworkManagerPanel");
     const status = (message) => show("netManagerStatus", message);
-    const panes = { adapters: "netSubAdapters", diagnostics: "netSubDiagnostics", wifiroutes: "netSubWifiRoutes", traffic: "netSubTraffic" };
+    const panes = { adapters: "netSubAdapters", diagnostics: "netSubDiagnostics", wifiroutes: "netSubWifiRoutes", traffic: "netSubTraffic", hosts: "netSubHosts" };
     const subTabs = [...view.querySelectorAll("[data-netview]")];
     const probes = [...view.querySelectorAll("[data-diagnostic]")];
     const cards = byId("adapterInterfaceContainer");
@@ -22,9 +22,24 @@ function createNetworkView(invoke) {
     let dropoutTimer = 0;
     let netTabVisible = true;
 
+    const viewMeta = {
+        adapters: ["🔌 ADAPTERS & IP", "Configure IPv4/DNS settings and inspect connected physical network adapters."],
+        diagnostics: ["🧪 ACTIVE NETWORK DIAGNOSTICS", "Run ordered 4-stage connectivity checks, ping/trace/DNS probes, and dropout tracking."],
+        wifiroutes: ["🌐 ROUTES & ARP", "Inspect Wi-Fi interfaces, native IPv4 routing tables, and ARP neighbor entries."],
+        traffic: ["📊 APP TRAFFIC & FIREWALL", "Monitor per-application active connections and manage Windows Firewall rules."],
+        hosts: ["📝 WINDOWS HOSTS FILE", "Edit Windows hosts entries safely with automatic backups and DNS cache flush."]
+    };
+
     async function select(name) {
         netTabVisible = true;
         selected = name;
+        const meta = viewMeta[name];
+        if (meta) {
+            const titleEl = byId("netManagerTitle");
+            const introEl = byId("netManagerIntro");
+            if (titleEl) titleEl.textContent = meta[0];
+            if (introEl) introEl.textContent = meta[1];
+        }
         for (const [key, id] of Object.entries(panes)) byId(id).hidden = key !== name;
         for (const button of subTabs) {
             const active = button.dataset.netview === name;
@@ -32,6 +47,7 @@ function createNetworkView(invoke) {
             button.setAttribute("aria-pressed", String(active));
         }
         if (name === "adapters" && !adaptersLoaded || name === "wifiroutes" && !tablesLoaded) await refresh();
+        if (name === "hosts") void loadHostsEditor();
         if (name === "diagnostics") void refreshDropoutStatus();
         if (name === "traffic") {
             void refreshTraffic();
@@ -43,6 +59,10 @@ function createNetworkView(invoke) {
 
     async function refresh() {
         const pane = selected;
+        if (pane === "hosts") {
+            await loadHostsEditor();
+            return;
+        }
         if (pane === "diagnostics") {
             status("Choose a host and run a diagnostic.");
             return;
@@ -935,6 +955,118 @@ function createNetworkView(invoke) {
             renderTraffic();
         });
     }
+
+    // ---- Hosts File Editor (Roadmap Section 6) ----
+    let hostsEntries = [];
+    let hostsIsAdmin = false;
+    function renderHostsRows() {
+        const tbody = byId("netHostsRows");
+        if (!tbody) return;
+        const q = (byId("netHostsFilter")?.value || "").trim().toLowerCase();
+        tbody.replaceChildren();
+        hostsEntries.forEach((entry, idx) => {
+            if (q && !`${entry.ip} ${entry.hostnames} ${entry.comment}`.toLowerCase().includes(q)) return;
+            const tr = document.createElement("tr");
+            const onTd = document.createElement("td");
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = Boolean(entry.enabled);
+            cb.addEventListener("change", () => { entry.enabled = cb.checked; });
+            onTd.append(cb);
+
+            const mkInp = (val, key, cls = "tab-search-input") => {
+                const inp = document.createElement("input");
+                inp.className = cls;
+                inp.value = val || "";
+                inp.style.width = "100%";
+                inp.addEventListener("input", () => { entry[key] = inp.value; });
+                return inp;
+            };
+            const ipTd = document.createElement("td"); ipTd.append(mkInp(entry.ip, "ip", "tab-search-input mod-mono"));
+            const hTd = document.createElement("td"); hTd.append(mkInp(entry.hostnames, "hostnames", "tab-search-input mod-mono"));
+            const cTd = document.createElement("td"); cTd.append(mkInp(entry.comment, "comment"));
+
+            const actTd = document.createElement("td");
+            const del = document.createElement("button");
+            del.type = "button";
+            del.className = "console-clear-btn btn-danger";
+            del.textContent = "🗑";
+            del.title = "Remove entry";
+            del.addEventListener("click", () => { hostsEntries.splice(idx, 1); renderHostsRows(); });
+            actTd.append(del);
+
+            tr.append(onTd, ipTd, hTd, cTd, actTd);
+            tbody.append(tr);
+        });
+        if (!tbody.children.length) {
+            const tr = document.createElement("tr");
+            const td = element("td", "mod-card-sub", "No hosts entries match.");
+            td.colSpan = 5;
+            tr.append(td);
+            tbody.append(tr);
+        }
+    }
+    async function loadHostsEditor() {
+        try {
+            const data = await invoke("power_tools_action", { action: { kind: "read_hosts" } });
+            hostsEntries = (data?.entries || []).map((e) => ({ ...e }));
+            hostsIsAdmin = Boolean(data?.isAdmin);
+            const pill = byId("netHostsAdminPill");
+            if (pill) {
+                pill.textContent = hostsIsAdmin ? "Admin (Writable)" : "Standard User (Read-Only)";
+                pill.className = `diag-pill ${hostsIsAdmin ? "diag-ok" : "diag-warn"}`;
+            }
+            const pathLbl = byId("netHostsPathLbl");
+            if (pathLbl && data?.path) pathLbl.textContent = `${data.path} · Automatic backup created before every save; flushes DNS cache.`;
+            const bSel = byId("netHostsBackupSelect");
+            if (bSel) {
+                bSel.replaceChildren(new Option("Backups…", ""));
+                for (const b of data?.backups || []) bSel.append(new Option(b, b));
+            }
+            renderHostsRows();
+            if (selected === "hosts") status(`Loaded ${hostsEntries.length} hosts entry(s).`);
+        } catch (err) {
+            if (selected === "hosts") status(String(err));
+        }
+    }
+    byId("netHostsFilter")?.addEventListener("input", renderHostsRows);
+    byId("netHostsRefreshBtn")?.addEventListener("click", () => void loadHostsEditor());
+    byId("netHostsAddForm")?.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const f = ev.currentTarget;
+        hostsEntries.push({
+            enabled: true,
+            ip: f.ip.value.trim(),
+            hostnames: f.hostnames.value.trim(),
+            comment: f.comment.value.trim()
+        });
+        f.reset();
+        renderHostsRows();
+    });
+    byId("netHostsSaveBtn")?.addEventListener("click", async () => {
+        if (!(await confirmDashboardAction("Save Hosts File?", `Backup current hosts file, write ${hostsEntries.length} entry(s), and flush DNS cache?`, "Save & Flush"))) return;
+        try {
+            const res = await invoke("power_tools_action", { action: { kind: "save_hosts", entries: hostsEntries } });
+            window.showToast?.(res?.message || "Saved hosts file", "ok");
+            status(res?.message || "Saved hosts file.");
+            await loadHostsEditor();
+        } catch (err) {
+            window.showToast?.(String(err), "crit");
+            status(String(err));
+        }
+    });
+    byId("netHostsRestoreBtn")?.addEventListener("click", async () => {
+        const fname = byId("netHostsBackupSelect")?.value || "";
+        if (!fname) { window.showToast?.("Select a backup first.", "warn"); return; }
+        if (!(await confirmDashboardAction("Restore Hosts Backup?", `Restore Windows hosts file from '${fname}' and flush DNS?`, "Restore"))) return;
+        try {
+            const res = await invoke("power_tools_action", { action: { kind: "restore_hosts_backup", filename: fname } });
+            window.showToast?.(res?.message || "Restored hosts backup", "ok");
+            await loadHostsEditor();
+        } catch (err) {
+            window.showToast?.(String(err), "crit");
+        }
+    });
 
     return {
         select,

@@ -1406,6 +1406,10 @@ function createModulesHub(invoke, helpers) {
     for (const btn of repairButtons) {
         btn.addEventListener("click", async () => {
             const kind = btn.dataset.repairKind;
+            if (kind === "open_hosts_notepad") {
+                void window.cwApp?.selectView?.("network", "hosts");
+                return;
+            }
             if (busyKeys.has("security-repair")) return;
             if (confirmRepairs[kind]) {
                 const [title, msg] = confirmRepairs[kind];
@@ -1826,7 +1830,7 @@ function createModulesHub(invoke, helpers) {
                             show("apps-status", String(out));
                             selectedAppIds.delete(a.id);
                             await loadInstalledApps();
-                            void scanAndShowLeftovers([a]);
+                            handlePostUninstallLeftovers([a]);
                         } catch (e) {
                             const msg = String(e);
                             appCenterLog.finish(`Uninstall failed: ${a.name}`, msg, false);
@@ -1844,7 +1848,7 @@ function createModulesHub(invoke, helpers) {
                                         show("apps-status", String(rmOut));
                                         selectedAppIds.delete(a.id);
                                         await loadInstalledApps();
-                                        void scanAndShowLeftovers([a]);
+                                        handlePostUninstallLeftovers([a]);
                                     } catch (rmErr) {
                                         appCenterLog.finish(`Remove stale entry failed: ${a.name}`, String(rmErr), false);
                                         show("apps-status", String(rmErr));
@@ -1886,7 +1890,7 @@ function createModulesHub(invoke, helpers) {
                         show("apps-status", String(out));
                         selectedAppIds.delete(a.id);
                         await loadInstalledApps();
-                        void scanAndShowLeftovers([a]);
+                        handlePostUninstallLeftovers([a]);
                     } catch (e) {
                         appCenterLog.finish(`Remove orphaned entry failed: ${a.name}`, String(e), false);
                         show("apps-status", String(e));
@@ -1973,6 +1977,50 @@ function createModulesHub(invoke, helpers) {
         renderInstalledApps();
     });
 
+    function showPendingUninstallBar(stillInstalledApps) {
+        const panel = byId("apps-leftovers-panel");
+        if (!panel || !stillInstalledApps.length) return;
+        panel.hidden = false;
+        const names = stillInstalledApps.map((a) => a.name).join(", ");
+        const head = element("div", "mod-card-head");
+        head.append(
+            element("strong", "", `⏳ Uninstaller Running: ${names}`),
+            actionButton("✕ Dismiss", () => { panel.hidden = true; panel.replaceChildren(); })
+        );
+        const sub = element("p", "mod-card-sub", "Finish the app's uninstall wizard first, then click Scan for Leftovers to safely check for remaining folders.");
+        const acts = element("div", "panel-actions");
+        const scanBtn = actionButton("🔍 Scan for Leftovers", async () => {
+            scanBtn.disabled = true;
+            await loadInstalledApps();
+            const stillPresent = new Set(installedApps.map((x) => x.id));
+            const nowRemoved = stillInstalledApps.filter((x) => !stillPresent.has(x.id));
+            if (!nowRemoved.length) {
+                toast(`${names} still appears installed — finish its uninstall wizard first.`, "info", 3800);
+                scanBtn.disabled = false;
+                return;
+            }
+            panel.hidden = true;
+            panel.replaceChildren();
+            await scanAndShowLeftovers(nowRemoved);
+        });
+        scanBtn.className = "console-clear-btn btn-accent-action";
+        acts.append(scanBtn);
+        panel.replaceChildren(head, sub, acts);
+    }
+
+    function handlePostUninstallLeftovers(attemptedApps) {
+        if (!attemptedApps?.length) return;
+        const stillIds = new Set(installedApps.map((x) => x.id));
+        const stillInstalled = attemptedApps.filter((a) => stillIds.has(a.id));
+        const removed = attemptedApps.filter((a) => !stillIds.has(a.id));
+        if (removed.length) {
+            // Allow NSIS/Inno background temp cleanup helpers to finish deleting install folders first.
+            setTimeout(() => void scanAndShowLeftovers(removed), 1500);
+        } else if (stillInstalled.length) {
+            showPendingUninstallBar(stillInstalled);
+        }
+    }
+
     async function scanAndShowLeftovers(uninstalledApps) {
         const panel = byId("apps-leftovers-panel");
         if (!panel || !uninstalledApps?.length) return;
@@ -1998,15 +2046,24 @@ function createModulesHub(invoke, helpers) {
                 }
             } catch { /* ignore individual scan errors */ }
         }
-        if (!found.length) return;
+        if (!found.length) {
+            panel.hidden = true;
+            panel.replaceChildren();
+            return;
+        }
         const fmtBytes = (b) => b >= 1024 ** 2 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
         const selectedPaths = new Set(found.map((f) => f.path));
         panel.hidden = false;
         panel.replaceChildren();
         const head = element("div", "mod-card-head");
+        const headActs = element("div", "panel-actions");
+        headActs.append(
+            actionButton("↻ Re-check", () => void scanAndShowLeftovers(uninstalledApps)),
+            actionButton("✕ Dismiss", () => { panel.hidden = true; panel.replaceChildren(); })
+        );
         head.append(
             element("strong", "", `🧹 Post-Uninstall Leftover Folders (${found.length})`),
-            actionButton("✕ Dismiss", () => { panel.hidden = true; panel.replaceChildren(); })
+            headActs
         );
         const sub = element("p", "mod-card-sub", "Detected folders in AppData / ProgramData / Program Files matching uninstalled app(s). Selected folders are moved safely to the Windows Recycle Bin.");
         const list = document.createElement("div");
@@ -2100,7 +2157,7 @@ function createModulesHub(invoke, helpers) {
         appCenterLog.finish(summary, "", failed === 0);
         show("apps-status", summary);
         await loadInstalledApps();
-        if (completed.length) void scanAndShowLeftovers(completed);
+        if (completed.length) handlePostUninstallLeftovers(completed);
     });
 
     byId("apps-export-bundle-btn")?.addEventListener("click", async (ev) => {
