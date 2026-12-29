@@ -81,6 +81,79 @@
     color: var(--cw-text-muted);
     overflow-wrap: anywhere;
 }
+.appstore-sections-host {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+    min-width: 0;
+}
+.appstore-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 0 0 auto;
+    min-width: 0;
+    overflow: visible;
+    resize: none;
+}
+.appstore-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    flex: 0 0 auto;
+    padding: 7px 11px;
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+    border: 1px solid var(--cw-border-strong);
+    border-radius: 5px;
+    color: var(--cw-text-primary);
+    cursor: pointer;
+    text-align: left;
+    overflow: visible;
+    resize: none;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+.appstore-section-head:hover {
+    border-color: var(--cw-accent-light);
+    background: rgba(var(--cw-accent-rgb), 0.1);
+}
+.appstore-section-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: calc(12.5px * var(--cw-font-scale, 1));
+    font-weight: 700;
+    color: var(--cw-text-primary);
+    min-width: 0;
+}
+.appstore-section-chev {
+    display: inline-block;
+    width: 12px;
+    text-align: center;
+    color: var(--cw-accent-light);
+    font-size: 11px;
+    flex: 0 0 auto;
+}
+.appstore-section-meta {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    flex: 0 0 auto;
+}
+.appstore-section-grid {
+    flex: 0 0 auto;
+    min-width: 0;
+}
+.appstore-empty {
+    resize: none;
+    overflow: visible;
+    color: var(--cw-text-muted);
+    padding: 16px 14px;
+    text-align: center;
+}
 .appstore-card {
     display: flex;
     flex-direction: column;

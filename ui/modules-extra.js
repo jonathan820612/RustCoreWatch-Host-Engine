@@ -1085,19 +1085,22 @@ function createExtraModules(invoke) {
         }
     }
 
-    function renderCatalog() {
-        const grid = byId("appstore-catalog-grid");
-        const cat = byId("appstore-cat-filter")?.value || "";
-        const q = (byId("appstore-local-filter")?.value || "").trim().toLowerCase();
-        const matches = appCatalog
-            .filter((a) =>
-                (!cat || a.category === cat)
-                && (!q || a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || a.category.toLowerCase().includes(q))
-            )
-            .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-        const installedCount = appCatalog.filter((a) => a.installed).length;
-        grid.replaceChildren();
-        for (const app of matches) {
+    const CATALOG_SECTIONS = [
+        { key: "Developer",     label: "Developer Tools",     icon: "🛠️" },
+        { key: "Runtimes",      label: "Runtimes & SDKs",     icon: "⚙️" },
+        { key: "Gaming",        label: "Gaming",              icon: "🎮" },
+        { key: "Game Dev",      label: "Game Dev",            icon: "🕹️" },
+        { key: "Utilities",     label: "PC Utilities",        icon: "🧰" },
+        { key: "Networking",    label: "Networking & Remote", icon: "🌐" },
+        { key: "Media",         label: "Media & Creative",    icon: "🎬" },
+        { key: "Browsers",      label: "Browsers",            icon: "🌍" },
+        { key: "Communication", label: "Communication",       icon: "💬" },
+    ];
+    const CATALOG_SECTION_MAP = new Map(CATALOG_SECTIONS.map((s) => [s.key, s]));
+    const collapsedCatalogSections = new Set();
+
+    function buildCatalogCard(app) {
+        {
             const versions = Array.isArray(app.versions) && app.versions.length > 1 ? app.versions : null;
             let activeVer = versions
                 ? (versions.find((v) => v.installed) || versions[0])
@@ -1162,7 +1165,7 @@ function createExtraModules(invoke) {
                     essPill.title = "Recommended essential tool";
                     badges.append(essPill);
                 }
-                badges.append(pill(app.category, "neutral"));
+                badges.append(pill(CATALOG_SECTION_MAP.get(app.category)?.label || app.category, "neutral"));
                 cb.checked = selectedPkgIds.has(activeVer.id);
                 card.classList.toggle("is-active", cb.checked);
                 card.classList.toggle("is-installed", Boolean(activeVer.installed));
@@ -1272,9 +1275,95 @@ function createExtraModules(invoke) {
             }
             renderCardState();
             card.append(foot);
-            grid.append(card);
+            return card;
         }
-        show("appstore-status", `Showing ${matches.length} of ${appCatalog.length} curated packages (WinGet · Choco · Scoop) · ${installedCount} installed · ${selectedPkgIds.size} selected.`);
+    }
+
+    function renderCatalog() {
+        const host = byId("appstore-catalog-grid");
+        if (!host) return;
+        const cat = byId("appstore-cat-filter")?.value || "";
+        const q = (byId("appstore-local-filter")?.value || "").trim().toLowerCase();
+        const matches = appCatalog.filter((a) => {
+            if (cat && a.category !== cat) return false;
+            if (!q) return true;
+            const secLabel = (CATALOG_SECTION_MAP.get(a.category)?.label || "").toLowerCase();
+            return a.name.toLowerCase().includes(q)
+                || a.description.toLowerCase().includes(q)
+                || a.id.toLowerCase().includes(q)
+                || a.category.toLowerCase().includes(q)
+                || secLabel.includes(q);
+        });
+        const installedCount = appCatalog.filter((a) => a.installed).length;
+        host.replaceChildren();
+
+        if (!matches.length) {
+            host.append(element("div", "mod-card appstore-empty", "No curated packages match your filter."));
+            show("appstore-status", `Showing 0 of ${appCatalog.length} curated packages (WinGet · Choco · Scoop) · ${installedCount} installed · ${selectedPkgIds.size} selected.`);
+            updateBatchBtn();
+            return;
+        }
+
+        const grouped = new Map();
+        for (const a of matches) {
+            if (!grouped.has(a.category)) grouped.set(a.category, []);
+            grouped.get(a.category).push(a);
+        }
+
+        const orderedKeys = [];
+        for (const s of CATALOG_SECTIONS) {
+            if (grouped.has(s.key)) orderedKeys.push(s.key);
+        }
+        const extraKeys = [...grouped.keys()]
+            .filter((k) => !CATALOG_SECTION_MAP.has(k))
+            .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+        orderedKeys.push(...extraKeys);
+
+        const forceExpand = Boolean(cat || q);
+        for (const key of orderedKeys) {
+            const apps = grouped.get(key)
+                .slice()
+                .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+            const meta = CATALOG_SECTION_MAP.get(key) || { key, label: key, icon: "📦" };
+            const secInstalled = apps.filter((a) => a.installed).length;
+            const isCollapsed = !forceExpand && collapsedCatalogSections.has(key);
+
+            const section = document.createElement("section");
+            section.className = "appstore-section" + (isCollapsed ? " is-collapsed" : "");
+
+            const header = document.createElement("button");
+            header.type = "button";
+            header.className = "appstore-section-head";
+            header.setAttribute("aria-expanded", String(!isCollapsed));
+            const titleWrap = element("span", "appstore-section-title");
+            const chev = element("span", "appstore-section-chev", isCollapsed ? "▸" : "▾");
+            titleWrap.append(chev, element("span", "", `${meta.icon} ${meta.label}`));
+            const metaWrap = element("span", "appstore-section-meta");
+            metaWrap.append(
+                pill(`${apps.length} ${apps.length === 1 ? "app" : "apps"}`, "neutral"),
+                ...(secInstalled > 0 ? [pill(`${secInstalled} installed`, "ok")] : [])
+            );
+            header.append(titleWrap, metaWrap);
+
+            const sectionGrid = element("div", "mod-grid appstore-section-grid");
+            sectionGrid.hidden = isCollapsed;
+            header.addEventListener("click", () => {
+                if (forceExpand) return;
+                const nextCollapsed = !collapsedCatalogSections.has(key);
+                if (nextCollapsed) collapsedCatalogSections.add(key);
+                else collapsedCatalogSections.delete(key);
+                section.classList.toggle("is-collapsed", nextCollapsed);
+                sectionGrid.hidden = nextCollapsed;
+                chev.textContent = nextCollapsed ? "▸" : "▾";
+                header.setAttribute("aria-expanded", String(!nextCollapsed));
+            });
+
+            for (const app of apps) sectionGrid.append(buildCatalogCard(app));
+            section.append(header, sectionGrid);
+            host.append(section);
+        }
+
+        show("appstore-status", `Showing ${matches.length} of ${appCatalog.length} curated packages across ${orderedKeys.length} ${orderedKeys.length === 1 ? "section" : "sections"} (WinGet · Choco · Scoop) · ${installedCount} installed · ${selectedPkgIds.size} selected.`);
         updateBatchBtn();
     }
 
@@ -1342,7 +1431,14 @@ function createExtraModules(invoke) {
                 sel.replaceChildren(new Option(`All Categories (${appCatalog.length})`, ""));
                 const counts = new Map();
                 for (const a of appCatalog) counts.set(a.category, (counts.get(a.category) || 0) + 1);
-                for (const [c, n] of counts) sel.append(new Option(`${c} (${n})`, c));
+                for (const s of CATALOG_SECTIONS) {
+                    const n = counts.get(s.key) || 0;
+                    if (n > 0) sel.append(new Option(`${s.label} (${n})`, s.key));
+                }
+                const extraCats = [...counts.keys()]
+                    .filter((k) => !CATALOG_SECTION_MAP.has(k))
+                    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+                for (const c of extraCats) sel.append(new Option(`${c} (${counts.get(c)})`, c));
                 if (prev) sel.value = prev;
             }
             renderCatalog();
