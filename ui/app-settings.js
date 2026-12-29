@@ -64,7 +64,7 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
             privSessionEl.textContent = catalog
                 ? (elevated ? "Current session: Administrator" : "Current session: Standard User")
                 : "Current session: Checking…";
-            privSessionEl.className = "diag-pill " + (elevated ? "diag-ok" : "diag-neutral");
+            privSessionEl.className = "diag-pill " + (elevated ? "diag-ok" : "diag-purple");
         }
         if (privRestartBtn) {
             const mismatch = Boolean(catalog && !catalog.smoke && wantAdmin !== elevated);

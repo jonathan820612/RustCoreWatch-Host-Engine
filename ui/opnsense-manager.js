@@ -272,8 +272,12 @@ function createOpnSenseManager(invoke, helpers = {}) {
         const has = servers.length > 0;
         const empty = byId("opn-empty-state");
         const body = byId("opn-workspace-body");
+        const editBtn = byId("opn-edit-server-btn");
+        const remBtn = byId("opn-remove-server-btn");
         if (empty) empty.hidden = has;
         if (body) body.hidden = !has;
+        if (editBtn) editBtn.hidden = !has;
+        if (remBtn) remBtn.hidden = !has;
     }
 
     byId("opn-server-select")?.addEventListener("change", (ev) => {
@@ -291,7 +295,47 @@ function createOpnSenseManager(invoke, helpers = {}) {
     });
     byId("opn-add-server-toggle")?.addEventListener("click", () => {
         const box = byId("opn-quick-add-box");
+        const f = byId("opn-quick-add-form");
+        if (f) {
+            f.reset();
+            if (f.id) f.id.value = "";
+            f.port.value = "443";
+        }
         if (box) box.hidden = !box.hidden;
+    });
+    byId("opn-edit-server-btn")?.addEventListener("click", () => {
+        const cur = servers.find((s) => s.id === selectedServerId);
+        const box = byId("opn-quick-add-box");
+        const f = byId("opn-quick-add-form");
+        if (!cur || !box || !f) return;
+        if (f.id) f.id.value = cur.id;
+        f.name.value = cur.name || "";
+        f.host.value = cur.host || "";
+        f.port.value = String(cur.port || 443);
+        f.apiKey.value = "";
+        f.apiSecret.value = "";
+        box.hidden = false;
+        f.apiKey.focus();
+    });
+    byId("opn-remove-server-btn")?.addEventListener("click", async () => {
+        const cur = servers.find((s) => s.id === selectedServerId);
+        if (!cur) return;
+        const ok = typeof confirmDashboardAction === "function"
+            ? await confirmDashboardAction(`Remove ${cur.name}?`, "Remove this saved OPNsense router and its stored API credentials?", "Remove")
+            : confirm(`Remove ${cur.name}?`);
+        if (!ok) return;
+        try {
+            const [list, msg] = await invoke("homelab_action", { action: { kind: "delete_node", id: cur.id } });
+            overview = null;
+            onServerAdded?.(list);
+            setServers(list);
+            if (selectedServerId) await loadOverview();
+            showStatus(msg || `Removed ${cur.name}.`);
+            notify(msg || `Removed ${cur.name}.`, "ok");
+        } catch (err) {
+            showStatus(String(err));
+            notify(String(err), "crit");
+        }
     });
     byId("opn-quick-add-close")?.addEventListener("click", () => {
         const box = byId("opn-quick-add-box");
@@ -300,6 +344,7 @@ function createOpnSenseManager(invoke, helpers = {}) {
     byId("opn-quick-add-form")?.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         const f = ev.currentTarget;
+        const editId = f.id?.value?.trim() || "";
         const apiKey = f.apiKey.value.trim();
         const apiSecret = f.apiSecret.value.trim();
         if (!apiKey || !apiSecret) {
@@ -307,7 +352,7 @@ function createOpnSenseManager(invoke, helpers = {}) {
             return;
         }
         const node = {
-            id: "",
+            id: editId,
             name: f.name.value.trim() || "OPNsense",
             host: f.host.value.trim(),
             port: Number(f.port.value) || 443,
@@ -317,17 +362,22 @@ function createOpnSenseManager(invoke, helpers = {}) {
             hasToken: true
         };
         try {
-            const [list] = await invoke("homelab_action", { action: { kind: "save_node", node } });
+            const [list, msg] = await invoke("homelab_action", { action: { kind: "save_node", node } });
             f.reset();
+            if (f.id) f.id.value = "";
+            f.port.value = "443";
             const box = byId("opn-quick-add-box");
             if (box) box.hidden = true;
             onServerAdded?.(list);
             setServers(list);
             if (servers.length) {
-                selectedServerId = servers[servers.length - 1].id;
+                selectedServerId = editId && servers.some((s) => s.id === editId)
+                    ? editId
+                    : servers[servers.length - 1].id;
                 syncServerSelect();
                 await loadOverview();
             }
+            if (msg) notify(msg, "ok");
         } catch (err) {
             notify(String(err), "crit");
         }

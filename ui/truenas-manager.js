@@ -88,6 +88,8 @@ function createTrueNasManager(invoke, helpers = {}) {
         const body = byId("tn-workspace-body");
         const rebBtn = byId("tn-reboot-btn");
         const shutBtn = byId("tn-shutdown-btn");
+        const editBtn = byId("tn-edit-server-btn");
+        const remBtn = byId("tn-remove-server-btn");
         if (!sel) return;
         const prev = selectedServerId;
         sel.replaceChildren();
@@ -98,6 +100,8 @@ function createTrueNasManager(invoke, helpers = {}) {
             if (body) body.hidden = true;
             if (rebBtn) rebBtn.hidden = true;
             if (shutBtn) shutBtn.hidden = true;
+            if (editBtn) editBtn.hidden = true;
+            if (remBtn) remBtn.hidden = true;
             const vb = byId("tn-version-badge");
             if (vb) vb.hidden = true;
             return;
@@ -111,6 +115,8 @@ function createTrueNasManager(invoke, helpers = {}) {
         if (body) body.hidden = false;
         if (rebBtn) rebBtn.hidden = false;
         if (shutBtn) shutBtn.hidden = false;
+        if (editBtn) editBtn.hidden = false;
+        if (remBtn) remBtn.hidden = false;
     }
 
     async function loadOverview() {
@@ -459,7 +465,48 @@ function createTrueNasManager(invoke, helpers = {}) {
     });
     byId("tn-add-server-toggle")?.addEventListener("click", () => {
         const box = byId("tn-quick-add-box");
+        const f = byId("tn-quick-add-form");
+        if (f) {
+            f.reset();
+            if (f.id) f.id.value = "";
+            f.port.value = "443";
+        }
         if (box) box.hidden = !box.hidden;
+    });
+    byId("tn-edit-server-btn")?.addEventListener("click", () => {
+        const cur = servers.find((s) => s.id === selectedServerId);
+        const box = byId("tn-quick-add-box");
+        const f = byId("tn-quick-add-form");
+        if (!cur || !box || !f) return;
+        if (f.id) f.id.value = cur.id;
+        f.name.value = cur.name || "";
+        f.host.value = cur.host || "";
+        f.port.value = String(cur.port || 443);
+        f.token.value = "";
+        box.hidden = false;
+        f.token.focus();
+    });
+    byId("tn-remove-server-btn")?.addEventListener("click", async () => {
+        const cur = servers.find((s) => s.id === selectedServerId);
+        if (!cur) return;
+        const ok = typeof confirmDashboardAction === "function"
+            ? await confirmDashboardAction(`Remove ${cur.name}?`, "Remove this saved TrueNAS server and its stored API key?", "Remove")
+            : confirm(`Remove ${cur.name}?`);
+        if (!ok) return;
+        try {
+            const [list, msg] = await invoke("homelab_action", { action: { kind: "delete_node", id: cur.id } });
+            overview = null;
+            datasets = [];
+            snapshots = [];
+            onServerAdded?.(list);
+            setServers(list);
+            if (selectedServerId) await loadOverview();
+            showStatus(msg || `Removed ${cur.name}.`);
+            notify(msg || `Removed ${cur.name}.`, "ok");
+        } catch (err) {
+            showStatus(String(err));
+            notify(String(err), "err");
+        }
     });
     byId("tn-quick-add-close")?.addEventListener("click", () => {
         const box = byId("tn-quick-add-box");
@@ -468,6 +515,7 @@ function createTrueNasManager(invoke, helpers = {}) {
     byId("tn-quick-add-form")?.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         const f = ev.currentTarget;
+        const editId = f.id?.value?.trim() || "";
         const btn = f.querySelector('button[type="submit"]');
         if (btn) btn.disabled = true;
         try {
@@ -475,7 +523,7 @@ function createTrueNasManager(invoke, helpers = {}) {
                 action: {
                     kind: "save_node",
                     node: {
-                        id: "",
+                        id: editId,
                         name: f.name.value,
                         host: f.host.value,
                         port: Number(f.port.value) || 443,
@@ -489,12 +537,13 @@ function createTrueNasManager(invoke, helpers = {}) {
             showStatus(msg);
             notify(msg, "ok");
             f.reset();
+            if (f.id) f.id.value = "";
             f.port.value = "443";
             const box = byId("tn-quick-add-box");
             if (box) box.hidden = true;
             if (onServerAdded) onServerAdded(list);
-            const newest = list.filter((n) => (n.protocol || "").toLowerCase() === "truenas").slice(-1)[0];
-            setServers(list, newest?.id || "");
+            const targetId = editId || list.filter((n) => (n.protocol || "").toLowerCase() === "truenas").slice(-1)[0]?.id || "";
+            setServers(list, targetId);
             await loadOverview();
         } catch (err) {
             showStatus(String(err));

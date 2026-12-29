@@ -128,6 +128,7 @@ Name: "tabs\system\organizer"; Description: "File Organizer"; Types: full essent
 Name: "tabs\system\thermal"; Description: "Thermal & Cooling Lab (Temps, AIO/Pump, Fan Control & Health Diagnostics)"; Types: full essentials gamer creator developer itpro
 Name: "tabs\system\boardmap"; Description: "Interactive Motherboard Blueprint (Editable PCB & Live Sensor Map)"; Types: full gamer itpro
 Name: "tabs\system\plugins"; Description: "Plugins & Extension SDK (Native Rust & PowerShell Extensions)"; Types: full essentials gamer developer itpro
+Name: "tabs\system\winsystem"; Description: "Windows System (Reversible OS Preferences, Privacy, Lockout Safety & Explorer UX)"; Types: full essentials gamer creator developer itpro
 
 ; Optional Companion Tools & Hardware Sensor Helper
 Name: "extras"; Description: "Optional Hardware Sensors & Companion Tools"; Types: full essentials gamer creator developer itpro
@@ -447,6 +448,7 @@ begin
     AppendModuleIfSelected('tabs\system\thermal', 'thermal', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\boardmap', 'boardmap', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\plugins', 'plugins', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\system\winsystem', 'winsystem', ModList, NotFirst);
 
     if not WizardIsComponentSelected('extras\sensors') then
       DelTree(ExpandConstant('{app}\sensors'), True, True, True);

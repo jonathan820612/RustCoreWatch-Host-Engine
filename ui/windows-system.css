@@ -1,0 +1,328 @@
+/* Windows System — Native Reversible OS Preferences & Post-Install Panel */
+.ws-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+}
+.ws-head {
+    flex: 0 0 auto;
+    overflow: visible;
+    resize: none;
+}
+.ws-head-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.ws-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 99px;
+    font-size: calc(9px * var(--cw-font-scale, 1));
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    background: rgba(var(--cw-accent-rgb), 0.16);
+    border: 1px solid rgba(var(--cw-accent-rgb), 0.42);
+    color: var(--cw-accent-soft);
+}
+.ws-kpi {
+    flex: 0 0 auto;
+    overflow: visible;
+    resize: none;
+}
+.ws-lockout-bar {
+    flex: 0 0 auto;
+    overflow: visible;
+    resize: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 8px 12px;
+    margin-bottom: 6px;
+    border-radius: 6px;
+    border: 1px solid var(--cw-border-strong);
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+}
+.ws-lockout-info {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: calc(11.5px * var(--cw-font-scale, 1));
+}
+.ws-lockout-summary {
+    color: var(--cw-text-secondary, var(--cw-text-muted));
+}
+.ws-lockout-ctrls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.ws-lockout-lbl {
+    font-size: calc(11px * var(--cw-font-scale, 1));
+    color: var(--cw-text-muted);
+}
+.ws-controls-bar {
+    flex: 0 0 auto;
+    overflow: visible;
+    resize: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+.ws-presets-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.ws-presets-label {
+    font-size: calc(10.5px * var(--cw-font-scale, 1));
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--cw-text-muted);
+    margin-right: 2px;
+}
+.ws-filters-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.ws-filter-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.ws-select-sm {
+    width: auto;
+    min-width: 120px;
+    padding: 4px 8px;
+    font-size: calc(11px * var(--cw-font-scale, 1));
+}
+.ws-search {
+    min-width: 180px;
+    max-width: 260px;
+}
+.ws-scroll {
+    flex: 1 1 260px;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+    padding-right: 4px;
+    padding-bottom: 10px;
+}
+.ws-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+    gap: 8px;
+    align-content: start;
+}
+.ws-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 7px;
+    border: 1px solid var(--cw-border);
+    border-left: 3px solid var(--cw-border-strong);
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+    transition: border-color 120ms ease, background 120ms ease;
+    resize: none;
+}
+.ws-card.ws-tier-safe {
+    border-left-color: #34d399;
+}
+.ws-card.ws-tier-standard {
+    border-left-color: #fbbf24;
+}
+.ws-card.ws-tier-advanced {
+    border-left-color: #fb923c;
+}
+.ws-card.is-staged {
+    border-color: var(--cw-accent-soft);
+    background: color-mix(in srgb, var(--cw-accent) 11%, rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha)));
+}
+.ws-card.is-inapplicable {
+    opacity: 0.56;
+}
+.ws-card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+}
+.ws-card-title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+.ws-card-title {
+    font-size: calc(12px * var(--cw-font-scale, 1));
+    font-weight: 700;
+    color: var(--cw-text-primary);
+    line-height: 1.25;
+}
+.ws-card-badges {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+.ws-mini-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 99px;
+    font-size: calc(9.5px * var(--cw-font-scale, 1));
+    font-weight: 600;
+    border: 1px solid var(--cw-border);
+    color: var(--cw-text-muted);
+    background: rgba(var(--cw-bg-surface-rgb, 20, 24, 38), 0.55);
+}
+.ws-mini-pill.tier-safe { color: #6ee7b7; border-color: rgba(52, 211, 153, 0.45); background: rgba(16, 185, 129, 0.12); }
+.ws-mini-pill.tier-standard { color: #fcd34d; border-color: rgba(251, 191, 36, 0.45); background: rgba(245, 158, 11, 0.12); }
+.ws-mini-pill.tier-advanced { color: #fdba74; border-color: rgba(251, 146, 60, 0.5); background: rgba(249, 115, 22, 0.14); }
+.ws-mini-pill.state-on {
+    color: #6ee7b7;
+    border-color: rgba(52, 211, 153, 0.5);
+    background: rgba(16, 185, 129, 0.14);
+}
+.ws-mini-pill.state-off {
+    color: #fc8181;
+    border-color: rgba(245, 101, 101, 0.5);
+    background: rgba(245, 101, 101, 0.14);
+}
+.ws-mini-pill.state-staged { color: var(--cw-accent-soft); border-color: var(--cw-accent-soft); background: rgba(var(--cw-accent-rgb), 0.18); }
+.ws-card-desc {
+    font-size: calc(11px * var(--cw-font-scale, 1));
+    color: var(--cw-text-secondary, var(--cw-text-muted));
+    line-height: 1.35;
+}
+.ws-card-warn {
+    font-size: calc(10.5px * var(--cw-font-scale, 1));
+    color: #fdba74;
+    padding: 4px 7px;
+    border-radius: 4px;
+    border: 1px solid rgba(251, 146, 60, 0.35);
+    background: rgba(249, 115, 22, 0.08);
+    line-height: 1.3;
+}
+.ws-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 4px;
+    border-top: 1px solid color-mix(in srgb, var(--cw-border) 55%, transparent);
+    font-size: calc(10px * var(--cw-font-scale, 1));
+    color: var(--cw-text-muted);
+}
+.ws-detail {
+    font-family: var(--cw-font-mono, ui-monospace, Consolas, monospace);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ws-revert-btn {
+    padding: 2px 7px !important;
+    font-size: calc(10px * var(--cw-font-scale, 1)) !important;
+    flex: 0 0 auto;
+}
+/* Compact Toggle Switch */
+.ws-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+    cursor: pointer;
+}
+.ws-switch input {
+    position: absolute;
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+.ws-switch-track {
+    width: 36px;
+    height: 20px;
+    border-radius: 99px;
+    background: rgba(var(--cw-bg-app-rgb, 15, 23, 42), 0.75);
+    border: 1px solid var(--cw-border-strong);
+    position: relative;
+    transition: background 140ms ease, border-color 140ms ease;
+}
+.ws-switch-track::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--cw-text-muted);
+    transition: transform 140ms ease, background 140ms ease;
+}
+.ws-switch input:checked + .ws-switch-track {
+    background: color-mix(in srgb, var(--cw-accent) 45%, transparent);
+    border-color: var(--cw-accent-soft);
+}
+.ws-switch input:checked + .ws-switch-track::after {
+    transform: translateX(16px);
+    background: #fff;
+}
+.ws-switch input:disabled + .ws-switch-track {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+.ws-empty {
+    grid-column: 1 / -1;
+    text-align: center;
+    padding: 28px 16px;
+    color: var(--cw-text-muted);
+    border: 1px dashed var(--cw-border);
+    border-radius: 8px;
+}
+/* Sticky Bottom Pending Changes Bar */
+.ws-pending-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 9px 14px;
+    margin-top: 6px;
+    border-radius: 7px;
+    border: 1px solid var(--cw-accent-soft);
+    background: color-mix(in srgb, var(--cw-accent) 16%, var(--cw-bg-surface, #161925));
+    box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.22);
+}
+.ws-pending-bar[hidden] {
+    display: none;
+}
+.ws-pending-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.ws-pending-note {
+    font-size: calc(10.5px * var(--cw-font-scale, 1));
+    color: var(--cw-text-secondary, var(--cw-text-muted));
+}

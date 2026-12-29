@@ -275,6 +275,8 @@ function createProxmoxManager(invoke, helpers = {}) {
         const sel = byId("pve-server-select");
         const empty = byId("pve-empty-state");
         const body = byId("pve-workspace-body");
+        const editBtn = byId("pve-edit-server-btn");
+        const remBtn = byId("pve-remove-server-btn");
         if (!sel) return;
         const prev = selectedServerId;
         sel.replaceChildren();
@@ -283,6 +285,8 @@ function createProxmoxManager(invoke, helpers = {}) {
             selectedServerId = "";
             if (empty) empty.hidden = false;
             if (body) body.hidden = true;
+            if (editBtn) editBtn.hidden = true;
+            if (remBtn) remBtn.hidden = true;
             const vb = byId("pve-version-badge");
             if (vb) vb.hidden = true;
             syncWakeButton();
@@ -299,6 +303,8 @@ function createProxmoxManager(invoke, helpers = {}) {
         sel.value = selectedServerId;
         if (empty) empty.hidden = true;
         if (body) body.hidden = false;
+        if (editBtn) editBtn.hidden = false;
+        if (remBtn) remBtn.hidden = false;
         syncWakeButton();
     }
 
@@ -1534,7 +1540,52 @@ function createProxmoxManager(invoke, helpers = {}) {
     });
     byId("pve-add-server-toggle")?.addEventListener("click", () => {
         const box = byId("pve-quick-add-box");
+        const f = byId("pve-quick-add-form");
+        if (f) {
+            f.reset();
+            if (f.id) f.id.value = "";
+            f.port.value = "8006";
+        }
         if (box) box.hidden = !box.hidden;
+    });
+    byId("pve-edit-server-btn")?.addEventListener("click", () => {
+        const cur = servers.find((s) => s.id === selectedServerId);
+        const box = byId("pve-quick-add-box");
+        const f = byId("pve-quick-add-form");
+        if (!cur || !box || !f) return;
+        if (f.id) f.id.value = cur.id;
+        f.name.value = cur.name || "";
+        f.host.value = cur.host || "";
+        f.port.value = String(cur.port || 8006);
+        if (f.macAddress) f.macAddress.value = cur.macAddress || "";
+        f.token.value = "";
+        box.hidden = false;
+        f.token.focus();
+    });
+    byId("pve-remove-server-btn")?.addEventListener("click", async () => {
+        const cur = servers.find((s) => s.id === selectedServerId);
+        if (!cur) return;
+        const ok = typeof confirmDashboardAction === "function"
+            ? await confirmDashboardAction(`Remove ${cur.name}?`, "Remove this saved Proxmox VE server and its stored API credentials?", "Remove")
+            : confirm(`Remove ${cur.name}?`);
+        if (!ok) return;
+        try {
+            const [list, msg] = await invoke("homelab_action", { action: { kind: "delete_node", id: cur.id } });
+            overview = null;
+            inspectedGuest = null;
+            inspectedData = null;
+            selectedKeys.clear();
+            const insp = byId("pve-inspector");
+            if (insp) insp.hidden = true;
+            onServerAdded?.(list);
+            setServers(list);
+            if (selectedServerId) await loadOverview(false);
+            showStatus(msg || `Removed ${cur.name}.`);
+            notify(msg || `Removed ${cur.name}.`, "ok");
+        } catch (err) {
+            showStatus(String(err));
+            notify(String(err), "err");
+        }
     });
     byId("pve-quick-add-close")?.addEventListener("click", () => {
         const box = byId("pve-quick-add-box");
@@ -1543,6 +1594,7 @@ function createProxmoxManager(invoke, helpers = {}) {
     byId("pve-quick-add-form")?.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         const f = ev.currentTarget;
+        const editId = f.id?.value?.trim() || "";
         const submitBtn = f.querySelector('button[type="submit"]');
         if (submitBtn) submitBtn.disabled = true;
         try {
@@ -1550,7 +1602,7 @@ function createProxmoxManager(invoke, helpers = {}) {
                 action: {
                     kind: "save_node",
                     node: {
-                        id: "",
+                        id: editId,
                         name: f.name.value,
                         host: f.host.value,
                         port: Number(f.port.value) || 8006,
@@ -1569,12 +1621,13 @@ function createProxmoxManager(invoke, helpers = {}) {
             showStatus(msg);
             notify(msg, "ok");
             f.reset();
+            if (f.id) f.id.value = "";
             f.port.value = "8006";
             const box = byId("pve-quick-add-box");
             if (box) box.hidden = true;
             if (onServerAdded) onServerAdded(list);
-            const newest = list.filter((n) => (n.protocol || "").toLowerCase() === "proxmox").slice(-1)[0];
-            setServers(list, newest?.id || "");
+            const targetId = editId || list.filter((n) => (n.protocol || "").toLowerCase() === "proxmox").slice(-1)[0]?.id || "";
+            setServers(list, targetId);
             await loadOverview(false);
         } catch (err) {
             showStatus(String(err));

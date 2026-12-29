@@ -104,8 +104,15 @@
     </div>
     <div id="cwAppShell" class="cw-app-shell">
         <aside id="cwSidebar" class="cw-sidebar" aria-label="RustCoreWatch navigation">
-            <div id="cwSidebarPinnedWrap" class="cw-sb-group" hidden>
-                <div class="cw-sb-group-hdr"><span>📌 PINNED</span></div>
+            <div id="cwSidebarSortWrap" class="cw-sb-sort-wrap">
+                <select id="cwSidebarSortMode" class="cw-sb-sort-select" aria-label="Sidebar display mode" title="Choose how sidebar sections are arranged">
+                    <option value="categories">View: Categories (A–Z)</option>
+                    <option value="alpha">View: Alphabetical (A–Z)</option>
+                    <option value="most_used">View: Most Used</option>
+                </select>
+            </div>
+            <div id="cwSidebarPinnedWrap" class="cw-sb-group cw-sb-pinned-group" hidden>
+                <div class="cw-sb-group-hdr cw-sb-pinned-hdr"><span>📌 PINNED</span></div>
                 <div id="cwSidebarPinnedList" class="cw-sb-items"></div>
             </div>
             <div class="cw-sb-group" data-sb-group="overview">
@@ -113,14 +120,18 @@
                     <button id="tabDashboard" class="cw-sb-item active" type="button" aria-controls="viewDashboardGrid" aria-pressed="true" title="Dashboard"><span class="cw-sb-ico">📟</span><span class="cw-sb-lbl">Dashboard</span></button>
                 </div>
             </div>
+            <div id="cwSidebarFlatWrap" class="cw-sb-group cw-sb-flat-group" hidden>
+                <div id="cwSidebarFlatHdr" class="cw-sb-group-hdr cw-sb-static-hdr"><span>ALL SECTIONS (A–Z)</span></div>
+                <div id="cwSidebarFlatList" class="cw-sb-items"></div>
+            </div>
             <div class="cw-sb-group" data-sb-group="network">
                 <button class="cw-sb-group-hdr" type="button" aria-expanded="true"><span class="cw-sb-group-title">📡 Network</span><span class="cw-sb-caret">▾</span></button>
                 <div class="cw-sb-items">
-                    <button id="tabNetwork" class="cw-sb-item" type="button" aria-controls="viewNetworkManagerPanel" title="Adapters &amp; IP"><span class="cw-sb-ico">🔌</span><span class="cw-sb-lbl">Adapters &amp; IP</span></button>
+                    <button id="tabNetwork" class="cw-sb-item" type="button" aria-controls="viewNetworkManagerPanel" title="Network Adapters &amp; IP Configuration"><span class="cw-sb-ico">🔌</span><span class="cw-sb-lbl">Network Adapters</span></button>
                     <button id="tabWifiAnalyzer" class="cw-sb-item" type="button" aria-controls="viewWifiAnalyzerPanel" title="Standalone Wi-Fi Analyzer (Spectrum &amp; Channel Scanner)"><span class="cw-sb-ico">📶</span><span class="cw-sb-lbl">Wi-Fi Analyzer</span></button>
-                    <button id="tabNetDiag" class="cw-sb-item" type="button" data-net-sub="diagnostics" title="Active Network Diagnostics"><span class="cw-sb-ico">🧪</span><span class="cw-sb-lbl">Active Diagnostics</span></button>
-                    <button id="tabNetWifiRoutes" class="cw-sb-item" type="button" data-net-sub="wifiroutes" title="Wi-Fi, Routes &amp; ARP"><span class="cw-sb-ico">🌐</span><span class="cw-sb-lbl">Routes &amp; ARP</span></button>
-                    <button id="tabNetTraffic" class="cw-sb-item" type="button" data-net-sub="traffic" title="Per-App Network Traffic &amp; Firewall"><span class="cw-sb-ico">📊</span><span class="cw-sb-lbl">App Traffic &amp; Firewall</span></button>
+                    <button id="tabNetDiag" class="cw-sb-item" type="button" data-net-sub="diagnostics" title="Network Diagnostics (4-stage check, Ping, Trace, DNS &amp; Dropout Recorder)"><span class="cw-sb-ico">🧪</span><span class="cw-sb-lbl">Network Diagnostics</span></button>
+                    <button id="tabNetWifiRoutes" class="cw-sb-item" type="button" data-net-sub="wifiroutes" title="Network Routes, Wi-Fi Interfaces &amp; ARP Table"><span class="cw-sb-ico">🌐</span><span class="cw-sb-lbl">Network Routes &amp; ARP</span></button>
+                    <button id="tabNetTraffic" class="cw-sb-item" type="button" data-net-sub="traffic" title="Per-App Network Traffic &amp; Firewall Rules"><span class="cw-sb-ico">📊</span><span class="cw-sb-lbl">Network Traffic &amp; Firewall</span></button>
                     <button id="tabNetHosts" class="cw-sb-item" type="button" data-net-sub="hosts" title="Windows Hosts File Editor"><span class="cw-sb-ico">📝</span><span class="cw-sb-lbl">Hosts File</span></button>
                     <button id="tabHomelab" class="cw-sb-item" type="button" title="CoreWatch LAN Mesh &amp; Homelab Fleet"><span class="cw-sb-ico">🕸️</span><span class="cw-sb-lbl">LAN Mesh &amp; Homelab</span></button>
                     <button id="tabSharing" class="cw-sb-item" type="button" title="SMB Sharing Center"><span class="cw-sb-ico">📂</span><span class="cw-sb-lbl">SMB Sharing</span></button>
@@ -129,18 +140,18 @@
             <div class="cw-sb-group" data-sb-group="diagnostics">
                 <button class="cw-sb-group-hdr" type="button" aria-expanded="true"><span class="cw-sb-group-title">🩺 Diagnostics</span><span class="cw-sb-caret">▾</span></button>
                 <div class="cw-sb-items">
-                    <button id="tabUltimaDiagX" class="cw-sb-item" type="button" aria-controls="viewUltimaDiagXPanel" title="UltimaDiagX System Diagnostics"><span class="cw-sb-ico">🩺</span><span class="cw-sb-lbl">UltimaDiagX</span></button>
+                    <button id="tabUltimaDiagX" class="cw-sb-item" type="button" aria-controls="viewUltimaDiagXPanel" title="Crash &amp; Event Logs (10-channel Event Log &amp; BSOD crash analyzer)"><span class="cw-sb-ico">🩺</span><span class="cw-sb-lbl">Crash &amp; Event Logs</span></button>
                     <button id="tabTasksPorts" class="cw-sb-item" type="button" aria-controls="viewTasksPortsPanel" title="Tasks, Services &amp; Open Ports"><span class="cw-sb-ico">🧭</span><span class="cw-sb-lbl">Tasks &amp; Ports</span></button>
                     <button id="tabSmartAlerts" class="cw-sb-item" type="button" title="Smart Alerts &amp; Watchdog"><span class="cw-sb-ico">🔔</span><span class="cw-sb-lbl">Smart Alerts</span></button>
-                    <button id="tabSnapshots" class="cw-sb-item" type="button" title="System Snapshots &amp; Diff"><span class="cw-sb-ico">📸</span><span class="cw-sb-lbl">Snapshots &amp; Diff</span></button>
+                    <button id="tabSnapshots" class="cw-sb-item" type="button" title="System Snapshots &amp; What Changed Diff"><span class="cw-sb-ico">📸</span><span class="cw-sb-lbl">System Snapshots</span></button>
                     <button id="tabSecurityRepair" class="cw-sb-item" type="button" title="Security &amp; Repair"><span class="cw-sb-ico">🛡️</span><span class="cw-sb-lbl">Security &amp; Repair</span></button>
                 </div>
             </div>
             <div class="cw-sb-group" data-sb-group="storage">
                 <button class="cw-sb-group-hdr" type="button" aria-expanded="true"><span class="cw-sb-group-title">💾 Storage</span><span class="cw-sb-caret">▾</span></button>
                 <div class="cw-sb-items">
-                    <button id="tabDiskMap" class="cw-sb-item" type="button" aria-controls="viewDiskMapPanel" title="Disk Map &amp; Partitioner"><span class="cw-sb-ico">🗺️</span><span class="cw-sb-lbl">Disk Map</span></button>
-                    <button id="tabWriteWatch" class="cw-sb-item" type="button" aria-controls="viewWriteWatchPanel" title="WriteWatch SSD Wear Monitor"><span class="cw-sb-ico">✍️</span><span class="cw-sb-lbl">WriteWatch</span></button>
+                    <button id="tabDiskMap" class="cw-sb-item" type="button" aria-controls="viewDiskMapPanel" title="Disk Map, Partitioner &amp; Safe Cache Cleaner"><span class="cw-sb-ico">🗺️</span><span class="cw-sb-lbl">Disk Map &amp; Cleaner</span></button>
+                    <button id="tabWriteWatch" class="cw-sb-item" type="button" aria-controls="viewWriteWatchPanel" title="SSD Write Monitor (Live per-app writes, TBW burn rate &amp; hot-file watcher)"><span class="cw-sb-ico">✍️</span><span class="cw-sb-lbl">SSD Write Monitor</span></button>
                     <button id="tabOrganizer" class="cw-sb-item" type="button" title="File Organizer &amp; Duplicate Finder"><span class="cw-sb-ico">🗂️</span><span class="cw-sb-lbl">File Organizer</span></button>
                     <button id="tabBackupSync" class="cw-sb-item" type="button" title="Backup &amp; Folder Sync"><span class="cw-sb-ico">💾</span><span class="cw-sb-lbl">Backup &amp; Sync</span></button>
                 </div>
@@ -150,7 +161,7 @@
                 <div class="cw-sb-items">
                     <button id="tabCreatorStudio" class="cw-sb-item" type="button" aria-controls="viewCreatorStudioPanel" title="Creator Studio — OBS, Audio Guard, USB Map, Key Lights, Control Deck &amp; Media Pipeline"><span class="cw-sb-ico">🎙️</span><span class="cw-sb-lbl">Creator Studio</span></button>
                     <button id="tabGameProfiles" class="cw-sb-item" type="button" title="Game Profiles"><span class="cw-sb-ico">🎮</span><span class="cw-sb-lbl">Game Profiles</span></button>
-                    <button id="tabGameBlackbox" class="cw-sb-item" type="button" title="Gaming Capture &amp; Compare"><span class="cw-sb-ico">📊</span><span class="cw-sb-lbl">Capture &amp; Compare</span></button>
+                    <button id="tabGameBlackbox" class="cw-sb-item" type="button" title="Game Capture &amp; Compare (90s frametime buffer &amp; A/B compare)"><span class="cw-sb-ico">📈</span><span class="cw-sb-lbl">Game Capture &amp; Compare</span></button>
                     <button id="tabSteamProfile" class="cw-sb-item" type="button" title="Gaming Library — Steam, Epic, GOG, EA, Ubisoft &amp; Game Roulette"><span class="cw-sb-ico">🎲</span><span class="cw-sb-lbl">Gaming Library</span></button>
                     <button id="tabGamepadLab" class="cw-sb-item" type="button" title="Input &amp; HID Lab"><span class="cw-sb-ico">🕹️</span><span class="cw-sb-lbl">Input &amp; HID Lab</span></button>
                     <button id="tabRgbStudio" class="cw-sb-item" type="button" title="RGB Lighting Studio"><span class="cw-sb-ico">🌈</span><span class="cw-sb-lbl">RGB Studio</span></button>
@@ -164,11 +175,12 @@
                     <button id="tabUpdateCenter" class="cw-sb-item" type="button" hidden><span class="cw-sb-ico">🔄</span><span class="cw-sb-lbl">Updates</span></button>
                     <button id="tabAppStore" class="cw-sb-item" type="button" hidden><span class="cw-sb-ico">⬇️</span><span class="cw-sb-lbl">Installer</span></button>
                     <button id="tabStartup" class="cw-sb-item" type="button" title="Startup Apps"><span class="cw-sb-ico">🚀</span><span class="cw-sb-lbl">Startup Apps</span></button>
-                    <button id="tabDevices" class="cw-sb-item" type="button" title="Devices &amp; Drivers"><span class="cw-sb-ico">🧩</span><span class="cw-sb-lbl">Devices &amp; Drivers</span></button>
-                    <button id="tabGamingDevices" class="cw-sb-item" type="button" title="Bluetooth Devices"><span class="cw-sb-ico">📡</span><span class="cw-sb-lbl">Bluetooth Devices</span></button>
+                    <button id="tabDevices" class="cw-sb-item" type="button" title="Devices &amp; Drivers"><span class="cw-sb-ico">🔧</span><span class="cw-sb-lbl">Devices &amp; Drivers</span></button>
+                    <button id="tabGamingDevices" class="cw-sb-item" type="button" title="Bluetooth Devices"><span class="cw-sb-ico">🎧</span><span class="cw-sb-lbl">Bluetooth Devices</span></button>
                     <button id="tabBatteryPeripherals" class="cw-sb-item" type="button" title="Battery &amp; Peripherals"><span class="cw-sb-ico">🔋</span><span class="cw-sb-lbl">Battery &amp; Power</span></button>
                     <button id="tabPhoneLink" class="cw-sb-item" type="button" title="Phone Link (Android Hub)"><span class="cw-sb-ico">📱</span><span class="cw-sb-lbl">Phone Link</span></button>
-                    <button id="tabProfiles" class="cw-sb-item" type="button" title="System Profiles &amp; Modes"><span class="cw-sb-ico">⚡</span><span class="cw-sb-lbl">System Profiles</span></button>
+                    <button id="tabProfiles" class="cw-sb-item" type="button" title="System Profiles, Modes &amp; Automation Scenes"><span class="cw-sb-ico">⚡</span><span class="cw-sb-lbl">Profiles &amp; Scenes</span></button>
+                    <button id="tabWindowsSystem" class="cw-sb-item" type="button" aria-controls="viewWindowsSystemPanel" title="Windows System — Post-Install Preferences, Privacy, Lockout Safety &amp; Reversible OS Tweaks"><span class="cw-sb-ico">🪟</span><span class="cw-sb-lbl">Windows System</span></button>
                 </div>
             </div>
             <div class="cw-sb-group" data-sb-group="dev">
@@ -1235,7 +1247,7 @@
     <template id="tpl-viewUltimaDiagXPanel">
     <section id="viewUltimaDiagXPanel" class="tab-view-panel tasks-panel diag-panel" hidden aria-labelledby="diag-title">
         <header class="tasks-header console-header-row">
-            <h2 id="diag-title" data-abbr="🩺 UltimaDiagX · System Diagnostics &amp; Crash Analysis|🩺 UltimaDiagX · Diagnostics|🩺 UltimaDiagX|🩺 DiagX">🩺 UltimaDiagX · System Diagnostics &amp; Crash Analysis</h2>
+            <h2 id="diag-title" data-abbr="🩺 Crash &amp; Event Logs · System Diagnostics|🩺 Crash &amp; Event Logs|🩺 Event Logs|🩺 Logs">🩺 Crash &amp; Event Logs · System Diagnostics</h2>
             <div class="panel-actions diag-header-actions">
                 <button type="button" id="diag-open-ev" class="console-clear-btn" title="Open Windows Event Viewer" data-abbr="Event Viewer|EvtVwr|EV">Event Viewer</button>
                 <button type="button" id="diag-open-rel" class="console-clear-btn" title="Open Windows Reliability Monitor" data-abbr="Reliability Mon|Reliability|Rel">Reliability Mon</button>
@@ -1401,7 +1413,7 @@
     <template id="tpl-viewWriteWatchPanel">
     <section id="viewWriteWatchPanel" class="tab-view-panel tasks-panel" hidden aria-labelledby="ww-title">
         <header class="tasks-header console-header-row">
-            <h2 id="ww-title" data-abbr="✍️ WriteWatch · Live SSD Write &amp; Wear Monitor|✍️ WriteWatch · SSD Monitor|✍️ WriteWatch">✍️ WriteWatch · Live SSD Write &amp; Wear Monitor</h2>
+            <h2 id="ww-title" data-abbr="✍️ SSD Write Monitor · Live Wear &amp; Burn Rate|✍️ SSD Write Monitor|✍️ SSD Monitor">✍️ SSD Write Monitor · Live Wear &amp; Burn Rate</h2>
             <div class="panel-actions">
                 <button id="ww-live-btn" type="button" class="console-clear-btn console-live-btn is-on" aria-pressed="true"><span class="console-live-dot" aria-hidden="true"></span><span id="ww-live-label">Live Monitor: ON</span></button>
                 <button id="ww-reset-btn" type="button" class="console-clear-btn">Reset Session</button>
@@ -2188,6 +2200,8 @@
                             </select>
                         </label>
                         <button id="pve-open-web-btn" class="console-clear-btn" type="button">🌐 Web UI</button>
+                        <button id="pve-edit-server-btn" class="console-clear-btn" type="button" title="Edit selected Proxmox server or update API token" hidden>✏️ Edit / Key</button>
+                        <button id="pve-remove-server-btn" class="console-clear-btn btn-danger" type="button" title="Remove selected Proxmox server" hidden>🗑️ Remove</button>
                         <button id="pve-add-server-toggle" class="console-clear-btn" type="button">+ Add Proxmox Server</button>
                     </div>
                     <span id="pve-version-badge" class="diag-pill diag-neutral" hidden></span>
@@ -2214,6 +2228,7 @@
                     </div>
                     <div class="mod-card-sub">Create a token in Proxmox under <em>Datacenter → Permissions → API Tokens</em> (uncheck Privilege Separation or grant VM/Datastore roles). Stored encrypted via Windows DPAPI.</div>
                     <form id="pve-quick-add-form" class="mod-form">
+                        <input type="hidden" name="id" value="">
                         <label>Server Name<input name="name" class="tab-search-input" placeholder="Proxmox-Main" required></label>
                         <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.10" required></label>
                         <label>Port<input name="port" type="number" class="tab-search-input" value="8006"></label>
@@ -2522,6 +2537,8 @@
                         </label>
                         <button id="tn-refresh-btn" class="console-clear-btn btn-accent-action" type="button">↻ Refresh</button>
                         <button id="tn-open-web-btn" class="console-clear-btn" type="button">🌐 Web UI</button>
+                        <button id="tn-edit-server-btn" class="console-clear-btn" type="button" title="Edit selected TrueNAS server or update API key" hidden>✏️ Edit / Key</button>
+                        <button id="tn-remove-server-btn" class="console-clear-btn btn-danger" type="button" title="Remove selected TrueNAS server" hidden>🗑️ Remove</button>
                         <button id="tn-add-server-toggle" class="console-clear-btn" type="button">+ Add TrueNAS Server</button>
                     </div>
                     <div class="panel-actions">
@@ -2538,6 +2555,7 @@
                     </div>
                     <div class="mod-card-sub">Generate an API Key in TrueNAS under <em>Top-Right User Menu → API Keys → Add</em>. Stored encrypted via Windows DPAPI. Use port 443 (HTTPS) or 80 (HTTP).</div>
                     <form id="tn-quick-add-form" class="mod-form">
+                        <input type="hidden" name="id" value="">
                         <label>Server Name<input name="name" class="tab-search-input" placeholder="TrueNAS-Main" required></label>
                         <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.20" required></label>
                         <label>Port<input name="port" type="number" class="tab-search-input" value="443"></label>
@@ -2677,6 +2695,8 @@
                             </select>
                         </label>
                         <button id="ha-open-web-btn" class="console-clear-btn" type="button">🌐 Web UI</button>
+                        <button id="ha-edit-server-btn" class="console-clear-btn" type="button" title="Edit selected Home Assistant instance or update token" hidden>✏️ Edit / Key</button>
+                        <button id="ha-remove-server-btn" class="console-clear-btn btn-danger" type="button" title="Remove selected Home Assistant instance" hidden>🗑️ Remove</button>
                         <button id="ha-add-server-toggle" class="console-clear-btn" type="button">+ Add Home Assistant</button>
                     </div>
                     <span id="ha-version-badge" class="diag-pill diag-neutral" hidden></span>
@@ -2689,6 +2709,7 @@
                     </div>
                     <div class="mod-card-sub">Create a token in Home Assistant under <em>Profile → Security → Long-Lived Access Tokens</em>. Stored encrypted via Windows DPAPI. Default port is 8123 (HTTP) or 443 (HTTPS).</div>
                     <form id="ha-quick-add-form" class="mod-form">
+                        <input type="hidden" name="id" value="">
                         <label>Instance Name<input name="name" class="tab-search-input" placeholder="Home Assistant" required></label>
                         <label>Host / IP<input name="host" class="tab-search-input" placeholder="homeassistant.local or 192.168.1.30" required></label>
                         <label>Port<input name="port" type="number" class="tab-search-input" value="8123"></label>
@@ -2810,6 +2831,8 @@
                         </label>
                         <button id="opn-refresh-btn" class="console-clear-btn btn-accent-action" type="button">↻ Refresh</button>
                         <button id="opn-open-web-btn" class="console-clear-btn" type="button">🌐 WebGUI</button>
+                        <button id="opn-edit-server-btn" class="console-clear-btn" type="button" title="Edit selected OPNsense router or update API key/secret" hidden>✏️ Edit / Key</button>
+                        <button id="opn-remove-server-btn" class="console-clear-btn btn-danger" type="button" title="Remove selected OPNsense router" hidden>🗑️ Remove</button>
                         <button id="opn-add-server-toggle" class="console-clear-btn" type="button">+ Add OPNsense</button>
                     </div>
                     <div class="panel-actions">
@@ -2824,6 +2847,7 @@
                     </div>
                     <div class="mod-card-sub">Create a dedicated least-privilege API user in OPNsense under <em>System → Access → Users → API keys (+)</em>. Stored encrypted via Windows DPAPI. Only private LAN or WireGuard/Tailscale VPN IPs are permitted.</div>
                     <form id="opn-quick-add-form" class="mod-form">
+                        <input type="hidden" name="id" value="">
                         <label>Router Name<input name="name" class="tab-search-input" placeholder="OPNsense-Home" required></label>
                         <label>Router LAN / VPN IP<input name="host" class="tab-search-input cw-sensitive" placeholder="192.168.1.1" required></label>
                         <label>Port<input name="port" type="number" class="tab-search-input" value="443"></label>
@@ -3985,7 +4009,7 @@
     <template id="tpl-viewGameBlackboxPanel">
     <section id="viewGameBlackboxPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="gameBlackboxTitle">
         <div class="mod-head">
-            <h2 id="gameBlackboxTitle" data-abbr="📊 GAMING CAPTURE &amp; COMPARE|📊 CAPTURE &amp; COMPARE|📊 CAPTURE">📊 GAMING CAPTURE &amp; COMPARE</h2>
+            <h2 id="gameBlackboxTitle" data-abbr="📈 GAME CAPTURE &amp; COMPARE|📈 CAPTURE &amp; COMPARE|📈 CAPTURE">📈 GAME CAPTURE &amp; COMPARE</h2>
             <div class="mod-toolbar">
                 <label class="settings-check" title="Automatically capture a 90s snapshot on severe stutters, long frame hitches, or thermal throttling"><input id="gbb-autostamp-toggle" type="checkbox" checked> Auto-Stamp Hitches</label>
                 <button id="gbb-arm-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="⏺ Start Capture|⏺ Capture|⏺">⏺ Start 90s Capture</button>
@@ -4601,7 +4625,7 @@
                 <div class="cw-privilege-grid" role="radiogroup" aria-label="Launch privilege mode">
                     <label class="cw-privilege-card">
                         <input type="radio" name="cwLaunchPrivilege" value="user" checked>
-                        <span class="cw-privilege-head"><strong>👤 Standard User</strong><span class="diag-pill diag-neutral">No UAC</span></span>
+                        <span class="cw-privilege-head"><strong>👤 Standard User</strong><span class="diag-pill diag-purple">No UAC</span></span>
                         <p class="cw-privilege-desc">Recommended for daily use. Supports GPU temps/VRAM, USB HID &amp; NVAPI RGB, displays &amp; network telemetry.</p>
                     </label>
                     <label class="cw-privilege-card">
@@ -4774,12 +4798,12 @@
             <section class="cw-wizard-pane" data-wizard-pane="2" hidden>
                 <div class="cw-wizard-section-head">
                     <h3>🛡️ Launch Privilege Mode</h3>
-                    <span id="cwWizardPrivSession" class="diag-pill diag-neutral">Active session: Standard User</span>
+                    <span id="cwWizardPrivSession" class="diag-pill diag-purple">Active session: Standard User</span>
                 </div>
                 <div class="cw-privilege-grid">
                     <label class="cw-privilege-card is-selected" data-wizard-priv="user">
                         <input type="radio" name="cwWizardPrivilege" value="user" checked>
-                        <span class="cw-privilege-head"><strong>👤 Standard User Mode</strong><span class="diag-pill diag-neutral">Recommended</span></span>
+                        <span class="cw-privilege-head"><strong>👤 Standard User Mode</strong><span class="diag-pill diag-purple">Recommended</span></span>
                         <p class="cw-privilege-desc">Zero UAC prompt on startup. Native GPU sensors, VRAM, USB HID &amp; NVAPI RGB, display, storage, and network telemetry.</p>
                     </label>
                     <label class="cw-privilege-card" data-wizard-priv="admin">
@@ -5164,5 +5188,80 @@
         </div>
     </dialog>
     <div id="cwToastStack" class="cw-toast-stack" aria-live="polite" aria-atomic="false"></div>
+    <template id="tpl-viewWindowsSystemPanel">
+    <section id="viewWindowsSystemPanel" class="tab-view-panel mod-panel ws-panel" hidden>
+        <div class="mod-head ws-head">
+            <h2 class="ws-head-title">🪟 WINDOWS SYSTEM <span class="ws-badge">Reversible OS Preferences</span></h2>
+            <div class="mod-toolbar">
+                <button id="ws-refresh" class="console-clear-btn btn-accent-action" type="button" title="Re-read live Windows registry, policy &amp; service state">↻ Refresh Live State</button>
+                <button id="ws-restart-explorer" class="console-clear-btn" type="button" title="Restart Windows Explorer shell to apply context menu &amp; taskbar changes">🔄 Restart Explorer</button>
+                <button id="ws-undo-last" class="console-clear-btn" type="button" title="Revert the last applied batch back to its captured pre-change state">↩ Undo Last</button>
+                <button id="ws-restore-all" class="console-clear-btn btn-danger" type="button" title="Restore all tweaks backed up by CoreWatch">⟲ Restore All Backups</button>
+                <button id="ws-export-preset" class="console-clear-btn" type="button" title="Export current settings as a reusable JSON preset">⬇ Export Preset</button>
+                <button id="ws-import-preset" class="console-clear-btn" type="button" title="Import a JSON preset into Pending Changes for review">⬆ Import Preset</button>
+                <input id="ws-import-file" type="file" accept=".json,application/json" hidden>
+            </div>
+        </div>
+        <p id="ws-status" class="mod-status" role="status">Reading live Windows build, policies, and saved rollback backups…</p>
+        <div id="ws-kpi" class="mod-kpi-strip ws-kpi"></div>
+
+        <div id="ws-lockout-bar" class="ws-lockout-bar">
+            <div class="ws-lockout-info">
+                <strong>🔐 Account &amp; Lockout Policy</strong>
+                <span id="ws-lockout-summary" class="ws-lockout-summary">Loading net accounts policy…</span>
+                <span id="ws-rdp-warn" class="diag-pill diag-warn" hidden>⚠ RDP Enabled — keep lockout enabled on exposed PCs</span>
+            </div>
+            <div class="ws-lockout-ctrls">
+                <label class="ws-lockout-lbl" for="ws-lockout-select">Threshold</label>
+                <select id="ws-lockout-select" class="tab-search-input ws-select-sm" aria-label="Account lockout threshold">
+                    <option value="0">Never (0)</option>
+                    <option value="10">10 attempts</option>
+                    <option value="15">15 attempts</option>
+                    <option value="30">30 attempts</option>
+                </select>
+                <button id="ws-lockout-apply" class="console-clear-btn btn-accent-action" type="button">Apply Policy</button>
+            </div>
+        </div>
+
+        <div class="ws-controls-bar">
+            <div id="ws-presets" class="ws-presets-row"></div>
+            <div class="ws-filters-row">
+                <div id="ws-cats" class="mod-filter-bar" role="tablist" aria-label="Windows System categories">
+                    <button type="button" class="mod-filter-pill active" data-ws-cat="all">All</button>
+                    <button type="button" class="mod-filter-pill" data-ws-cat="privacy">🔒 Privacy</button>
+                    <button type="button" class="mod-filter-pill" data-ws-cat="account">🔐 Account</button>
+                    <button type="button" class="mod-filter-pill" data-ws-cat="explorer">🗂️ Explorer &amp; UX</button>
+                    <button type="button" class="mod-filter-pill" data-ws-cat="performance">⚡ Performance</button>
+                    <button type="button" class="mod-filter-pill" data-ws-cat="updates">🔄 Updates</button>
+                    <button type="button" class="mod-filter-pill" data-ws-cat="background">🧹 Background</button>
+                </div>
+                <div class="ws-filter-right">
+                    <select id="ws-tier-filter" class="tab-search-input ws-select-sm" aria-label="Filter by safety tier">
+                        <option value="all">All Tiers</option>
+                        <option value="safe">🟢 Safe</option>
+                        <option value="standard">🟡 Standard</option>
+                        <option value="advanced">🟠 Advanced</option>
+                    </select>
+                    <input id="ws-search" class="tab-search-input ws-search" type="search" placeholder="Search tweaks…" aria-label="Search Windows System tweaks">
+                </div>
+            </div>
+        </div>
+
+        <div class="ws-scroll">
+            <div id="ws-grid" class="ws-grid"></div>
+        </div>
+
+        <div id="ws-pending-bar" class="ws-pending-bar" hidden>
+            <div class="ws-pending-meta">
+                <strong id="ws-pending-count">0 pending changes</strong>
+                <span id="ws-pending-note" class="ws-pending-note">Snapshots are captured automatically before applying.</span>
+            </div>
+            <div class="panel-actions">
+                <button id="ws-pending-discard" class="console-clear-btn" type="button">Discard</button>
+                <button id="ws-pending-apply" class="console-clear-btn btn-accent-action" type="button">✅ Apply Pending Changes</button>
+            </div>
+        </div>
+    </section>
+    </template>
 </body>
 </html>

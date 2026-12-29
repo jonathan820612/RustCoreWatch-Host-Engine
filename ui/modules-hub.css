@@ -496,7 +496,7 @@
 
 /* Quick Command Palette Dialog */
 #cwCommandPaletteModal {
-    width: min(560px, calc(100vw - 24px));
+    width: min(580px, calc(100vw - 24px));
     padding: 12px;
     border-radius: 6px;
 }
@@ -520,26 +520,33 @@
     margin-bottom: 8px;
 }
 .cmdk-list {
-    max-height: min(360px, 55vh);
-    overflow: auto;
-    display: grid;
-    gap: 4px;
-    padding: 0;
+    max-height: min(380px, 56vh);
+    overflow-y: auto;
+    overflow-x: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 2px 4px 2px 0;
 }
 .cmdk-item {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 10px;
     width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    height: 34px;
+    min-height: 34px;
+    flex-shrink: 0;
     text-align: left;
-    padding: 7px 10px;
+    padding: 0 10px;
     background: var(--cw-bg-inset);
     border: 1px solid var(--cw-border);
-    border-radius: 3px;
+    border-radius: 4px;
     color: var(--cw-text-primary);
     cursor: pointer;
-    font-size: calc(11px * var(--cw-font-scale, 1));
+    font-size: calc(11.5px * var(--cw-font-scale, 1));
 }
 .cmdk-item:hover, .cmdk-item.is-active {
     background: rgba(var(--cw-accent-rgb), 0.22);
@@ -653,8 +660,16 @@
     font-weight: 700;
 }
 .mod-kpi-chip.tone-ok { border-color: rgba(72, 187, 120, 0.5); }
+.mod-kpi-chip.tone-ok strong { color: #6ee7b7; }
 .mod-kpi-chip.tone-warn { border-color: rgba(236, 201, 75, 0.55); }
 .mod-kpi-chip.tone-crit { border-color: rgba(245, 101, 101, 0.55); }
+.mod-kpi-chip.tone-crit strong { color: #fc8181; }
+.mod-kpi-chip.tone-purple { border-color: rgba(159, 122, 234, 0.55); }
+.mod-kpi-chip.tone-purple strong { color: #c4b5fd; }
+html[data-color-scheme="light"] .mod-kpi-chip.tone-ok strong { color: #15803d; }
+html[data-color-scheme="light"] .mod-kpi-chip.tone-crit strong { color: #b91c1c; }
+html[data-color-scheme="light"] .mod-kpi-chip.tone-purple { border-color: rgba(124, 58, 237, 0.5); }
+html[data-color-scheme="light"] .mod-kpi-chip.tone-purple strong { color: #6d28d9; }
 
 .mod-filter-bar {
     display: flex;

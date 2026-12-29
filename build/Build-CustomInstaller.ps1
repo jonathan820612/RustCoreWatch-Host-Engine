@@ -90,6 +90,7 @@ $CompPathMap = @{
     "thermal"       = "tabs\system\thermal"
     "boardmap"      = "tabs\system\boardmap"
     "plugins"       = "tabs\system\plugins"
+    "winsystem"     = "tabs\system\winsystem"
 }
 
 $GroupFolderDefs = @(
@@ -107,11 +108,11 @@ $BuildEngineScript = {
         if ([string]::IsNullOrWhiteSpace($PresetName)) { return @($FullIds) }
         switch ($PresetName.ToLowerInvariant()) {
             "minimal"    { return @() }
-            "essentials" { return @("netmanager", "tasksports", "diagx", "alerts", "snapshots", "backupsync", "battery", "security", "profiles", "startup", "apps", "diskmap", "organizer", "rgbstudio") }
-            "gamer"      { return @("netmanager", "tasksports", "diagx", "steamprofile", "gameprofiles", "gameblackbox", "gamepad", "gamingdevices", "rgbstudio", "thermal", "boardmap", "alerts", "profiles", "apps") }
-            "creator"    { return @("creatorstudio", "netmanager", "tasksports", "diagx", "thermal", "rgbstudio", "profiles", "diskmap", "writewatch", "organizer", "backupsync", "alerts", "homelab", "apps") }
-            "developer"  { return @("netmanager", "tasksports", "diagx", "github", "jira", "wsl", "docker", "sshcerts", "homelab", "alerts", "backupsync", "profiles", "startup", "apps", "diskmap") }
-            "itpro"      { return @("netmanager", "tasksports", "diagx", "homelab", "sshcerts", "alerts", "snapshots", "backupsync", "security", "profiles", "startup", "sharing", "apps", "diskmap", "writewatch", "devices", "thermal", "boardmap") }
+            "essentials" { return @("netmanager", "tasksports", "diagx", "alerts", "snapshots", "backupsync", "battery", "security", "profiles", "startup", "apps", "diskmap", "organizer", "rgbstudio", "winsystem") }
+            "gamer"      { return @("netmanager", "tasksports", "diagx", "steamprofile", "gameprofiles", "gameblackbox", "gamepad", "gamingdevices", "rgbstudio", "thermal", "boardmap", "alerts", "profiles", "apps", "winsystem") }
+            "creator"    { return @("creatorstudio", "netmanager", "tasksports", "diagx", "thermal", "rgbstudio", "profiles", "diskmap", "writewatch", "organizer", "backupsync", "alerts", "homelab", "apps", "winsystem") }
+            "developer"  { return @("netmanager", "tasksports", "diagx", "github", "jira", "wsl", "docker", "sshcerts", "homelab", "alerts", "backupsync", "profiles", "startup", "apps", "diskmap", "winsystem") }
+            "itpro"      { return @("netmanager", "tasksports", "diagx", "homelab", "sshcerts", "alerts", "snapshots", "backupsync", "security", "profiles", "startup", "sharing", "apps", "diskmap", "writewatch", "devices", "thermal", "boardmap", "winsystem") }
             "full"       { return @($FullIds) }
             default      { return @($FullIds) }
         }

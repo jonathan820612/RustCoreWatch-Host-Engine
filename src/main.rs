@@ -83,6 +83,7 @@ mod update_center;
 mod vigem;
 mod webview_mem;
 mod wifi_analyzer;
+mod windows_system;
 mod window_menu;
 mod write_watch;
 mod wsl;
@@ -4836,6 +4837,27 @@ async fn creator_studio_action(
 }
 
 #[tauri::command]
+async fn windows_system_snapshot(
+    mgr: State<'_, Arc<windows_system::WindowsSystemManager>>,
+) -> Result<windows_system::WindowsSystemSnapshot, String> {
+    let mgr = mgr.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || mgr.snapshot())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn windows_system_action(
+    mgr: State<'_, Arc<windows_system::WindowsSystemManager>>,
+    action: windows_system::WindowsSystemAction,
+) -> Result<windows_system::WindowsSystemResponse, String> {
+    let mgr = mgr.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || mgr.execute(action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn obs_action(
     mgr: State<'_, Arc<obs_ws::ObsManager>>,
     action: obs_ws::ObsAction,
@@ -6946,6 +6968,8 @@ fn main() {
             opnsense_action,
             home_assistant_action,
             creator_studio_action,
+            windows_system_snapshot,
+            windows_system_action,
             obs_action,
             creator_on_air_orchestrate,
             lan_mesh_state,
@@ -7230,9 +7254,12 @@ fn main() {
             let homelab_mgr = Arc::new(homelab::HomelabManager::open(data_dir.as_deref()));
             let ha_rules = Arc::new(home_assistant::HaRuleStore::open(data_dir.as_deref()));
             let creator_mgr = Arc::new(creator_studio::CreatorManager::open(data_dir.as_deref()));
+            let windows_system_mgr =
+                Arc::new(windows_system::WindowsSystemManager::open(data_dir.as_deref()));
             let obs_mgr = Arc::new(obs_ws::ObsManager::open(data_dir.as_deref()));
             app.manage(ha_rules);
             app.manage(creator_mgr);
+            app.manage(windows_system_mgr);
             app.manage(obs_mgr);
             let organizer_mgr =
                 Arc::new(file_organizer::OrganizerManager::open(data_dir.as_deref()));

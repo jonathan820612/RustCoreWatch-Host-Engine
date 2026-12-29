@@ -575,6 +575,24 @@
       ],
       "installerTypes": ["full", "essentials", "gamer", "itpro", "developer"],
       "defaultEnabled": true
+    },
+    {
+      "id": "winsystem",
+      "name": "Windows System (Reversible OS Preferences & Lockout Safety)",
+      "shortName": "Windows System",
+      "icon": "🪟",
+      "group": "System & Administration",
+      "navSlot": "system",
+      "tabButtonId": "tabWindowsSystem",
+      "panelId": "viewWindowsSystemPanel",
+      "description": "Native reversible Windows post-install preferences: privacy/telemetry, account lockout policy, Win11 classic context menu, Explorer/taskbar UX, HAGS/USB power, updates, and background cleanup with automatic snapshot rollback.",
+      "files": [
+        "src\\windows_system.rs",
+        "ui\\windows-system.js",
+        "ui\\windows-system.css"
+      ],
+      "installerTypes": ["full", "essentials", "gamer", "creator", "itpro", "developer"],
+      "defaultEnabled": true
     }
   ]
 }

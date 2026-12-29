@@ -105,6 +105,8 @@ function createHomeAssistantManager(invoke, helpers = {}) {
         const sel = byId("ha-server-select");
         const empty = byId("ha-empty-state");
         const body = byId("ha-workspace-body");
+        const editBtn = byId("ha-edit-server-btn");
+        const remBtn = byId("ha-remove-server-btn");
         if (!sel) return;
         const prev = selectedServerId;
         sel.replaceChildren();
@@ -113,6 +115,8 @@ function createHomeAssistantManager(invoke, helpers = {}) {
             selectedServerId = "";
             if (empty) empty.hidden = false;
             if (body) body.hidden = true;
+            if (editBtn) editBtn.hidden = true;
+            if (remBtn) remBtn.hidden = true;
             const vb = byId("ha-version-badge");
             if (vb) vb.hidden = true;
             return;
@@ -124,6 +128,8 @@ function createHomeAssistantManager(invoke, helpers = {}) {
         sel.value = selectedServerId;
         if (empty) empty.hidden = true;
         if (body) body.hidden = false;
+        if (editBtn) editBtn.hidden = false;
+        if (remBtn) remBtn.hidden = false;
     }
 
     async function loadOverview(silent = false) {
@@ -432,7 +438,46 @@ function createHomeAssistantManager(invoke, helpers = {}) {
     });
     byId("ha-add-server-toggle")?.addEventListener("click", () => {
         const box = byId("ha-quick-add-box");
+        const f = byId("ha-quick-add-form");
+        if (f) {
+            f.reset();
+            if (f.id) f.id.value = "";
+            f.port.value = "8123";
+        }
         if (box) box.hidden = !box.hidden;
+    });
+    byId("ha-edit-server-btn")?.addEventListener("click", () => {
+        const cur = servers.find((s) => s.id === selectedServerId);
+        const box = byId("ha-quick-add-box");
+        const f = byId("ha-quick-add-form");
+        if (!cur || !box || !f) return;
+        if (f.id) f.id.value = cur.id;
+        f.name.value = cur.name || "";
+        f.host.value = cur.host || "";
+        f.port.value = String(cur.port || 8123);
+        f.token.value = "";
+        box.hidden = false;
+        f.token.focus();
+    });
+    byId("ha-remove-server-btn")?.addEventListener("click", async () => {
+        const cur = servers.find((s) => s.id === selectedServerId);
+        if (!cur) return;
+        const ok = typeof confirmDashboardAction === "function"
+            ? await confirmDashboardAction(`Remove ${cur.name}?`, "Remove this saved Home Assistant instance and its stored access token?", "Remove")
+            : confirm(`Remove ${cur.name}?`);
+        if (!ok) return;
+        try {
+            const [list, msg] = await invoke("homelab_action", { action: { kind: "delete_node", id: cur.id } });
+            overview = null;
+            onServerAdded?.(list);
+            setServers(list);
+            if (selectedServerId) await loadOverview(false);
+            showStatus(msg || `Removed ${cur.name}.`);
+            notify(msg || `Removed ${cur.name}.`, "ok");
+        } catch (err) {
+            showStatus(String(err));
+            notify(String(err), "err");
+        }
     });
     byId("ha-quick-add-close")?.addEventListener("click", () => {
         const box = byId("ha-quick-add-box");
@@ -441,6 +486,7 @@ function createHomeAssistantManager(invoke, helpers = {}) {
     byId("ha-quick-add-form")?.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         const f = ev.currentTarget;
+        const editId = f.id?.value?.trim() || "";
         const btn = f.querySelector('button[type="submit"]');
         if (btn) btn.disabled = true;
         try {
@@ -448,7 +494,7 @@ function createHomeAssistantManager(invoke, helpers = {}) {
                 action: {
                     kind: "save_node",
                     node: {
-                        id: "",
+                        id: editId,
                         name: f.name.value,
                         host: f.host.value,
                         port: Number(f.port.value) || 8123,
@@ -462,12 +508,13 @@ function createHomeAssistantManager(invoke, helpers = {}) {
             showStatus(msg);
             notify(msg, "ok");
             f.reset();
+            if (f.id) f.id.value = "";
             f.port.value = "8123";
             const box = byId("ha-quick-add-box");
             if (box) box.hidden = true;
             if (onServerAdded) onServerAdded(list);
-            const newest = list.filter((n) => (n.protocol || "").toLowerCase() === "homeassistant").slice(-1)[0];
-            setServers(list, newest?.id || "");
+            const targetId = editId || list.filter((n) => (n.protocol || "").toLowerCase() === "homeassistant").slice(-1)[0]?.id || "";
+            setServers(list, targetId);
             await loadOverview(false);
         } catch (err) {
             showStatus(String(err));
