@@ -2,7 +2,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 
 PackageIdentifier: CoreWatch.RustCoreWatch
-PackageVersion: 2.0.6
+PackageVersion: 2.4.5
 InstallerLocale: en-US
 Platform:
 - Windows.Desktop
@@ -19,7 +19,7 @@ InstallerSwitches:
 UpgradeBehavior: install
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/jonathan820612/RustCoreWatch-Host-Engine/releases/download/v2.0.6/RustCoreWatch-2.0.6-Setup.exe
-  InstallerSha256: 092BBA4D6D6323C8120975BE9FDC5C09E5B7910FE1BE76D4DB02A985E1BE54E5
+  InstallerUrl: https://github.com/jonathan820612/RustCoreWatch-Host-Engine/releases/download/v2.4.5/RustCoreWatch-2.4.5-Setup.exe
+  InstallerSha256: 0C21722F0A98CE6A38646696A05DF0F70373A1A5D141C6C44EC06FA41A9CEE26
 ManifestType: installer
 ManifestVersion: 1.28.0
