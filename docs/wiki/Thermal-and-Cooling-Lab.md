@@ -16,7 +16,7 @@ Menu location: **`🧰 System`** → **`🌡️ Thermal & Cooling Lab`**.
 - **HWiNFO / WMI**: Optional Standard User fallback reading HWiNFO64 SM2 shared memory or LibreHardwareMonitor/OpenHardwareMonitor WMI.
 
 > [!NOTE]
-> **Anti-Cheat Driver Guidance:** For CPU die temps and SuperIO fan control alongside **Riot Vanguard** or **Easy Anti-Cheat**, use the signed **PawnIO** driver (`AMDFamily17.bin` / `IntelMSR.bin` / `LpcIO.bin`). The legacy `LibreHardwareMonitor` (`WinRing0`) helper is excluded from all default installer presets to prevent anti-cheat launch blocks. See **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)**.
+> **Anti-Cheat Driver Guidance:** For CPU die temps and SuperIO fan control alongside **Riot Vanguard** or **Easy Anti-Cheat**, use the signed **PawnIO** driver (`AMDFamily17.bin` / `IntelMSR.bin` / `LpcIO.bin`). The legacy `LibreHardwareMonitor` (`WinRing0`) helper is excluded from all default installer presets to prevent anti-cheat launch blocks. See **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)**.
 
 ---
 
@@ -29,6 +29,6 @@ Menu location: **`🧰 System`** → **`🌡️ Thermal & Cooling Lab`**.
   - **Laptop SuperIO & HDD Sleep Guards**: Skips direct `0x2E`/`0x4E` SuperIO probing on laptop/portable SMBIOS chassis to avoid EC conflicts, restores Nuvoton bank register `0x4E` to Bank `0`, and uses ATA `CHECK POWER MODE` (`0xE5`) so spun-down archive HDDs aren't woken up by SMART checks.
   - **Header Tagging & Hiding (`🏷️` / `🙈`)**: Rename any motherboard header (e.g. `Arctic AIO Pump`), assign role (`pump`, `cooler`, `cpu`, `chassis`, `vrm`, `gpu`), or hide unplugged headers.
   - **Manual AIO Pump Header Selector**: Explicitly mark which SuperIO header your AIO pump is plugged into (e.g. `CPU_OPT` or `SYS_FAN2`) as a reliable override/backup to auto-detection, enforcing the ≥ 35% pump safety floor.
-  - **🗺️ Board Map Shortcut**: Opens the optional **[Interactive Motherboard Blueprint](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Motherboard-Blueprint)** (when enabled in Modules Hub) to visually map SuperIO fan headers, AIO pump status, and live component temperatures on your PCB.
+  - **🗺️ Board Map Shortcut**: Opens the optional **[Interactive Motherboard Blueprint](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Motherboard-Blueprint)** (when enabled in Modules Hub) to visually map SuperIO fan headers, AIO pump status, and live component temperatures on your PCB.
 - **🩺 Run Fan & Pump Health Check**: Steps controllable channels through `45% → 75% → Auto` (~5s) while keeping AIO pumps ≥ 65%, aborts safely if CPU ≥ 82°C or GPU ≥ 78°C (`≥ 85°C`/`≥ 81°C` mid-check), and re-applies active curves cleanly afterwards.
 - **Grouped Component Temperatures**: Separate live sections for **Processor (CPU)**, **Graphics (GPU)**, **Liquid / AIO Cooler**, **Motherboard, VRM & Chipset**, **Storage (NVMe / SSD)**, **Memory (DIMM)**, and **Power Supply** with Min/Max & sparklines.

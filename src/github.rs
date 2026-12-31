@@ -840,7 +840,7 @@ pub fn execute(
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'));
             if !valid {
                 return Err(
-                    "Enter repository as owner/repo (e.g. jonathan820612/CoreWatch-Host-Engine)."
+                    "Enter repository as owner/repo (e.g. jonathan820612/RustCoreWatch-Host-Engine)."
                         .into(),
                 );
             }

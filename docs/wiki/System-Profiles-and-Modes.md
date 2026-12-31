@@ -17,7 +17,7 @@ Orchestrates 5 subsystems in a single click: **System Power Profile + Thermal Cu
 - **Custom Automation Scenes**: Create your own scene combinations with optional `.exe` process auto-triggers and automatic baseline restoration when the app closes.
 
 > [!NOTE]
-> **Per-Game Profiles Anti-Cheat Safe Mode:** When an active anti-cheat (`Riot Vanguard`, `Easy Anti-Cheat`, `BattlEye`, `EA Javelin`, `FACEIT`, `ACE`) is detected during **Game Profiles** activation, CoreWatch automatically skips `OpenProcess(PROCESS_SET_INFORMATION)` priority/affinity writes on the game PID and logs a `Protected` receipt, while still applying safe OS power plans, cooling curves, RGB presets, and non-anti-cheat background EcoQoS. See **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)**.
+> **Per-Game Profiles Anti-Cheat Safe Mode:** When an active anti-cheat (`Riot Vanguard`, `Easy Anti-Cheat`, `BattlEye`, `EA Javelin`, `FACEIT`, `ACE`) is detected during **Game Profiles** activation, CoreWatch automatically skips `OpenProcess(PROCESS_SET_INFORMATION)` priority/affinity writes on the game PID and logs a `Protected` receipt, while still applying safe OS power plans, cooling curves, RGB presets, and non-anti-cheat background EcoQoS. See **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)**.
 
 ## 2. Standalone System Profiles
 - **Presets**: `Normal`, `Work / Focus`, `Gaming`, `Streaming / Present`, `Night` (plus custom modes).

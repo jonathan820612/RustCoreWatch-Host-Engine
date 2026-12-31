@@ -1997,7 +1997,7 @@ function createExtraModules(invoke) {
     });
     byId("github-releases-btn")?.addEventListener("click", async (ev) => {
         const btn = ev.currentTarget;
-        const slug = await askDashboard("Inspect GitHub Releases", "Enter owner/repo:", { label: "Repository", value: "jonathan820612/CoreWatch-Host-Engine" });
+        const slug = await askDashboard("Inspect GitHub Releases", "Enter owner/repo:", { label: "Repository", value: "jonathan820612/RustCoreWatch-Host-Engine" });
         if (!slug) return;
         await withBusy("github-releases", btn, async () => {
             show("github-status", `Fetching releases for ${slug}…`);

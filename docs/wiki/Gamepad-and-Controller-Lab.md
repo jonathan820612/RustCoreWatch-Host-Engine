@@ -9,7 +9,7 @@ Menu location: **`🎮 Gaming`** → **`🕹️ Input & HID Lab`**.
 > **Privacy & Foreground-Only Guardrail:** Raw Input capture (`RIM_TYPEMOUSE`, `RIM_TYPEKEYBOARD`, `RIM_TYPEHID`) only activates while **Input & HID Lab** is open and the RustCoreWatch window is the active foreground window (`GetForegroundWindow()`). Capture automatically pauses on tab switch, window blur, or minimize, and typed keys are never logged or saved to disk.
 
 > [!IMPORTANT]
-> **Strict Anti-Cheat Safe Mode:** Whenever **Riot Vanguard**, **Easy Anti-Cheat**, **BattlEye**, **EA Javelin**, **FACEIT**, or **ACE** is detected running, CoreWatch automatically pauses and blocks global Raw Input (`RIDEV_INPUTSINK`) capture and disconnects any active **ViGEmBus** virtual controller bridge (indicated by the **`🛡️ AC Safe`** header badge). See **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)**.
+> **Strict Anti-Cheat Safe Mode:** Whenever **Riot Vanguard**, **Easy Anti-Cheat**, **BattlEye**, **EA Javelin**, **FACEIT**, or **ACE** is detected running, CoreWatch automatically pauses and blocks global Raw Input (`RIDEV_INPUTSINK`) capture and disconnects any active **ViGEmBus** virtual controller bridge (indicated by the **`🛡️ AC Safe`** header badge). See **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)**.
 
 ---
 

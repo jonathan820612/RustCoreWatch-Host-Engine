@@ -575,7 +575,8 @@ Quick Tips:
   Administrator mode in Setup or Settings -> General.
 
 Project & Releases:
-https://github.com/jonathan820612/CoreWatch-Host-Engine
+https://rustcorewatch.com
+https://github.com/jonathan820612/RustCoreWatch-Host-Engine
 "@
 $readmeTxt | Set-Content -LiteralPath (Join-Path $StageDir "README.txt") -Encoding UTF8
 

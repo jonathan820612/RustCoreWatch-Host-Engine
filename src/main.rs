@@ -1341,7 +1341,7 @@ async fn settings_action(
             }
             SettingsAction::OpenReleases => { app_settings::open_releases()?; Ok(serde_json::Value::Null) }
             SettingsAction::OpenProject => {
-                dashboard_actions::shell_open("https://github.com/jonathan820612/CoreWatch-Host-Engine", None, false)?;
+                dashboard_actions::shell_open("https://github.com/jonathan820612/RustCoreWatch-Host-Engine", None, false)?;
                 Ok(serde_json::Value::Null)
             }
             SettingsAction::OpenKofi => {

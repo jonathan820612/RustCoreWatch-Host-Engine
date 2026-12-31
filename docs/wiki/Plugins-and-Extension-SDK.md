@@ -15,4 +15,4 @@ Menu location: **`🧰 System`** → **`🧩 Plugins & Extension SDK`**.
 - **Action Runners & Output Cards**: Executes custom plugin actions with strict timeouts (`2–20s`) and renders returned metric badges (`ok`, `info`, `warn`, `crit`), status summaries, and logs safely.
 - **Open Plugins Folder**: Opens `%LOCALAPPDATA%\CoreWatch\plugins\` directly in File Explorer.
 
-👉 See the full developer reference in **[Modding, Customization & Plugin SDK Guide](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Modding-and-Plugin-SDK)**.
+👉 See the full developer reference in **[Modding, Customization & Plugin SDK Guide](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Modding-and-Plugin-SDK)**.

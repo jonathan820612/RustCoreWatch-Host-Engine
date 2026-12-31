@@ -208,32 +208,56 @@ function createOpnSenseManager(invoke, helpers = {}) {
         const services = Array.isArray(data?.services) ? data.services : [];
         if (svcRows) {
             svcRows.replaceChildren();
-            for (const s of services) {
-                const name = s.name || s.id || "";
-                const running = s.running === 1 || s.running === true || String(s.status || "").toLowerCase() === "running";
+            if (!services.length) {
                 const tr = document.createElement("tr");
-                const tdSt = document.createElement("td");
-                tdSt.append(pill(running ? "RUNNING" : "STOPPED", running ? "ok" : "neutral"));
-                const tdActs = document.createElement("td");
-                tdActs.className = "panel-actions";
-                tdActs.append(
-                    mkBtn("↻ Restart", "console-clear-btn", async (b) => {
-                        const r = await callOpn({ kind: "service_control", id: selectedServerId, service: name, command: "restart" }, b);
-                        if (r?.ok) { notify(r.message, "ok"); await loadOverview(); }
-                    }),
-                    mkBtn(running ? "⏹ Stop" : "▶ Start", running ? "console-clear-btn btn-danger" : "console-clear-btn btn-accent-action", async (b) => {
-                        const r = await callOpn({ kind: "service_control", id: selectedServerId, service: name, command: running ? "stop" : "start" }, b);
-                        if (r?.ok) { notify(r.message, "ok"); await loadOverview(); }
-                    })
-                );
-                tr.append(element("td", "", name), element("td", "", s.description || "—"), tdSt, tdActs);
+                const td = document.createElement("td");
+                td.colSpan = 4;
+                td.className = "mod-card-sub";
+                td.textContent = data?.servicesError
+                    ? `Could not load OPNsense services: ${data.servicesError}`
+                    : "No services returned by OPNsense (check that your API user has 'Status: Services' / 'System: Services' privileges).";
+                tr.append(td);
                 svcRows.append(tr);
+            } else {
+                for (const s of services) {
+                    const svcId = s.id || s.name || "";
+                    const displayName = s.name || s.id || "—";
+                    const running = s.running === 1 || s.running === true || String(s.status || "").toLowerCase() === "running";
+                    const tr = document.createElement("tr");
+                    const tdSt = document.createElement("td");
+                    tdSt.append(pill(running ? "RUNNING" : "STOPPED", running ? "ok" : "crit"));
+                    const tdActs = document.createElement("td");
+                    tdActs.className = "panel-actions";
+                    tdActs.append(
+                        mkBtn("↻ Restart", "console-clear-btn", async (b) => {
+                            const r = await callOpn({ kind: "service_control", id: selectedServerId, service: svcId, command: "restart" }, b);
+                            if (r?.ok) { notify(r.message, "ok"); await loadOverview(); }
+                        }),
+                        mkBtn(running ? "⏹ Stop" : "▶ Start", running ? "console-clear-btn btn-danger" : "console-clear-btn btn-accent-action", async (b) => {
+                            const r = await callOpn({ kind: "service_control", id: selectedServerId, service: svcId, command: running ? "stop" : "start" }, b);
+                            if (r?.ok) { notify(r.message, "ok"); await loadOverview(); }
+                        })
+                    );
+                    tr.append(element("td", "", displayName), element("td", "", s.description || "—"), tdSt, tdActs);
+                    svcRows.append(tr);
+                }
             }
         }
 
         const leaseRows = byId("opn-lease-rows");
         if (leaseRows) {
             leaseRows.replaceChildren();
+            if (!leases.length) {
+                const tr = document.createElement("tr");
+                const td = document.createElement("td");
+                td.colSpan = 5;
+                td.className = "mod-card-sub";
+                td.textContent = data?.leasesError
+                    ? `Could not load DHCP leases: ${data.leasesError}`
+                    : "No active DHCP leases reported (checked Dnsmasq, Kea, and ISC DHCPv4).";
+                tr.append(td);
+                leaseRows.append(tr);
+            }
             const q = (byId("opn-lease-search")?.value || "").trim().toLowerCase();
             for (const l of leases) {
                 const ip = l.address || l.ip || "";

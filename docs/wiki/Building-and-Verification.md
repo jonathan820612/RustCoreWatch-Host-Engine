@@ -33,7 +33,7 @@ If this is your first time building a Rust + Windows app from source, install th
 
 ## All-in-One Beta & Release Pipeline (`Build-Beta.ps1`)
 
-The automated build script runs the full 8-step verification and packaging pipeline: [Test-AntiCheatAudit.ps1](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/build/Test-AntiCheatAudit.ps1), `rustfmt --edition 2024 --check`, bundled UI JavaScript syntax checks (`node --check` when available), RustSec (`cargo audit`), Clippy (`-D warnings`), Rust unit tests, Release compilation, live GUI smoke tests (`default`, `--narrow`, `--maximized`), Portable ZIP packaging, Inno Setup installer compilation, SHA-256 checksums, and [Test-DefenderAudit.ps1](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/build/Test-DefenderAudit.ps1):
+The automated build script runs the full 8-step verification and packaging pipeline: [Test-AntiCheatAudit.ps1](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/blob/main/build/Test-AntiCheatAudit.ps1), `rustfmt --edition 2024 --check`, bundled UI JavaScript syntax checks (`node --check` when available), RustSec (`cargo audit`), Clippy (`-D warnings`), Rust unit tests, Release compilation, live GUI smoke tests (`default`, `--narrow`, `--maximized`), Portable ZIP packaging, Inno Setup installer compilation, SHA-256 checksums, and [Test-DefenderAudit.ps1](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/blob/main/build/Test-DefenderAudit.ps1):
 
 ```powershell
 # Run all audits, tests, Release build, smoke tests, Portable ZIP, Installer & Defender Audit
@@ -158,7 +158,7 @@ cargo build --locked
 
 ## Verifying Downloaded Releases (SHA-256 & Authenticode)
 
-Compare the SHA-256 digest of any downloaded installer or portable ZIP against `RustCoreWatch-<version>-SHA256SUMS.txt` in [GitHub Releases](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases) (automatically built from clean public source by [`.github/workflows/release.yml`](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/.github/workflows/release.yml) and audited by [`Test-AntiCheatAudit.ps1`](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/build/Test-AntiCheatAudit.ps1) + [`Test-DefenderAudit.ps1`](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/build/Test-DefenderAudit.ps1)):
+Compare the SHA-256 digest of any downloaded installer or portable ZIP against `RustCoreWatch-<version>-SHA256SUMS.txt` in [GitHub Releases](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/releases) (automatically built from clean public source by [`.github/workflows/release.yml`](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/blob/main/.github/workflows/release.yml) and audited by [`Test-AntiCheatAudit.ps1`](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/blob/main/build/Test-AntiCheatAudit.ps1) + [`Test-DefenderAudit.ps1`](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/blob/main/build/Test-DefenderAudit.ps1)):
 
 ```powershell
 Get-FileHash -LiteralPath '.\RustCoreWatch-<version>-Setup.exe' -Algorithm SHA256

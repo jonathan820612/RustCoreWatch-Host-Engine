@@ -22,4 +22,4 @@ Menu location: **`🎮 Gaming` → `🎮 Game Profiles`**.
 - **Automatic Process Triggers & Clean Revert**:
   - Bind any profile to a game executable (e.g., `eldenring.exe`). Profiles activate automatically on launch and restore your exact pre-game baseline (with per-setting receipts) on exit.
 - **Strict Anti-Cheat Safe Mode**:
-  - Automatically pauses `OpenProcess(PROCESS_SET_INFORMATION)` affinity/priority tuning whenever **Riot Vanguard**, **Easy Anti-Cheat**, **BattlEye**, **EA Javelin**, **FACEIT**, or **ACE** is active. See **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)**.
+  - Automatically pauses `OpenProcess(PROCESS_SET_INFORMATION)` affinity/priority tuning whenever **Riot Vanguard**, **Easy Anti-Cheat**, **BattlEye**, **EA Javelin**, **FACEIT**, or **ACE** is active. See **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)**.

@@ -6,16 +6,16 @@
   #define MyAppName "RustCoreWatch"
 #endif
 #ifndef MyAppVersion
-  #define MyAppVersion "2.0.0"
+  #define MyAppVersion "2.4.5"
 #endif
 #ifndef MyVersionInfo
-  #define MyVersionInfo "2.0.0.0"
+  #define MyVersionInfo "2.4.5.0"
 #endif
 #ifndef MyAppExeName
   #define MyAppExeName "RustCoreWatch.exe"
 #endif
 #ifndef StageDir
-  #define StageDir "..\dist\RustCoreWatch-2.0.0"
+  #define StageDir "..\dist\RustCoreWatch-2.4.5"
 #endif
 #define KoFiURL "https://ko-fi.com/rustcorewatch"
 
@@ -25,9 +25,9 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} v{#MyAppVersion}
 AppPublisher=CoreWatch
-AppPublisherURL=https://github.com/jonathan820612/CoreWatch-Host-Engine
-AppSupportURL=https://github.com/jonathan820612/CoreWatch-Host-Engine/issues
-AppUpdatesURL=https://github.com/jonathan820612/CoreWatch-Host-Engine/releases
+AppPublisherURL=https://rustcorewatch.com
+AppSupportURL=https://github.com/jonathan820612/RustCoreWatch-Host-Engine/issues
+AppUpdatesURL=https://github.com/jonathan820612/RustCoreWatch-Host-Engine/releases
 VersionInfoVersion={#MyVersionInfo}
 VersionInfoProductName={#MyAppName}
 VersionInfoProductTextVersion={#MyAppVersion}

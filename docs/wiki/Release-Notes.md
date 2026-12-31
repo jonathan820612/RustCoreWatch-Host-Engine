@@ -2,7 +2,34 @@
 
 ---
 
-## RustCoreWatch `v2.4.0-beta.7` *(Latest Release)*
+## RustCoreWatch `v2.4.5` *(Latest Release)*
+
+- **🧱 OPNsense 26.x Compatibility & Full Homelab CRUD (`src/opnsense.rs`, `ui/opnsense-manager.js`, `ui/index.html`, `ui/proxmox-manager.js`, `ui/truenas-manager.js`)**:
+  - Updated OPNsense service listing to `POST /core/service/search` with grid payload + `GET` fallback, and DHCP lease lookup to fall through **Dnsmasq** → **Kea v4** → legacy **ISC DHCPv4**.
+  - Surfaced inline `HTTP 403` ACL error messages directly in the Services & DHCP tables and updated the in-app **Setup Guide** with the required OPNsense 26.x API user privileges (`Status: Dashboard`, `Status: Services`, `Services: Wake on LAN`, `VPN: WireGuard`, and `Services: Dnsmasq DNS/DHCP` or `Services: DHCP: Kea(v4)`).
+  - Added **Edit / Key** and **Remove** controls across **OPNsense**, **Proxmox VE**, and **TrueNAS** so stale or reset API credentials can be cleanly replaced without duplicate entries.
+- **🕸️ CoreWatch LAN Mesh — Direct Update Push, Fleet Rollout & Timed Shutdown Clock Mode (`src/lan_mesh.rs`, `src/main.rs`, `build/RustCoreWatch.iss`, `ui/modules-hub.js`, `ui/dashboard.js`)**:
+  - Added encrypted, SHA-256-verified `RustCoreWatch-Setup.exe` push over paired LAN Mesh (`POST /mesh/update-offer`, `Workspace`-gated) with a 5-second cancellable auto-close/install/relaunch countdown banner (`#meshUpdateBanner`) and sequential **Push Update to All** fleet rollout across eligible online peers.
+  - Added a specific clock-time selector alongside minutes in **Timed Shutdown** (`src/lan_mesh.rs`, `ui/modules-hub.js`).
+- **🪟 Windows System — Native Reversible OS Preferences (`ui/index.html`, `ui/modules-extra.js`)**:
+  - Added a dedicated **Windows System** module under **System** with build-aware privacy, account lockout safety, Explorer/taskbar UX, and power tweaks, automatic Before/After rollback snapshots, and JSON preset Export/Import.
+- **🎮 Gaming Library — Multi-Store Separation (`src/game_stores.rs`, `ui/game-stores.js`, `ui/game-stores.css`)**:
+  - Expanded into **Gaming Library** with separate per-provider sections (**Steam**, **Epic Games**, **GOG**, **EA**, **Ubisoft**), dynamic multi-library + custom directory detection, and 1-click **Open `<Launcher>`** buttons while preserving the native **Steam Profile** implementation untouched.
+- **🎥 Creator Studio — Native Webcam & Camera Control (`src/camera_control.rs`, `ui/creator-studio.js`, `ui/creator-studio.css`)**:
+  - Added native camera picture, exposure, zoom, focus, and white-balance controls inside **Creator Studio** with automatic static/disabled states when a webcam property is unsupported by hardware.
+- **🔋 Sleep & Battery Drain Analyzer + Peripheral Recovery (`src/battery.rs`, `src/peripheral_recovery.rs`, `ui/modules-hub.js`)**:
+  - Added native Rust Event Log / `powercfg` standby drain and wake-source analysis in **Battery & Power**, plus native Win32 **Printer Queue / Spooler** and **Audio / Bluetooth Sink Recovery** controls in **Devices & Drivers**.
+- **📱 Phone Link Phase 2 & Exit Reliability (`src/phone_link.rs`, `src/main.rs`, `ui/phone-link.js`, `ui/dashboard.js`)**:
+  - Added SMS, notification mirroring, and clipboard sync, hard timeouts on ADB subprocesses to prevent exit hangs, and a 4-second safe-exit watchdog with fallback window close on `#exit`.
+- **🎨 UI, Navigation, Palette, Thermal & Updater Polish**:
+  - Added sidebar display selector (**Categories A–Z / Alphabetical / Most Used**) with a highlighted **Pinned / Favorites** divider; streamlined Network sidebar navigation with a dedicated **Hosts File** entry; unified green/red binary status pills and System ID privilege badges (Green = Administrator, Purple = Standard User); aligned Command Palette rows and category tags; mirrored all toast notifications to the **Log Profile Console**; added Show/Hide toggles on API token inputs; added percentage & ETA progress tracking to the **Interactive Custom Installer Builder**; fixed **Thermal Lab** fan RPM accuracy and **Night Light** toggling; and fixed the in-app auto-updater URL allowlist for the canonical `RustCoreWatch-Host-Engine` repository.
+- **🌐 Official Website, Licensing & WinGet `1.28.0` Compliance**:
+  - Launched **[https://rustcorewatch.com](https://rustcorewatch.com)** with auto-synced GitHub Releases, SHA-256 verification, and Interactive Builder commands.
+  - Added root MIT `LICENSE`, refreshed `PRIVACY.md`, and upgraded WinGet manifests to schema `1.28.0`.
+
+---
+
+## RustCoreWatch `v2.4.0-beta.7`
 
 - **⌨️ Input & HID Lab — Full Keyboard Hotkey Lock (`src/input_lab.rs`, `src/window_menu.rs`, `src/game_blackbox.rs`, `src/webview_mem.rs`, `src/main.rs`, `ui/input-lab.js`, `ui/dashboard.js`, `ui/index.html`)**:
   - Deactivates app, WebView2 browser accelerator (`ICoreWebView2Settings3::put_AreBrowserAcceleratorKeysEnabled`), and Win32 keyboard hotkeys (`RIDEV_NOHOTKEYS`, `WM_SYSCOMMAND`/`SC_KEYMENU`, Blackbox `Ctrl+Shift+F9`, and capture-phase JS `keydown`/`keyup`/`keypress` + keyboard-only `contextmenu`) while **Key Lock** is enabled on the **Keyboard (ANSI)** tab.
