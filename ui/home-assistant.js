@@ -159,7 +159,7 @@ function createHomeAssistantManager(invoke, helpers = {}) {
         const rightWrap = element("div", "panel-actions");
         const stateLabel = e.unit ? `${e.state} ${e.unit}` : e.state;
         rightWrap.append(
-            pill(stateLabel, isOn ? "ok" : e.state === "unavailable" ? "crit" : "neutral"),
+            pill(stateLabel, isOn ? "ok" : (e.state === "unavailable" || e.state === "off") ? "crit" : "neutral"),
             mkBtn(isPinned ? "★" : "☆", "console-clear-btn ha-pin-btn", () => {
                 if (pinnedIds.has(e.entityId)) pinnedIds.delete(e.entityId);
                 else pinnedIds.add(e.entityId);

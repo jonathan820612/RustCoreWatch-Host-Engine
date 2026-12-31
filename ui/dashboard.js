@@ -2131,6 +2131,7 @@ async function start() {
                 }
             }
             await refreshPendingShutdownBanner();
+            await refreshPendingUpdateBanner();
         } catch { /* ignore when command unavailable */ }
     }
 
@@ -2195,6 +2196,85 @@ async function start() {
     });
     window.__TAURI__?.event?.listen("lan-mesh-shutdown-changed", () => {
         void refreshPendingShutdownBanner();
+    }).catch(() => {});
+
+    let pendingUpdateInfo = null;
+    let pendingUpdateTick = null;
+    function clearPendingUpdateTick() {
+        if (pendingUpdateTick) {
+            clearInterval(pendingUpdateTick);
+            pendingUpdateTick = null;
+        }
+    }
+    function renderPendingUpdateBanner() {
+        const banner = byId("meshUpdateBanner");
+        const txt = byId("meshUpdateText");
+        if (!banner || !txt) return;
+        if (!pendingUpdateInfo) {
+            clearPendingUpdateTick();
+            banner.hidden = true;
+            return;
+        }
+        const who = pendingUpdateInfo.fromPeer || "LAN Mesh Peer";
+        const fname = pendingUpdateInfo.filename || "RustCoreWatch-Setup.exe";
+        const ver = pendingUpdateInfo.version ? ` (v${pendingUpdateInfo.version})` : "";
+        const mb = Number(pendingUpdateInfo.sizeBytes || 0) / (1024 * 1024);
+        const autoAt = Number(pendingUpdateInfo.autoApplyAtMs || 0);
+        if (autoAt > 0) {
+            const remSec = Math.max(0, Math.ceil((autoAt - Date.now()) / 1000));
+            txt.textContent = remSec > 0
+                ? `Update ready from ${who}: ${fname}${ver} · ${mb.toFixed(1)} MB — closing to install in ${remSec}s…`
+                : `Update ready from ${who}: ${fname}${ver} · ${mb.toFixed(1)} MB — closing to install now…`;
+            if (remSec > 0 && !pendingUpdateTick) {
+                pendingUpdateTick = setInterval(renderPendingUpdateBanner, 1000);
+            } else if (remSec <= 0) {
+                clearPendingUpdateTick();
+            }
+        } else {
+            clearPendingUpdateTick();
+            txt.textContent = `Update ready from ${who}: ${fname}${ver} · ${mb.toFixed(1)} MB (SHA-256 verified)`;
+        }
+        const applyBtn = byId("btnApplyLanUpdate");
+        if (applyBtn) applyBtn.disabled = false;
+        banner.hidden = false;
+    }
+    async function refreshPendingUpdateBanner() {
+        const info = await invoke("lan_mesh_pending_update").catch(() => null);
+        pendingUpdateInfo = info && info.filename ? info : null;
+        renderPendingUpdateBanner();
+    }
+    byId("btnApplyLanUpdate")?.addEventListener("click", async (ev) => {
+        if (!pendingUpdateInfo) return;
+        clearPendingUpdateTick();
+        const btn = ev.currentTarget;
+        if (btn) btn.disabled = true;
+        try {
+            const res = await invoke("lan_mesh_apply_update");
+            pendingUpdateInfo = null;
+            renderPendingUpdateBanner();
+            showToast(`🚀 ${String(res || "Closing to install verified update…")}`, "ok", 5000);
+        } catch (err) {
+            showToast(`Update install failed: ${String(err)}`, "crit", 6000);
+            if (btn) btn.disabled = false;
+        }
+    });
+    byId("btnDismissLanUpdate")?.addEventListener("click", async (ev) => {
+        clearPendingUpdateTick();
+        const btn = ev.currentTarget;
+        if (btn) btn.disabled = true;
+        try {
+            const [, msg] = await invoke("lan_mesh_action", { action: { kind: "dismiss_pending_update" } });
+            pendingUpdateInfo = null;
+            renderPendingUpdateBanner();
+            showToast(`✓ ${msg || "Pending update cancelled."}`, "info", 3500);
+        } catch (err) {
+            showToast(`Cancel update failed: ${String(err)}`, "crit", 5000);
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    });
+    window.__TAURI__?.event?.listen("lan-mesh-update-changed", () => {
+        void refreshPendingUpdateBanner();
     }).catch(() => {});
     byId("btnHeaderAntiCheatSafe")?.addEventListener("click", () => {
         showToast(lastAntiCheatSummary, "ok");
@@ -5058,10 +5138,22 @@ async function start() {
         }, 120);
     });
     let exitInProgress = false;
+    let exitClickedAt = 0;
     const exitBtn = byId("exit");
+    function resetExitButton() {
+        exitInProgress = false;
+        if (exitBtn) exitBtn.disabled = false;
+    }
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && exitInProgress) resetExitButton();
+    });
+    window.addEventListener("focus", () => {
+        if (exitInProgress && Date.now() - exitClickedAt > 1500) resetExitButton();
+    });
     exitBtn?.addEventListener("click", async () => {
         if (exitInProgress) return;
         exitInProgress = true;
+        exitClickedAt = Date.now();
         exitBtn.disabled = true;
         try {
             // Flush any pending settings/theme saves, but never let a slow save block exiting.
@@ -5069,10 +5161,13 @@ async function start() {
                 Promise.resolve().then(() => preferences.flush()).catch((error) => log(String(error))),
                 new Promise((resolve) => setTimeout(resolve, 800))
             ]);
-            const outcome = await invoke("request_app_exit");
+            const outcome = await Promise.race([
+                invoke("request_app_exit"),
+                new Promise((_, reject) => setTimeout(() => reject(new Error("Exit IPC timeout")), 2000))
+            ]);
             if (outcome === "exiting") {
                 show("status", "Exiting RustCoreWatch…");
-                setTimeout(() => { exitInProgress = false; exitBtn.disabled = false; }, 4000);
+                setTimeout(resetExitButton, 3000);
                 return;
             }
         } catch (error) {
@@ -5084,8 +5179,7 @@ async function start() {
             }
         }
         // Restored/minimized to tray or fallback recovered — keep EXIT clickable.
-        exitInProgress = false;
-        exitBtn.disabled = false;
+        resetExitButton();
     });
     for (const [id, action] of [
         ["minimize", "minimize"],

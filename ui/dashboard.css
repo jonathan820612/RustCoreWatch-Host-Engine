@@ -2326,3 +2326,42 @@ html[data-color-scheme="light"] .header-calendar-popover {
     font-weight: 700;
     padding: 4px 12px !important;
 }
+.mesh-update-banner:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 7px 14px;
+    background: linear-gradient(90deg, rgba(var(--cw-accent-rgb, 49, 130, 206), 0.28), rgba(var(--cw-accent-rgb, 49, 130, 206), 0.12));
+    border-bottom: 1px solid var(--cw-accent-light, #4299e1);
+    color: var(--cw-text-primary);
+    font-size: calc(12px * var(--cw-font-scale, 1));
+    z-index: 40;
+}
+.mesh-update-info {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+.mesh-update-icon {
+    font-size: 15px;
+    color: var(--cw-accent-soft, #63b3ed);
+}
+.mesh-update-text {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.mesh-update-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+.mesh-update-apply-btn,
+.mesh-update-dismiss-btn {
+    flex-shrink: 0;
+    font-weight: 700;
+    padding: 4px 12px !important;
+}

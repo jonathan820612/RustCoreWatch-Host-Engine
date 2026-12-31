@@ -217,7 +217,7 @@ function createGameStores(invoke) {
         if (!info || (!info.installed && !info.games.length)) {
             const card = el("div", "mod-card gl-install-card");
             const head = el("div", "mod-card-head");
-            head.append(el("strong", "", `${meta.icon} ${meta.name} Not Installed`), pill("Not Detected", "neutral"));
+            head.append(el("strong", "", `${meta.icon} ${meta.name} Not Installed`), pill("Not Detected", "crit"));
             const desc = el("div", "mod-card-sub", `${meta.name} was not detected on this PC. Install it directly via WinGet (${info?.wingetId || meta.winget}) or add an existing game folder below.`);
             const btn = el("button", "console-clear-btn btn-accent-action", installingStores.has(storeId) ? `⏳ Installing ${meta.name}…` : `⬇️ Install ${meta.name}`);
             btn.type = "button";
@@ -525,7 +525,7 @@ function createGameStores(invoke) {
             gameTd.append(cell);
 
             const statusTd = document.createElement("td");
-            statusTd.append(pill(g.installed ? "Installed" : "Not Installed", g.installed ? "ok" : "neutral"));
+            statusTd.append(pill(g.installed ? "Installed" : "Not Installed", g.installed ? "ok" : "crit"));
             const acts = el("div", "panel-actions");
             if (g.installed && (g.storeId === "steam" || g.exePath || g.launchUri)) {
                 const pb = el("button", "console-clear-btn btn-accent-action", "▶ Play");

@@ -29,8 +29,8 @@ For all shipped features and past changelogs, see **[Release Notes](https://gith
 
 ## 2. Architecture, Modularity & Zero-Idle Efficiency
 
-- [ ] **Complete Strict Zero-Idle Loops** *(In Progress — `TelemetryHub` & `ThermalEngine` Condvar supervisor implemented)*
-  - Ensure RGB, `Gaming Capture & Compare`, Raw Input, and Gamepad threads stay completely parked (0 wakeups) unless an active game, effect, custom fan curve, bridge, or panel is armed.
+- [x] **Complete Strict Zero-Idle Loops** *(Implemented on `dev-beta` — `TelemetryHub`, `ThermalEngine`, `Auto-Snapshot` & `hud_fps` Condvar supervisors)*
+  - RGB, `Game Capture & Compare`, `Auto-Snapshot`, Raw Input, `hud_fps`, and Gamepad threads stay completely parked (0 wakeups) unless an active game, effect, custom fan curve, bridge, schedule, or panel is armed.
 - [ ] **Hero Standalone Editions (Single Smart Installer)** — **`🔐 Requires Signed Installer`**
   - Ship 5 chrome-free standalone editions (**CoreWatch RGB Studio**, **CoreWatch Thermal Lab**, **CoreWatch Input & HID Lab**, **CoreWatch Gaming Suite**, and **CoreWatch UltimaDiagX**) via `--standalone <id>` launch manifests from one signed installer.
   - Include per-edition Start Menu/tray branding and named hardware-bus mutexes (`Global\CoreWatch_RGB_Engine`, `Global\CoreWatch_Thermal_Engine`) for safe side-by-side coexistence.
@@ -54,6 +54,8 @@ For all shipped features and past changelogs, see **[Release Notes](https://gith
   - Zero-config opt-in LAN auto-discovery (`OFF` by default, private LAN only), 6-digit PIN + target-PC confirmation pairing with DPAPI-pinned keys, unified multi-PC live telemetry wall, Cross-PC Watchdog alert forwarding, and 1-click **Wake-on-LAN / SSH / RDP** launchers.
 - [x] **Phase 2 — Workspace & Room-Wide Controls** *(Implemented on `dev-beta`)*
   - Per-peer granular permission tiers with a visible active-peer banner & local audit log, **Room-Wide RGB & Profile/Scene Sync**, **Encrypted LAN Quick-Drop** (clipboard & file send to Downloads), remote **UltimaDiagX** crash-brief pull, and 1-click launchers for signed external KVM / remote-screen tools (**Deskflow / Input Leap**, **RustDesk**, **Moonlight / Sunshine**) — avoiding raw `SendInput` / RAT patterns inside `RustCoreWatch.exe`.
+- [x] **Direct LAN Update Push & Multi-PC Fleet Rollout** *(Implemented on `dev-beta`)*
+  - Encrypted, SHA-256-verified `RustCoreWatch-Setup.exe` push over paired LAN Mesh (`POST /mesh/update-offer`, `Workspace`-gated) with a 5-second cancellable auto-close/install/relaunch countdown and sequential **Push Update to All** rollout across eligible online peers.
 - [ ] **Phase 3 — Remote Power & Fleet Maintenance** — **`🔐 Requires Signed Installer`**
   - Cancelable remote **Sleep / Lock / Restart** (15-second warning toast on the target PC), remote **WinGet / GPU Driver** update triggers, and unattended background peer service mode.
 
@@ -61,10 +63,14 @@ For all shipped features and past changelogs, see **[Release Notes](https://gith
 
 ## 5. OS Controls & Hardware Recovery
 
-- [ ] **Native Reversible OS Preferences**
-  - Optional, build-aware Windows preferences panel (recommendations/offers, startup clutter, USB/power policies) implemented directly in Rust with automatic Before/After snapshot rollback and cross-PC JSON export.
-- [ ] **Native Sleep & Battery Drain Analyzer + Peripheral Recovery**
-  - Parse standby discharge and wake-source telemetry natively in Rust (without shelling out to HTML reports), paired with Win32 **Printer Queue** and **Audio / Bluetooth Sink Recovery** controls.
+- [x] **Native Reversible OS Preferences** *(Implemented on `dev-beta` — **Windows System**)*
+  - Optional, build-aware Windows preferences panel (recommendations/offers, startup clutter, lockout safety, Explorer/taskbar UX, USB/power policies) implemented directly in Rust with automatic Before/After snapshot rollback and cross-PC JSON export/import.
+- [x] **Native Sleep & Battery Drain Analyzer + Peripheral Recovery** *(Implemented on `dev-beta` — **Battery & Power** + **Devices & Drivers**)*
+  - Parse standby discharge and wake-source telemetry natively in Rust from Windows Event Logs + `powercfg` (zero HTML report shell-outs), paired with native Win32 **Printer Queue** (`winspool.drv`), **Spooler**, and **Audio / Bluetooth Sink Recovery** controls.
+- [ ] **Native DDC/CI Monitor Brightness, Contrast & Input Switcher**
+  - Adjust hardware monitor brightness, contrast, and HDMI/DisplayPort inputs natively via Win32 `dxva2.dll` (`GetMonitorBrightness` / `SetMonitorBrightness` / `SetVCPFeature`) inside the Dashboard Display card and bind presets to **Profiles & Scenes**.
+- [ ] **Thermal Lab Multi-Sensor "Mix" Curves (`Max` / `Avg` CPU + GPU)**
+  - Combine multiple sensor inputs (`Max(CPU, GPU)` or `Avg(CPU, GPU)`) on chassis/radiator fan curves so fans stay quiet at idle and ramp automatically whenever either component heats up.
 
 ---
 
@@ -82,6 +88,10 @@ For all shipped features and past changelogs, see **[Release Notes](https://gith
   - Clean toggleable `hosts` file editor (with automatic backup) and User/System `PATH` inspector that highlights missing or duplicate directories.
 - [x] **📊 Pro Processes Workbench (Process Lasso–Inspired)**
   - Collapsible top telemetry strip (**CPU / GPU / RAM** live timeline graph + per-core/CCD utilization bars), **`All Processes` / `Active Processes`** filter tabs, compact dense table with real process icons + **Priority / Affinity / I/O Priority / Threads / Status** columns + right-click persistent rules (respecting **Anti-Cheat Safe Mode**), and a live bottom summary bar.
+- [ ] **Opt-In Background Stutter Guard (ProBalance-Style)**
+  - Strictly opt-in, zero-idle when off, and anti-cheat-excluded dynamic priority restraint that temporarily lowers runaway background CPU hogs (`Normal` → `Below Normal`) during foreground apps/games and restores them when CPU bursts end.
+- [ ] **Workspace Window Layout Snapshots**
+  - Save and 1-click restore multi-monitor app window placements using native Win32 `EnumWindows` / `GetWindowPlacement` / `SetWindowPlacement`, linked to **Profiles & Scenes**.
 - [x] **💿 Disk Partitioner Pro Upgrades**
   - **Pending Operations Queue & Visual Preview**: Queue multi-step partition edits (*Shrink*, *Create*, *Format*, *Set Letter*) with a live disk-bar layout preview, **Undo / Discard All**, and single-confirmation **Apply All** execution.
   - **Interactive Resize Slider & 1-Click Split Partition Wizard**: Visual min/max resize slider backed by `Get-PartitionSupportedSize` (showing used floor, new size, and freed space) plus a single-dialog shrink-and-create **Split Partition** workflow.

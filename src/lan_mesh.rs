@@ -26,6 +26,9 @@ const DISCOVERY_UDP_PORT: u16 = 9178;
 const GRACEFUL_SHUTDOWN_SECS: u32 = 10;
 const MAX_FRAME_BYTES: usize = 36 * 1024 * 1024;
 const MAX_DROP_FILE_BYTES: usize = 25 * 1024 * 1024;
+const MAX_UPDATE_BYTES: usize = 128 * 1024 * 1024;
+const MAX_UPDATE_FRAME_BYTES: usize = MAX_UPDATE_BYTES + 4096;
+const LAN_UPDATE_AUTO_APPLY_SECS: u64 = 5;
 const PAIR_TTL_MS: u64 = 120_000;
 const REPLAY_WINDOW_SECS: i64 = 300;
 const ACTIVE_NOTICE_TTL_MS: u64 = 30_000;
@@ -182,6 +185,21 @@ pub struct PendingShutdownNotice {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PendingLanUpdate {
+    pub id: String,
+    pub from_peer: String,
+    pub filename: String,
+    pub version: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+    pub saved_path: String,
+    pub received_ms: u64,
+    #[serde(default)]
+    pub auto_apply_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PersistedMeshConfig {
     #[serde(default)]
     enabled: bool,
@@ -308,6 +326,11 @@ pub enum LanMeshAction {
         node_id: String,
         file_path: String,
     },
+    PushUpdate {
+        node_id: String,
+        installer_path: String,
+    },
+    DismissPendingUpdate,
     SendChat {
         node_id: String,
         text: String,
@@ -358,6 +381,7 @@ pub trait MeshHostCallbacks: Send + Sync {
     fn on_shutdown_cancel_requested(&self, _actor: &str) -> Result<(), String> {
         Ok(())
     }
+    fn on_update_offered(&self, _update: &PendingLanUpdate, _cancel: Arc<AtomicBool>) {}
 }
 
 struct RuntimeState {
@@ -370,6 +394,8 @@ struct RuntimeState {
     chat_messages: Vec<MeshChatMessage>,
     active_peer: Option<ActivePeerNotice>,
     pending_shutdown: Option<PendingShutdownNotice>,
+    pending_update: Option<PendingLanUpdate>,
+    pending_update_cancel: Option<Arc<AtomicBool>>,
     peer_shutdowns: HashMap<String, u64>,
     host_shutdown_timers: HashMap<String, (u64, Arc<AtomicBool>)>,
     pair_rate: HashMap<String, Instant>,
@@ -454,6 +480,8 @@ impl LanMeshEngine {
                 chat_messages: Vec::new(),
                 active_peer: None,
                 pending_shutdown: None,
+                pending_update: None,
+                pending_update_cancel: None,
                 peer_shutdowns: HashMap::new(),
                 host_shutdown_timers: HashMap::new(),
                 pair_rate: HashMap::new(),
@@ -502,6 +530,82 @@ impl LanMeshEngine {
             }
         }
         rt.pending_shutdown.clone()
+    }
+
+    pub fn pending_update(&self) -> Option<PendingLanUpdate> {
+        let rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        rt.pending_update.clone()
+    }
+
+    pub fn dismiss_pending_update(&self) -> Result<String, String> {
+        let (removed, cancel) = {
+            let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+            (rt.pending_update.take(), rt.pending_update_cancel.take())
+        };
+        if let Some(flag) = cancel {
+            flag.store(true, Ordering::SeqCst);
+        }
+        if let Some(upd) = removed {
+            self.record_audit(
+                &upd.from_peer,
+                "Update Cancelled",
+                &format!("Cancelled {}", upd.filename),
+                true,
+                false,
+            );
+            Ok(format!("Cancelled pending update '{}'.", upd.filename))
+        } else {
+            Ok("No pending LAN update to cancel.".into())
+        }
+    }
+
+    pub fn prepare_pending_update_launch(&self) -> Result<(PendingLanUpdate, PathBuf), String> {
+        let upd = {
+            let rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+            rt.pending_update
+                .clone()
+                .ok_or_else(|| "No pending LAN update is available.".to_owned())?
+        };
+        let clean_name = validate_lan_update_filename(&upd.filename)?;
+        let path = PathBuf::from(&upd.saved_path);
+        let meta = fs::metadata(&path)
+            .map_err(|e| format!("Pending installer '{clean_name}' is missing: {e}"))?;
+        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_UPDATE_BYTES as u64 {
+            return Err(format!(
+                "Pending installer '{clean_name}' has an invalid size ({} bytes).",
+                meta.len()
+            ));
+        }
+        let bytes =
+            fs::read(&path).map_err(|e| format!("Failed reading pending installer: {e}"))?;
+        let actual_sha = sha256_hex(&bytes);
+        if !actual_sha.eq_ignore_ascii_case(&upd.sha256) {
+            return Err(format!(
+                "Integrity check failed for '{clean_name}': SHA-256 changed since receipt. Refusing to launch."
+            ));
+        }
+        let cancel = {
+            let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+            if rt
+                .pending_update
+                .as_ref()
+                .is_some_and(|cur| cur.id == upd.id)
+            {
+                rt.pending_update = None;
+            }
+            rt.pending_update_cancel.take()
+        };
+        if let Some(flag) = cancel {
+            flag.store(true, Ordering::SeqCst);
+        }
+        self.record_audit(
+            &upd.from_peer,
+            "Update Install",
+            &format!("Verified {} — closing for upgrade", upd.filename),
+            true,
+            true,
+        );
+        Ok((upd, path))
     }
 
     pub fn snapshot(&self) -> LanMeshState {
@@ -570,6 +674,9 @@ impl LanMeshEngine {
         {
             let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
             for (_, (_, flag)) in rt.host_shutdown_timers.drain() {
+                flag.store(true, Ordering::SeqCst);
+            }
+            if let Some(flag) = rt.pending_update_cancel.take() {
                 flag.store(true, Ordering::SeqCst);
             }
             rt.peer_shutdowns.clear();
@@ -862,6 +969,11 @@ impl LanMeshEngine {
                     .unwrap_or("drop.bin");
                 self.send_quick_drop(&node_id, "file", fname, &bytes)?
             }
+            LanMeshAction::PushUpdate {
+                node_id,
+                installer_path,
+            } => self.push_update_to_peer(&node_id, &installer_path)?,
+            LanMeshAction::DismissPendingUpdate => self.dismiss_pending_update()?,
             LanMeshAction::SendChat { node_id, text } => self.send_chat(&node_id, &text)?,
             LanMeshAction::ClearChat => {
                 let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
@@ -1203,6 +1315,74 @@ impl LanMeshEngine {
             } else {
                 format!("{} chars", raw_bytes.len())
             }
+        ))
+    }
+
+    fn push_update_to_peer(&self, node_id: &str, installer_path: &str) -> Result<String, String> {
+        let path = Path::new(installer_path.trim());
+        let meta = fs::metadata(path).map_err(|e| format!("Cannot read installer: {e}"))?;
+        if !meta.is_file() {
+            return Err("Selected path is not a regular file.".into());
+        }
+        if meta.len() == 0 {
+            return Err("Selected installer file is empty.".into());
+        }
+        if meta.len() > MAX_UPDATE_BYTES as u64 {
+            return Err("Update installer limit is 128 MB.".into());
+        }
+        let raw_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| "Invalid installer filename.".to_owned())?;
+        let clean_name = validate_lan_update_filename(raw_name)?;
+        let version = extract_update_version(&clean_name);
+        let raw_bytes = fs::read(path).map_err(|e| format!("Failed reading installer: {e}"))?;
+        let sha256 = sha256_hex(&raw_bytes);
+        let (my_id, peer) = self.peer_with_id(node_id)?;
+        let key = peer_key(&peer)?;
+        let encrypted = encrypt_payload(&key, &raw_bytes);
+        let extra = [
+            ("X-Cw-Filename", clean_name.as_str()),
+            ("X-Cw-Version", version.as_str()),
+            ("X-Cw-Sha256", sha256.as_str()),
+        ];
+        let (status, resp) = signed_peer_request_with_headers(
+            &peer.host,
+            peer.port,
+            "POST",
+            "/mesh/update-offer",
+            &my_id,
+            &key,
+            &encrypted,
+            "application/octet-stream",
+            &extra,
+        )?;
+        if status == 404 {
+            return Err(format!(
+                "'{}' is running an older RustCoreWatch build that doesn't support Direct Update Push yet. Update '{}' once manually, then Push Update will work for all future releases.",
+                peer.name, peer.name
+            ));
+        }
+        if status >= 400 {
+            return Err(format!(
+                "Update push rejected by '{}' (HTTP {status}): {}",
+                peer.name,
+                String::from_utf8_lossy(&resp)
+            ));
+        }
+        self.record_audit(
+            &peer.name,
+            "Push Update",
+            &format!(
+                "Sent {clean_name} ({:.1} MB, auto-closing in {LAN_UPDATE_AUTO_APPLY_SECS}s)",
+                raw_bytes.len() as f64 / (1024.0 * 1024.0)
+            ),
+            true,
+            false,
+        );
+        Ok(format!(
+            "Update '{clean_name}' pushed to '{}' — auto-closing to install in {LAN_UPDATE_AUTO_APPLY_SECS}s (cancellable on target PC).",
+            peer.name
         ))
     }
 
@@ -1913,6 +2093,142 @@ impl LanMeshEngine {
                     }
                 }
             }
+            ("POST", "/mesh/update-offer") => {
+                if !peer.allow_workspace {
+                    self.record_audit(
+                        &peer.name,
+                        "Update Offer",
+                        "Denied (Workspace permission off)",
+                        false,
+                        true,
+                    );
+                    write_http(
+                        &mut stream,
+                        "403 Forbidden",
+                        b"Workspace permission disabled on peer.",
+                    );
+                    return;
+                }
+                let raw_name = headers
+                    .get("x-cw-filename")
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let clean_name = match validate_lan_update_filename(raw_name) {
+                    Ok(name) => name,
+                    Err(e) => {
+                        self.record_audit(&peer.name, "Update Offer", &e, false, true);
+                        write_http(&mut stream, "400 Bad Request", e.as_bytes());
+                        return;
+                    }
+                };
+                let expected_sha = headers
+                    .get("x-cw-sha256")
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .unwrap_or_default();
+                if expected_sha.len() != 64
+                    || !expected_sha.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    write_http(
+                        &mut stream,
+                        "400 Bad Request",
+                        b"Missing or invalid X-Cw-Sha256 header.",
+                    );
+                    return;
+                }
+                let Ok(plain) = decrypt_payload(&key, &body) else {
+                    self.record_audit(
+                        &peer.name,
+                        "Update Offer",
+                        "Tampered/invalid encrypted update payload",
+                        false,
+                        true,
+                    );
+                    write_http(
+                        &mut stream,
+                        "403 Forbidden",
+                        b"Payload decryption/MAC failed.",
+                    );
+                    return;
+                };
+                if plain.is_empty() || plain.len() > MAX_UPDATE_BYTES {
+                    write_http(
+                        &mut stream,
+                        "400 Bad Request",
+                        b"Update installer size out of range.",
+                    );
+                    return;
+                }
+                let actual_sha = sha256_hex(&plain);
+                if !actual_sha.eq_ignore_ascii_case(&expected_sha) {
+                    self.record_audit(
+                        &peer.name,
+                        "Update Offer",
+                        "SHA-256 mismatch on received installer",
+                        false,
+                        true,
+                    );
+                    write_http(&mut stream, "400 Bad Request", b"SHA-256 checksum mismatch.");
+                    return;
+                }
+                let Ok(dest_dir) = lan_update_dir() else {
+                    write_http(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        b"Update staging directory unavailable.",
+                    );
+                    return;
+                };
+                let dest = unique_drop_path(&dest_dir, &clean_name);
+                if fs::write(&dest, &plain).is_err() {
+                    write_http(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        b"Failed writing staged update installer.",
+                    );
+                    return;
+                }
+                let version = headers
+                    .get("x-cw-version")
+                    .map(|s| s.trim().chars().take(32).collect::<String>())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| extract_update_version(&clean_name));
+                let now = now_ms();
+                let cancel = Arc::new(AtomicBool::new(false));
+                let upd = PendingLanUpdate {
+                    id: random_hex(8),
+                    from_peer: peer.name.clone(),
+                    filename: clean_name.clone(),
+                    version: version.clone(),
+                    sha256: actual_sha,
+                    size_bytes: plain.len() as u64,
+                    saved_path: dest.to_string_lossy().into_owned(),
+                    received_ms: now,
+                    auto_apply_at_ms: Some(now + LAN_UPDATE_AUTO_APPLY_SECS * 1000),
+                };
+                let prev_cancel = {
+                    let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+                    rt.pending_update = Some(upd.clone());
+                    rt.pending_update_cancel.replace(cancel.clone())
+                };
+                if let Some(prev) = prev_cancel {
+                    prev.store(true, Ordering::SeqCst);
+                }
+                let detail = if version.is_empty() {
+                    format!(
+                        "Staged {clean_name} ({:.1} MB) — auto-closing to install in {LAN_UPDATE_AUTO_APPLY_SECS}s",
+                        plain.len() as f64 / (1024.0 * 1024.0)
+                    )
+                } else {
+                    format!(
+                        "Staged {clean_name} (v{version}, {:.1} MB) — auto-closing to install in {LAN_UPDATE_AUTO_APPLY_SECS}s",
+                        plain.len() as f64 / (1024.0 * 1024.0)
+                    )
+                };
+                self.record_audit(&peer.name, "Update Offer", &detail, true, true);
+                self.callbacks.on_update_offered(&upd, cancel);
+                let ok_json = serde_json::json!({ "ok": true, "id": upd.id }).to_string();
+                write_http(&mut stream, "200 OK", ok_json.as_bytes());
+            }
             ("POST", "/mesh/chat") => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
@@ -2584,6 +2900,31 @@ fn signed_peer_request(
     key: &[u8; 32],
     body: &[u8],
 ) -> Result<(u16, Vec<u8>), String> {
+    signed_peer_request_with_headers(
+        host,
+        port,
+        method,
+        path,
+        my_node_id,
+        key,
+        body,
+        "application/json",
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn signed_peer_request_with_headers(
+    host: &str,
+    port: u16,
+    method: &str,
+    path: &str,
+    my_node_id: &str,
+    key: &[u8; 32],
+    body: &[u8],
+    content_type: &str,
+    extra_headers: &[(&str, &str)],
+) -> Result<(u16, Vec<u8>), String> {
     let addr: SocketAddr = format!("{host}:{port}")
         .parse()
         .map_err(|_| "Invalid peer address.".to_owned())?;
@@ -2594,17 +2935,26 @@ fn signed_peer_request(
     let sig = hex_encode(&compute_request_sig(key, method, path, &ts, body));
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))
         .map_err(|e| format!("Could not reach {addr}: {e}"))?;
-    let timeout = if path == "/mesh/quickdrop" {
+    let timeout = if path == "/mesh/update-offer" {
+        Duration::from_secs(60)
+    } else if path == "/mesh/quickdrop" {
         Duration::from_secs(15)
     } else {
         Duration::from_secs(5)
     };
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
-    let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nX-Cw-Node: {my_node_id}\r\nX-Cw-Ts: {ts}\r\nX-Cw-Sig: {sig}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nX-Cw-Node: {my_node_id}\r\nX-Cw-Ts: {ts}\r\nX-Cw-Sig: {sig}\r\n"
     );
+    for (k, v) in extra_headers {
+        let clean_v: String = v.chars().filter(|c| *c != '\r' && *c != '\n').collect();
+        req.push_str(&format!("{k}: {clean_v}\r\n"));
+    }
+    req.push_str(&format!(
+        "Content-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    ));
     stream
         .write_all(req.as_bytes())
         .map_err(|e| e.to_string())?;
@@ -2639,17 +2989,23 @@ fn read_http_request(stream: &mut TcpStream) -> Option<HttpRequestParts> {
     let method = parts.next()?.to_owned();
     let path = parts.next()?.to_owned();
     let mut headers = HashMap::new();
-    let mut content_len = 0usize;
+    let mut raw_content_len = 0usize;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let key = k.trim().to_ascii_lowercase();
             let val = v.trim().to_owned();
             if key == "content-length" {
-                content_len = val.parse().unwrap_or(0).min(MAX_FRAME_BYTES);
+                raw_content_len = val.parse().unwrap_or(0);
             }
             headers.insert(key, val);
         }
     }
+    let max_body = if path == "/mesh/update-offer" {
+        MAX_UPDATE_FRAME_BYTES
+    } else {
+        MAX_FRAME_BYTES
+    };
+    let content_len = raw_content_len.min(max_body);
     let mut body = buf[end + 4..].to_vec();
     while body.len() < content_len {
         let n = match stream.read(&mut chunk) {
@@ -3236,6 +3592,55 @@ pub fn sanitize_drop_filename(raw: &str) -> String {
     } else {
         trimmed.chars().take(96).collect()
     }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    hex_encode(&h.finalize())
+}
+
+fn validate_lan_update_filename(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Missing update installer filename.".into());
+    }
+    let clean = sanitize_drop_filename(trimmed);
+    let lower = clean.to_ascii_lowercase();
+    if !lower.ends_with(".exe") || !lower.contains("corewatch") {
+        return Err("Only RustCoreWatch setup .exe installers are permitted.".into());
+    }
+    Ok(clean)
+}
+
+fn extract_update_version(filename: &str) -> String {
+    let stem = Path::new(filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    let parts: Vec<&str> = stem.split(['_', '-', ' ']).collect();
+    for (i, token) in parts.iter().enumerate() {
+        let t = token.trim_start_matches(['v', 'V']);
+        if t.contains('.') && t.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            if let Some(next) = parts.get(i + 1) {
+                let nl = next.to_ascii_lowercase();
+                if nl.starts_with("beta") || nl.starts_with("alpha") || nl.starts_with("rc") {
+                    return format!("{t}-{next}").chars().take(32).collect();
+                }
+            }
+            return t.chars().take(32).collect();
+        }
+    }
+    String::new()
+}
+
+fn lan_update_dir() -> Result<PathBuf, String> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|p| p.join("com.corewatch.rust.dashboard").join("lan-updates"))
+        .unwrap_or_else(|| std::env::temp_dir().join("CoreWatch-LanUpdates"));
+    fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+    Ok(base)
 }
 
 fn quick_drop_dir() -> Result<PathBuf, String> {
@@ -3858,5 +4263,143 @@ mod tests {
         .unwrap();
         let eng2 = LanMeshEngine::open_with_ports(Some(dir.path()), 0, 0, Arc::new(DummyCallbacks));
         assert_eq!(eng2.snapshot().device_name, "LivingRoom-HTPC");
+    }
+
+    #[test]
+    fn validates_lan_update_filenames_strictly() {
+        assert_eq!(
+            validate_lan_update_filename("RustCoreWatch-2.4.0-beta.8-Setup.exe").unwrap(),
+            "RustCoreWatch-2.4.0-beta.8-Setup.exe"
+        );
+        assert_eq!(
+            validate_lan_update_filename(r"..\..\RustCoreWatch_Setup.exe").unwrap(),
+            "RustCoreWatch_Setup.exe"
+        );
+        assert_eq!(
+            extract_update_version("RustCoreWatch-2.4.0-beta.8-Setup.exe"),
+            "2.4.0-beta.8"
+        );
+        assert_eq!(
+            extract_update_version("RustCoreWatch_v2.5.1_Setup.exe"),
+            "2.5.1"
+        );
+        assert!(validate_lan_update_filename("").is_err());
+        assert!(validate_lan_update_filename("malware.exe").is_err());
+        assert!(validate_lan_update_filename("RustCoreWatch-Setup.msi").is_err());
+        assert!(validate_lan_update_filename("RustCoreWatch.exe.txt").is_err());
+    }
+
+    #[test]
+    fn lan_update_offer_transfers_encrypted_and_verifies_sha256_over_loopback() {
+        struct UpdateCapture {
+            offered: Mutex<Option<(PendingLanUpdate, Arc<AtomicBool>)>>,
+        }
+        impl MeshHostCallbacks for UpdateCapture {
+            fn local_telemetry(&self) -> PeerTelemetrySnapshot {
+                PeerTelemetrySnapshot::default()
+            }
+            fn local_diagx_brief(&self) -> RemoteDiagxBrief {
+                RemoteDiagxBrief::default()
+            }
+            fn on_forwarded_alert(&self, _p: &str, _r: &str, _s: &str, _m: &str) {}
+            fn on_sync_request(
+                &self,
+                _p: &str,
+                _rgb: Option<&str>,
+                _prof: Option<&str>,
+            ) -> Result<String, String> {
+                Ok("ok".into())
+            }
+            fn on_clipboard_received(&self, _p: &str, _t: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn on_file_received(&self, _p: &str, _path: &Path) {}
+            fn on_update_offered(&self, update: &PendingLanUpdate, cancel: Arc<AtomicBool>) {
+                *self.offered.lock().unwrap() = Some((update.clone(), cancel));
+            }
+        }
+
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let cap_b = Arc::new(UpdateCapture {
+            offered: Mutex::new(None),
+        });
+        let node_a = LanMeshEngine::open_with_ports(Some(dir_a.path()), 0, 0, Arc::new(DummyCallbacks));
+        let node_b = LanMeshEngine::open_with_ports(Some(dir_b.path()), 0, 0, cap_b.clone());
+
+        let (state_b, _) = node_b
+            .execute(LanMeshAction::SetEnabled { enabled: true })
+            .unwrap();
+        let (state_a, _) = node_a
+            .execute(LanMeshAction::SetEnabled { enabled: true })
+            .unwrap();
+        node_a
+            .execute(LanMeshAction::RequestPair {
+                host: "127.0.0.1".into(),
+                port: state_b.tcp_port,
+            })
+            .unwrap();
+        let pin = node_b.snapshot().pending_requests[0].pin.clone();
+        node_a
+            .execute(LanMeshAction::ConfirmPair {
+                host: "127.0.0.1".into(),
+                port: state_b.tcp_port,
+                pin,
+            })
+            .unwrap();
+
+        let fake_setup = dir_a.path().join("RustCoreWatch-2.4.0-beta.8-Setup.exe");
+        let payload: Vec<u8> = (0..(512 * 1024)).map(|i| (i % 251) as u8).collect();
+        let expected_sha = sha256_hex(&payload);
+        fs::write(&fake_setup, &payload).unwrap();
+
+        // Denied while allow_workspace is false
+        let denied = node_a.execute(LanMeshAction::PushUpdate {
+            node_id: state_b.node_id.clone(),
+            installer_path: fake_setup.to_string_lossy().into_owned(),
+        });
+        assert!(denied.is_err());
+        assert!(node_b.pending_update().is_none());
+
+        // Succeeds once allow_workspace is enabled
+        node_b
+            .execute(LanMeshAction::UpdatePermissions {
+                node_id: state_a.node_id,
+                allow_telemetry: true,
+                allow_workspace: true,
+                allow_alert_forwarding: false,
+            })
+            .unwrap();
+        let (_, msg) = node_a
+            .execute(LanMeshAction::PushUpdate {
+                node_id: state_b.node_id,
+                installer_path: fake_setup.to_string_lossy().into_owned(),
+            })
+            .unwrap();
+        assert!(msg.contains("RustCoreWatch-2.4.0-beta.8-Setup.exe"));
+
+        let pending = node_b.pending_update().expect("pending update staged");
+        assert_eq!(pending.sha256, expected_sha);
+        assert_eq!(pending.version, "2.4.0-beta.8");
+        assert_eq!(pending.size_bytes, payload.len() as u64);
+        assert!(pending.auto_apply_at_ms.is_some());
+        let (_, cancel_flag) = cap_b
+            .offered
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("on_update_offered called");
+        assert!(!cancel_flag.load(Ordering::Acquire));
+
+        let staged_bytes = fs::read(&pending.saved_path).unwrap();
+        assert_eq!(staged_bytes, payload);
+
+        let _ = fs::remove_file(&pending.saved_path);
+        node_b.execute(LanMeshAction::DismissPendingUpdate).unwrap();
+        assert!(cancel_flag.load(Ordering::Acquire));
+        assert!(node_b.pending_update().is_none());
+
+        node_a.stop();
+        node_b.stop();
     }
 }

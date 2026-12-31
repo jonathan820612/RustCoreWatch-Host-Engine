@@ -192,8 +192,8 @@ function createDiskMap(invoke) {
         left.append(element("span", "", `${icon} ${details}`));
 
         const right = element("div", "panel-actions");
-        const wwBtn = action("✍️ WriteWatch", () => void window.cwApp?.selectView?.("writewatch"));
-        wwBtn.title = "Inspect live apps writing to this SSD in WriteWatch";
+        const wwBtn = action("✍️ SSD Write Monitor", () => void window.cwApp?.selectView?.("writewatch"));
+        wwBtn.title = "Inspect live apps writing to this SSD in SSD Write Monitor";
         right.append(wwBtn);
         banner.replaceChildren(left, right);
     }

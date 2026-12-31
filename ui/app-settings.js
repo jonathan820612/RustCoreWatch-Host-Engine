@@ -165,8 +165,9 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
         const item = generalInputs.get("startWithWindows");
         if (!item.input.disabled) item.input.checked = startupStatus.enabled;
         item.badge.textContent = startupStatus.detail;
+        item.badge.classList.remove("diag-neutral");
         item.badge.classList.toggle("diag-ok", startupStatus.enabled);
-        item.badge.classList.toggle("diag-neutral", !startupStatus.enabled);
+        item.badge.classList.toggle("diag-crit", !startupStatus.enabled);
     }
 
     function change(patch) {

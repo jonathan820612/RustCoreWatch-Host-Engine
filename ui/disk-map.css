@@ -162,7 +162,8 @@
     gap: 8px;
 }
 .disk-map-recycle-list {
-    max-height: 280px;
+    min-height: 180px;
+    max-height: min(52vh, 600px);
     overflow: auto;
     display: grid;
     gap: 4px;

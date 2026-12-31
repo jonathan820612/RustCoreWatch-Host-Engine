@@ -912,7 +912,6 @@ function createGamepadLab(invoke) {
         void runGpAction({ kind: "rumble", slot: selectedSlot, left_pct: l, right_pct: r, duration_ms: 900 });
     });
     byId("gp-rumble-stop")?.addEventListener("click", () => void runGpAction({ kind: "stop_all_rumble" }));
-    byId("gp-open-joycpl")?.addEventListener("click", () => void runGpAction({ kind: "open_joy_cpl" }));
     byId("gp-open-bt")?.addEventListener("click", () => void window.cwApp?.selectView?.("gamingdevices"));
     byId("gp-restart-bt")?.addEventListener("click", () => void runGpAction({ kind: "restart_bluetooth_service" }));
 
@@ -1348,7 +1347,6 @@ function createGamepadLab(invoke) {
     });
     byId("gp-usb-power-fix")?.addEventListener("click", () => void runGpAction({ kind: "disable_gamepad_power_saving" }));
     byId("gp-open-steam")?.addEventListener("click", () => void runGpAction({ kind: "open_steam_controller" }));
-    byId("gp-open-xbox")?.addEventListener("click", () => void runGpAction({ kind: "open_xbox_accessories" }));
     syncCalControls();
 
     // =========================================================================
@@ -1518,7 +1516,7 @@ function createGamepadLab(invoke) {
             if (dev.category === "phone") {
                 const plBtn = el("button", "console-clear-btn btn-accent-action", "📱 Open Phone Link");
                 plBtn.type = "button";
-                plBtn.addEventListener("click", () => void runGdAction({ kind: "open_phone_link" }));
+                plBtn.addEventListener("click", () => void window.cwApp?.selectView?.("phonelink"));
                 acts.append(plBtn);
             }
             if (dev.bluetoothAddress) {
@@ -1675,7 +1673,6 @@ function createGamepadLab(invoke) {
         const card = byId("gd-nearby-card");
         if (card) card.hidden = true;
     });
-    byId("gd-add-bt")?.addEventListener("click", () => void runGdAction({ kind: "add_bluetooth_device" }));
     byId("gd-scan-hw")?.addEventListener("click", () => void runGdAction({ kind: "scan_hardware_changes" }, true));
     byId("gd-search")?.addEventListener("input", renderGamingDevices);
     for (const btn of document.querySelectorAll("[data-gd-filter]")) {
@@ -1685,8 +1682,6 @@ function createGamepadLab(invoke) {
             renderGamingDevices();
         });
     }
-    byId("gd-open-bt")?.addEventListener("click", () => void runGdAction({ kind: "open_bluetooth_settings" }));
-    byId("gd-open-sound")?.addEventListener("click", () => void runGdAction({ kind: "open_sound_settings" }));
     byId("gd-open-phonelink")?.addEventListener("click", () => void window.cwApp?.selectView?.("phonelink"));
     byId("gd-open-devmgmt")?.addEventListener("click", () => void window.cwApp?.selectView?.("devices"));
     byId("gd-restart-bt")?.addEventListener("click", () => void runGdAction({ kind: "restart_bluetooth_service" }, true));

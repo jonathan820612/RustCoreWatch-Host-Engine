@@ -3,8 +3,8 @@
   "presets": [
     {
       "id": "full",
-      "name": "Full Installation — All 33 Tabs & Modules (Recommended)",
-      "description": "Installs RustCoreWatch Dashboard plus all 33 built-in native Rust modules across Network, System, Ops & Guard, Dev & Work, WriteWatch, Gaming Library, Capture & Compare, Creator Studio, Phone Link, RGB Studio, and Thermal & Cooling Lab."
+      "name": "Full Installation — All 34 Tabs & Modules (Recommended)",
+      "description": "Installs RustCoreWatch Dashboard plus all 34 built-in native Rust modules across Network, System, Ops & Guard, Dev & Work, SSD Write Monitor, Gaming Library, Capture & Compare, Creator Studio, Phone Link, RGB Studio, and Thermal & Cooling Lab."
     },
     {
       "id": "essentials",
@@ -347,8 +347,8 @@
     },
     {
       "id": "writewatch",
-      "name": "WriteWatch (Live SSD Write & Wear Monitor)",
-      "shortName": "WriteWatch",
+      "name": "SSD Write Monitor (Live SSD Write & Wear Monitor)",
+      "shortName": "SSD Write Monitor",
       "icon": "✍️",
       "group": "Apps & Storage",
       "navSlot": "system",

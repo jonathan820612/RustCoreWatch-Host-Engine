@@ -23,7 +23,7 @@ function createNetworkView(invoke) {
     let netTabVisible = true;
 
     const viewMeta = {
-        adapters: ["🔌 NETWORK ADAPTERS & IP", "Configure IPv4/DNS settings and inspect connected physical network adapters."],
+        adapters: ["🔌 NETWORK ADAPTERS", "Configure IPv4/DNS settings and inspect connected physical network adapters."],
         diagnostics: ["🧪 NETWORK DIAGNOSTICS", "Run ordered 4-stage connectivity checks, ping/trace/DNS probes, and dropout tracking."],
         wifiroutes: ["🌐 NETWORK ROUTES & ARP", "Inspect Wi-Fi interfaces, native IPv4 routing tables, and ARP neighbor entries."],
         traffic: ["📊 NETWORK TRAFFIC & FIREWALL", "Monitor per-application active connections and manage Windows Firewall rules."],

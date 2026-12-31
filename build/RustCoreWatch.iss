@@ -1,5 +1,5 @@
 ; RustCoreWatch Modular Installer Script for Inno Setup 6.7+
-; Modern Windows 11 dynamic Light/Dark UI, grouped 33-module selection,
+; Modern Windows 11 dynamic Light/Dark UI, grouped 34-module selection,
 ; optional Hardware Sensor Helper & PawnIO, and Finish-page Start with Windows toggle.
 
 #ifndef MyAppName
@@ -41,7 +41,6 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
-AppMutex=Local\RustCoreWatch_SingleInstance_v1
 CloseApplications=yes
 CloseApplicationsFilter=RustCoreWatch.exe,CoreWatchSensorHelper.exe
 RestartApplications=no
@@ -73,7 +72,7 @@ SelectComponentsDesc=Choose a preset or pick the exact tabs and modules you want
 SelectComponentsLabel2=Manage modules in the Modules window or by re-running Setup.
 
 [Types]
-Name: "full"; Description: "Full Suite — All 33 Tabs & Modules (Recommended)"
+Name: "full"; Description: "Full Suite — All 34 Tabs & Modules (Recommended)"
 Name: "essentials"; Description: "Home & Essentials — Telemetry, Diagnostics, Protection, Storage & RGB"
 Name: "gamer"; Description: "Gamer & RGB Enthusiast — Telemetry, RGB Studio, Profiles, Network & Alerts"
 Name: "creator"; Description: "Creator & Streamer — Creator Studio, Telemetry, Thermal Lab, RGB, Storage & Homelab"
@@ -122,7 +121,7 @@ Name: "tabs\system\startup"; Description: "Startup Apps Manager"; Types: full es
 Name: "tabs\system\sharing"; Description: "SMB Sharing Center"; Types: full itpro
 Name: "tabs\system\apps"; Description: "App Center (Apps, Bulk Uninstall, Leftover Scanner, Bundles & Updates)"; Types: full essentials gamer creator developer itpro
 Name: "tabs\system\diskmap"; Description: "Disk Map & Safe Disk/Cache Cleaner"; Types: full essentials gamer creator developer itpro
-Name: "tabs\system\writewatch"; Description: "WriteWatch (Live SSD Write & Wear Monitor)"; Types: full essentials gamer creator developer itpro
+Name: "tabs\system\writewatch"; Description: "SSD Write Monitor (Live SSD Write & Wear Monitor)"; Types: full essentials gamer creator developer itpro
 Name: "tabs\system\devices"; Description: "Devices & Drivers Tree"; Types: full itpro
 Name: "tabs\system\organizer"; Description: "File Organizer"; Types: full essentials creator
 Name: "tabs\system\thermal"; Description: "Thermal & Cooling Lab (Temps, AIO/Pump, Fan Control & Health Diagnostics)"; Types: full essentials gamer creator developer itpro
@@ -180,6 +179,7 @@ Type: filesandordirs; Name: "{app}\sensors"
 Filename: "winget.exe"; Parameters: "install --id namazso.PawnIO --source winget --accept-package-agreements --accept-source-agreements"; StatusMsg: "Installing PawnIO signed kernel driver via WinGet..."; Flags: waituntilterminated runhidden; Tasks: installpawnio; Check: not IsPawnIoInstalled
 Filename: "winget.exe"; Parameters: "install --id ViGEm.ViGEmBus --source winget --accept-package-agreements --accept-source-agreements"; StatusMsg: "Installing ViGEmBus signed virtual controller driver via WinGet..."; Flags: waituntilterminated runhidden; Tasks: installvigem; Check: not IsVigemInstalled
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch RustCoreWatch"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Relaunch RustCoreWatch after update"; Flags: nowait postinstall skipifnotsilent; Check: HasRelaunchSwitch
 
 [Code]
 var
@@ -362,6 +362,11 @@ begin
       Exit;
     end;
   end;
+end;
+
+function HasRelaunchSwitch(): Boolean;
+begin
+  Result := GetSwitchValue('RELAUNCH') = '1';
 end;
 
 function BoolToJson(const Value: Boolean): String;

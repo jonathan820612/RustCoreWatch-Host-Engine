@@ -720,7 +720,7 @@ function createTasksView(invoke) {
         const stoppedAuto = isStoppedAuto(service);
         const row = element("tr", stoppedAuto ? "tasks-stopped-auto" : "");
         const state = element("td", "");
-        state.append(element("span", "diag-pill " + (service.state === "Running" ? "diag-ok" : stoppedAuto ? "diag-crit" : "diag-neutral"), service.state));
+        state.append(element("span", "diag-pill " + (service.state === "Running" ? "diag-ok" : service.state === "Stopped" ? "diag-crit" : "diag-warn"), service.state));
         const mode = element("select", "tab-sort-select");
         const startup = service.start_mode === "Auto" ? "automatic" : service.start_mode.toLowerCase();
         mode.replaceChildren(new Option(service.delayed_auto_start ? "Auto (Delayed)" : "Auto", "automatic"), new Option("Manual", "manual"), new Option("Disabled", "disabled"));

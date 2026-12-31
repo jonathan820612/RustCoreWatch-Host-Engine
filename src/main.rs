@@ -7,6 +7,7 @@ mod app_settings;
 mod backup_sync;
 mod battery;
 mod config_doctor;
+mod camera_control;
 mod creator_studio;
 mod dashboard_actions;
 mod dashboard_runtimes;
@@ -44,6 +45,7 @@ mod network_test;
 mod night_light;
 mod obs_ws;
 mod opnsense;
+mod peripheral_recovery;
 mod pdh;
 mod phone_link;
 mod plugins;
@@ -93,7 +95,7 @@ use serde::Serialize;
 use std::{
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicPtr, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -104,6 +106,17 @@ const PROCESS_INTERVAL: Duration = Duration::from_secs(3);
 
 static SHUTDOWN_STARTED: AtomicBool = AtomicBool::new(false);
 static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+static SINGLE_INSTANCE_HANDLE: AtomicPtr<core::ffi::c_void> =
+    AtomicPtr::new(std::ptr::null_mut());
+
+pub(crate) fn release_single_instance_mutex() {
+    let raw = SINGLE_INSTANCE_HANDLE.swap(std::ptr::null_mut(), Ordering::AcqRel);
+    if !raw.is_null() {
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(raw);
+        }
+    }
+}
 
 fn lock_or_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -2260,6 +2273,12 @@ pub(crate) fn initiate_app_exit(app: &tauri::AppHandle) {
     let _ = thread::Builder::new()
         .name("corewatch-safe-exit".into())
         .spawn(move || {
+            // Start the hard safety-net watchdog immediately so neither preference flushing
+            // nor hardware/WebView2 teardown can ever prevent exiting.
+            thread::spawn(|| {
+                thread::sleep(Duration::from_secs(4));
+                std::process::exit(0);
+            });
             if let Some(bounds) = bounds
                 && let Some(store) = handle.try_state::<Arc<preferences::Store>>()
             {
@@ -2268,11 +2287,6 @@ pub(crate) fn initiate_app_exit(app: &tauri::AppHandle) {
                 let _ = store.update(changes, |_| ());
             }
             perform_safe_shutdown(&handle);
-            // Safety-net watchdog: guarantee process termination if WebView2/Tao ever stalls.
-            thread::spawn(|| {
-                thread::sleep(Duration::from_secs(2));
-                std::process::exit(0);
-            });
             handle.exit(0);
         });
 }
@@ -2301,7 +2315,15 @@ async fn request_app_exit(
                     .state::<Arc<rgb_studio::RgbEngine>>()
                     .needs_thermal_telemetry()
                 || app.state::<Arc<game_blackbox::BlackboxEngine>>().is_armed();
-            state.observe_windows(&app, bg_active, None);
+            // Defer observe_windows/TrySuspend slightly so WebView2 settles the IPC reply first.
+            let app_bg = app.clone();
+            let dash_bg = state.inner().clone();
+            let _ = thread::Builder::new()
+                .name("corewatch-tray-suspend".into())
+                .spawn(move || {
+                    thread::sleep(Duration::from_millis(180));
+                    dash_bg.observe_windows(&app_bg, bg_active, None);
+                });
             return Ok("minimized_to_tray".into());
         }
     }
@@ -4131,6 +4153,13 @@ async fn battery_action(
 }
 
 #[tauri::command]
+async fn battery_sleep_analysis() -> Result<battery::SleepAnalysis, String> {
+    tauri::async_runtime::spawn_blocking(battery::analyze_sleep)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn snapshots_list(
     store: State<'_, Arc<preferences::Store>>,
 ) -> Result<Vec<snapshots::SnapshotSummary>, String> {
@@ -4837,6 +4866,17 @@ async fn creator_studio_action(
 }
 
 #[tauri::command]
+async fn camera_control_action(
+    mgr: State<'_, Arc<camera_control::CameraManager>>,
+    action: camera_control::CameraAction,
+) -> Result<camera_control::CameraResponse, String> {
+    let mgr = mgr.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || mgr.execute(action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn windows_system_snapshot(
     mgr: State<'_, Arc<windows_system::WindowsSystemManager>>,
 ) -> Result<windows_system::WindowsSystemSnapshot, String> {
@@ -4873,10 +4913,12 @@ async fn creator_on_air_orchestrate(
     active: bool,
     obs: State<'_, Arc<obs_ws::ObsManager>>,
     creator: State<'_, Arc<creator_studio::CreatorManager>>,
+    camera: State<'_, Arc<camera_control::CameraManager>>,
     thermal: State<'_, Arc<thermal::ThermalEngine>>,
 ) -> Result<serde_json::Value, String> {
     let cfg = obs.config_for_ui();
     let creator = creator.inner().clone();
+    let camera = camera.inner().clone();
     let thermal = thermal.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut actions_taken: Vec<String> = Vec::new();
@@ -4901,6 +4943,11 @@ async fn creator_on_air_orchestrate(
         }
         if cfg.auto_key_lights
             && let Ok(msg) = creator.set_all_lights_power(active)
+        {
+            actions_taken.push(msg);
+        }
+        if active
+            && let Ok(Some(msg)) = camera.apply_on_air_preset()
         {
             actions_taken.push(msg);
         }
@@ -5124,6 +5171,115 @@ impl lan_mesh::MeshHostCallbacks for MainMeshHost {
         let _ = tauri::Emitter::emit_to(&self.app, "main", "lan-mesh-shutdown-changed", ());
         Ok(())
     }
+
+    fn on_update_offered(
+        &self,
+        update: &lan_mesh::PendingLanUpdate,
+        cancel: Arc<AtomicBool>,
+    ) {
+        let ver_label = if update.version.is_empty() {
+            String::new()
+        } else {
+            format!(" (v{})", update.version)
+        };
+        let mb = update.size_bytes as f64 / (1024.0 * 1024.0);
+        let detail = format!(
+            "{}{} · {:.1} MB · SHA-256 verified. Auto-closing RustCoreWatch to install and relaunch.",
+            update.filename, ver_label, mb
+        );
+        self.alerts.record_external_alert(
+            &format!("⬆️ Update ready from {}", update.from_peer),
+            "info",
+            &detail,
+        );
+        let _ = tauri::Emitter::emit_to(&self.app, "main", "lan-mesh-update-changed", ());
+        if let Some(window) = self.app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        let app = self.app.clone();
+        let expected_id = update.id.clone();
+        let wait_ms = update
+            .auto_apply_at_ms
+            .map(|target| {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                target.saturating_sub(now)
+            })
+            .unwrap_or(5_000);
+        let _ = thread::Builder::new()
+            .name("corewatch-lan-update-auto".into())
+            .spawn(move || {
+                let deadline = Instant::now() + Duration::from_millis(wait_ms);
+                while Instant::now() < deadline {
+                    if cancel.load(Ordering::Acquire) {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                if cancel.load(Ordering::Acquire) {
+                    return;
+                }
+                if let Some(mesh) = app.try_state::<Arc<lan_mesh::LanMeshEngine>>()
+                    && mesh
+                        .pending_update()
+                        .is_some_and(|cur| cur.id == expected_id)
+                {
+                    let _ = execute_verified_update_and_exit(&app, mesh.inner());
+                }
+            });
+    }
+}
+
+fn execute_verified_update_and_exit(
+    app: &tauri::AppHandle,
+    mesh: &Arc<lan_mesh::LanMeshEngine>,
+) -> Result<String, String> {
+    if EXIT_REQUESTED.load(Ordering::Acquire) {
+        return Ok("Update install already in progress…".into());
+    }
+    let (upd, path) = mesh.prepare_pending_update_launch()?;
+    if EXIT_REQUESTED.swap(true, Ordering::AcqRel) {
+        return Ok("Update install already in progress…".into());
+    }
+    let _ = tauri::Emitter::emit_to(app, "main", "lan-mesh-update-changed", ());
+    let bounds = capture_main_window_bounds(app);
+    popouts::close_all(app);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    let handle = app.clone();
+    let _ = thread::Builder::new()
+        .name("corewatch-lan-update-handoff".into())
+        .spawn(move || {
+            if let Some(bounds) = bounds
+                && let Some(store) = handle.try_state::<Arc<preferences::Store>>()
+            {
+                let mut changes = preferences::Changes::default();
+                changes.window_bounds = Some(bounds);
+                let _ = store.update(changes, |_| ());
+            }
+            thread::sleep(Duration::from_millis(120));
+            release_single_instance_mutex();
+            perform_safe_shutdown(&handle);
+            let _ = std::process::Command::new(&path)
+                .args([
+                    "/SILENT",
+                    "/CLOSEAPPLICATIONS",
+                    "/FORCECLOSEAPPLICATIONS",
+                    "/NORESTART",
+                    "/RELAUNCH=1",
+                ])
+                .spawn();
+            std::process::exit(0);
+        });
+    Ok(format!(
+        "Verified '{}' — closing RustCoreWatch to install and relaunch.",
+        upd.filename
+    ))
 }
 
 #[tauri::command]
@@ -5143,6 +5299,24 @@ fn lan_mesh_pending_shutdown(
     mesh: State<'_, Arc<lan_mesh::LanMeshEngine>>,
 ) -> Option<lan_mesh::PendingShutdownNotice> {
     mesh.pending_shutdown_banner()
+}
+
+#[tauri::command]
+fn lan_mesh_pending_update(
+    mesh: State<'_, Arc<lan_mesh::LanMeshEngine>>,
+) -> Option<lan_mesh::PendingLanUpdate> {
+    mesh.pending_update()
+}
+
+#[tauri::command]
+async fn lan_mesh_apply_update(
+    app: tauri::AppHandle,
+    mesh: State<'_, Arc<lan_mesh::LanMeshEngine>>,
+) -> Result<String, String> {
+    let mesh = mesh.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || execute_verified_update_and_exit(&app, &mesh))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -5196,6 +5370,22 @@ async fn devices_scan() -> Result<devices_tree::DevicesReport, String> {
 #[tauri::command]
 async fn devices_action(action: devices_tree::DeviceAction) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || devices_tree::execute(action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn peripheral_recovery_snapshot() -> Result<peripheral_recovery::PeripheralRecoverySnapshot, String> {
+    tauri::async_runtime::spawn_blocking(peripheral_recovery::snapshot)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn peripheral_recovery_action(
+    action: peripheral_recovery::PeripheralRecoveryAction,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || peripheral_recovery::execute(action))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -6572,15 +6762,11 @@ fn attach_parent_console_for_cli() {
     }
 }
 
-struct SingleInstanceGuard(*mut core::ffi::c_void);
+struct SingleInstanceGuard;
 
 impl Drop for SingleInstanceGuard {
     fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                windows_sys::Win32::Foundation::CloseHandle(self.0);
-            }
-        }
+        release_single_instance_mutex();
     }
 }
 
@@ -6595,11 +6781,12 @@ fn acquire_single_instance(handoff: bool) -> Option<SingleInstanceGuard> {
             let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
             if handle.is_null() {
                 if err != ERROR_ACCESS_DENIED {
-                    return Some(SingleInstanceGuard(std::ptr::null_mut()));
+                    return Some(SingleInstanceGuard);
                 }
                 // Existing instance is running elevated (Admin) — wait if handing off, else focus it.
             } else if err != ERROR_ALREADY_EXISTS {
-                return Some(SingleInstanceGuard(handle));
+                SINGLE_INSTANCE_HANDLE.store(handle, Ordering::Release);
+                return Some(SingleInstanceGuard);
             } else {
                 windows_sys::Win32::Foundation::CloseHandle(handle);
             }
@@ -6926,6 +7113,7 @@ fn main() {
             alerts_action,
             battery_snapshot,
             battery_action,
+            battery_sleep_analysis,
             snapshots_list,
             snapshots_capture,
             snapshots_diff,
@@ -6968,6 +7156,7 @@ fn main() {
             opnsense_action,
             home_assistant_action,
             creator_studio_action,
+            camera_control_action,
             windows_system_snapshot,
             windows_system_action,
             obs_action,
@@ -6975,6 +7164,8 @@ fn main() {
             lan_mesh_state,
             lan_mesh_active_peer,
             lan_mesh_pending_shutdown,
+            lan_mesh_pending_update,
+            lan_mesh_apply_update,
             lan_mesh_action,
             wsl_state,
             wsl_action,
@@ -6982,6 +7173,8 @@ fn main() {
             sharing_action,
             devices_scan,
             devices_action,
+            peripheral_recovery_snapshot,
+            peripheral_recovery_action,
             organizer_state,
             organizer_action,
             app_installer_catalog,
@@ -7254,11 +7447,13 @@ fn main() {
             let homelab_mgr = Arc::new(homelab::HomelabManager::open(data_dir.as_deref()));
             let ha_rules = Arc::new(home_assistant::HaRuleStore::open(data_dir.as_deref()));
             let creator_mgr = Arc::new(creator_studio::CreatorManager::open(data_dir.as_deref()));
+            let camera_mgr = Arc::new(camera_control::CameraManager::open(data_dir.as_deref()));
             let windows_system_mgr =
                 Arc::new(windows_system::WindowsSystemManager::open(data_dir.as_deref()));
             let obs_mgr = Arc::new(obs_ws::ObsManager::open(data_dir.as_deref()));
             app.manage(ha_rules);
             app.manage(creator_mgr);
+            app.manage(camera_mgr);
             app.manage(windows_system_mgr);
             app.manage(obs_mgr);
             let organizer_mgr =
@@ -7324,10 +7519,9 @@ fn main() {
                 let _ = std::thread::Builder::new()
                     .name("corewatch-auto-snapshot".into())
                     .spawn(move || {
-                        std::thread::sleep(Duration::from_secs(60));
                         loop {
+                            snapshots::wait_for_auto_snapshot_turn(auto_snap_dir.as_deref());
                             let _ = snapshots::maybe_run_auto_snapshot(auto_snap_dir.as_deref());
-                            std::thread::sleep(Duration::from_secs(900));
                         }
                     });
             }

@@ -102,6 +102,16 @@
         </div>
         <button id="btnCancelLocalShutdown" class="console-clear-btn btn-danger mesh-shutdown-cancel-btn" type="button">🛑 Cancel Shutdown</button>
     </div>
+    <div id="meshUpdateBanner" class="mesh-update-banner" role="status" aria-live="polite" hidden>
+        <div class="mesh-update-info">
+            <span class="mesh-update-icon" aria-hidden="true">⬆️</span>
+            <span id="meshUpdateText" class="mesh-update-text">CoreWatch update ready to install</span>
+        </div>
+        <div class="mesh-update-actions">
+            <button id="btnApplyLanUpdate" class="console-clear-btn btn-accent-action mesh-update-apply-btn" type="button">🚀 Close &amp; Install Now</button>
+            <button id="btnDismissLanUpdate" class="console-clear-btn mesh-update-dismiss-btn" type="button">✕ Cancel</button>
+        </div>
+    </div>
     <div id="cwAppShell" class="cw-app-shell">
         <aside id="cwSidebar" class="cw-sidebar" aria-label="RustCoreWatch navigation">
             <div id="cwSidebarSortWrap" class="cw-sb-sort-wrap">
@@ -617,6 +627,7 @@
         <div id="cs-subtabs" class="mod-filter-bar" role="tablist" style="margin-bottom:6px;">
             <button type="button" class="mod-filter-pill active" data-cs-tab="readiness">✅ Go-Live &amp; USB Guard</button>
             <button type="button" class="mod-filter-pill" data-cs-tab="audio">🎙️ Audio Mixer &amp; Mic Guard</button>
+            <button type="button" class="mod-filter-pill" data-cs-tab="camera">📷 Camera Control</button>
             <button type="button" class="mod-filter-pill" data-cs-tab="broadcast">📡 OBS, Lights &amp; Deck</button>
             <button type="button" class="mod-filter-pill" data-cs-tab="media">🎬 Media Pipeline &amp; Cache</button>
         </div>
@@ -877,6 +888,56 @@
                     </div>
                 </div>
             </div>
+
+            <!-- Sub-tab: Native UVC Camera Control -->
+            <div id="cs-pane-camera" hidden>
+                <div class="mod-card cs-card" style="margin-bottom:10px;">
+                    <div class="mod-card-head" style="flex-wrap:wrap;gap:8px;">
+                        <div class="pve-name-cell" style="flex-wrap:wrap;">
+                            <strong>📷 Camera</strong>
+                            <select id="cs-cam-select" class="tab-sort-select" aria-label="Select webcam" style="min-width:220px;"></select>
+                            <span id="cs-cam-preview-badge" class="diag-pill diag-crit">PREVIEW OFF</span>
+                        </div>
+                        <div class="panel-actions">
+                            <button id="cs-cam-refresh" class="console-clear-btn" type="button">↻ Rescan Cameras</button>
+                            <button id="cs-cam-reset" class="console-clear-btn" type="button">⟲ Reset Defaults</button>
+                        </div>
+                    </div>
+                    <div class="mod-card-sub">Adjusts UVC camera hardware directly via Windows COM — works cleanly alongside OBS &amp; Discord. Turn Preview OFF before using the camera in another app.</div>
+                </div>
+                <div class="cs-cam-layout">
+                    <div class="cs-cam-col">
+                        <div class="mod-card cs-card">
+                            <div class="mod-card-head">
+                                <strong>👁️ Live Preview</strong>
+                                <button id="cs-cam-preview-btn" class="console-clear-btn btn-accent-action" type="button">▶ Start Preview</button>
+                            </div>
+                            <div class="cs-cam-stage">
+                                <video id="cs-cam-video" class="cs-cam-video" autoplay playsinline muted></video>
+                                <div id="cs-cam-stage-empty" class="cs-cam-stage-empty">Preview is OFF so OBS, Discord &amp; games keep exclusive camera access.</div>
+                            </div>
+                        </div>
+                        <div class="mod-card cs-card">
+                            <div class="mod-card-head"><strong>💾 Saved Camera Presets</strong></div>
+                            <form id="cs-cam-preset-form" class="ghb-input-row" style="gap:6px;">
+                                <input id="cs-cam-preset-name" class="tab-search-input flex-fill" placeholder="Preset name (e.g. Daylight Desk, Stream Key Light)" required>
+                                <button type="submit" class="console-clear-btn btn-accent-action">Save Current</button>
+                            </form>
+                            <div id="cs-cam-presets-list" class="cs-usb-dev-list" style="margin-top:6px;"></div>
+                        </div>
+                    </div>
+                    <div class="cs-cam-col">
+                        <div class="mod-card cs-card">
+                            <strong>🎨 Picture &amp; Color Controls (IAMVideoProcAmp)</strong>
+                            <div id="cs-cam-picture-controls" class="cs-cam-controls"></div>
+                        </div>
+                        <div class="mod-card cs-card">
+                            <strong>🔭 Lens &amp; Framing (IAMCameraControl)</strong>
+                            <div id="cs-cam-lens-controls" class="cs-cam-controls"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     </section>
     </template>
@@ -893,10 +954,10 @@
 
         <!-- NETWORK SUB-VIEW NAVIGATION PILLS -->
         <div class="tab-filter-pills" id="netSubViewPills" style="margin-bottom: 8px;">
-            <button type="button" class="filter-pill active" data-netview="adapters" >🔌 Adapters &amp; IP</button>
-            <button type="button" class="filter-pill" data-netview="diagnostics" >🧪 Active Diagnostics</button>
-            <button type="button" class="filter-pill" data-netview="wifiroutes" >📶 Wi-Fi &amp; Routing</button>
-            <button type="button" class="filter-pill" data-netview="traffic" >📊 App Traffic</button>
+            <button type="button" class="filter-pill active" data-netview="adapters" >🔌 Network Adapters</button>
+            <button type="button" class="filter-pill" data-netview="diagnostics" >🧪 Network Diagnostics</button>
+            <button type="button" class="filter-pill" data-netview="wifiroutes" >🌐 Network Routes &amp; ARP</button>
+            <button type="button" class="filter-pill" data-netview="traffic" >📊 Network Traffic &amp; Firewall</button>
             <button type="button" class="filter-pill" data-netview="hosts" >📝 Hosts File</button>
         </div>
 
@@ -1249,8 +1310,6 @@
         <header class="tasks-header console-header-row">
             <h2 id="diag-title" data-abbr="🩺 Crash &amp; Event Logs · System Diagnostics|🩺 Crash &amp; Event Logs|🩺 Event Logs|🩺 Logs">🩺 Crash &amp; Event Logs · System Diagnostics</h2>
             <div class="panel-actions diag-header-actions">
-                <button type="button" id="diag-open-ev" class="console-clear-btn" title="Open Windows Event Viewer" data-abbr="Event Viewer|EvtVwr|EV">Event Viewer</button>
-                <button type="button" id="diag-open-rel" class="console-clear-btn" title="Open Windows Reliability Monitor" data-abbr="Reliability Mon|Reliability|Rel">Reliability Mon</button>
                 <button type="button" id="diag-live" class="console-clear-btn console-live-btn" aria-pressed="false" title="Toggle Live Watch: auto-refresh Windows Event Logs every 5 seconds"><span class="console-live-dot" aria-hidden="true"></span><span id="diag-live-label" data-abbr="Live Watch: OFF|Live: OFF|OFF">Live Watch: OFF</span></button>
                 <button type="button" id="diag-copy-brief" class="console-clear-btn" disabled title="Copy compact redacted diagnostic summary for GitHub / Discord / forums" data-abbr="Support Brief|Brief">📋 Support Brief</button>
                 <button type="button" id="diag-export" class="console-clear-btn" disabled title="Left-click: Export full report · Right-click header: Export redacted report" data-abbr="Export Report|Export|Exp">Export Report</button>
@@ -1635,10 +1694,10 @@
                             <option value="gpu_vram_pct">GPU VRAM Usage (% ≥)</option>
                             <option value="fan_rpm_low">Fan / Pump RPM Low (RPM ≤)</option>
                         </optgroup>
-                        <optgroup label="Storage &amp; WriteWatch">
+                        <optgroup label="Storage &amp; SSD Write Monitor">
                             <option value="drive_free_pct">Drive Free Space (% ≤)</option>
-                            <option value="disk_write_mbps">WriteWatch Disk Write (MB/s ≥)</option>
-                            <option value="writewatch_burn_gb_day">WriteWatch Burn Rate (GB/day ≥)</option>
+                            <option value="disk_write_mbps">SSD Write Monitor Disk Write (MB/s ≥)</option>
+                            <option value="writewatch_burn_gb_day">SSD Write Monitor Burn Rate (GB/day ≥)</option>
                             <option value="nvme_temp">NVMe / Storage Temp (°C ≥)</option>
                         </optgroup>
                         <optgroup label="Network &amp; App Traffic">
@@ -1690,27 +1749,52 @@
             <h2 data-abbr="🔋 BATTERY &amp; POWER|🔋 BATTERY">🔋 BATTERY &amp; POWER</h2>
             <div class="mod-toolbar">
                 <button id="battery-refresh-btn" class="console-clear-btn" type="button">↻ Refresh</button>
-                <button id="battery-report-btn" class="console-clear-btn btn-accent-action" type="button">📄 Battery Report</button>
-                <button id="battery-sleep-btn" class="console-clear-btn" type="button">🌙 SleepStudy</button>
-                <button id="battery-power-btn" class="console-clear-btn" type="button">⚡ Power Settings</button>
+                <button id="battery-report-btn" class="console-clear-btn btn-accent-action" type="button">📄 Native Battery Report</button>
+                <button id="battery-sleep-refresh-btn" class="console-clear-btn" type="button" hidden>↻ Re-analyze Sleep &amp; Wake</button>
             </div>
         </div>
         <p id="battery-status" class="mod-status" role="status">Ready.</p>
         <div id="battery-kpi" class="mod-kpi-strip"></div>
+        <div id="battery-subtabs" class="mod-filter-bar" role="tablist" aria-label="Battery &amp; Power views" style="margin:6px 0;">
+            <button type="button" class="mod-filter-pill active" data-bat-tab="overview">🔋 Battery &amp; Power Timeouts</button>
+            <button type="button" class="mod-filter-pill" data-bat-tab="sleep">🌙 Sleep &amp; Wake Analyzer</button>
+        </div>
         <div class="mod-scroll">
-            <div id="battery-cards" class="mod-grid"></div>
-            <div class="mod-card battery-timeouts-card" style="margin-top:10px;">
-                <div class="mod-card-head">
-                    <strong>⚡ In-App Power Timeouts (Minutes · 0 = Never)</strong>
-                    <button id="battery-apply-timeouts" class="console-clear-btn btn-accent-action" type="button">Apply Timeouts</button>
+            <div id="battery-pane-overview">
+                <div id="battery-cards" class="mod-grid"></div>
+                <div class="mod-card battery-timeouts-card" style="margin-top:10px;">
+                    <div class="mod-card-head">
+                        <strong>⚡ In-App Power Timeouts (Minutes · 0 = Never)</strong>
+                        <button id="battery-apply-timeouts" class="console-clear-btn btn-accent-action" type="button">Apply Timeouts</button>
+                    </div>
+                    <div class="battery-timeouts-grid">
+                        <label class="battery-timeout-field"><span>🖥️ AC Display</span><input id="bat-ac-disp" type="number" min="0" max="600" value="15" class="tab-search-input"></label>
+                        <label class="battery-timeout-field"><span>💤 AC Sleep</span><input id="bat-ac-sleep" type="number" min="0" max="600" value="0" class="tab-search-input"></label>
+                        <label class="battery-timeout-field"><span>🔋 Battery Display</span><input id="bat-dc-disp" type="number" min="0" max="600" value="5" class="tab-search-input"></label>
+                        <label class="battery-timeout-field"><span>🌙 Battery Sleep</span><input id="bat-dc-sleep" type="number" min="0" max="600" value="15" class="tab-search-input"></label>
+                    </div>
+                    <pre id="battery-report-pre" class="mod-pre" style="margin-top:8px;" hidden></pre>
                 </div>
-                <div class="battery-timeouts-grid">
-                    <label class="battery-timeout-field"><span>🖥️ AC Display</span><input id="bat-ac-disp" type="number" min="0" max="600" value="15" class="tab-search-input"></label>
-                    <label class="battery-timeout-field"><span>💤 AC Sleep</span><input id="bat-ac-sleep" type="number" min="0" max="600" value="0" class="tab-search-input"></label>
-                    <label class="battery-timeout-field"><span>🔋 Battery Display</span><input id="bat-dc-disp" type="number" min="0" max="600" value="5" class="tab-search-input"></label>
-                    <label class="battery-timeout-field"><span>🌙 Battery Sleep</span><input id="bat-dc-sleep" type="number" min="0" max="600" value="15" class="tab-search-input"></label>
+            </div>
+            <div id="battery-pane-sleep" hidden style="display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;">
+                <div id="battery-sleep-kpi" class="mod-kpi-strip"></div>
+                <div id="battery-sleep-warnings" class="mod-card-sub" hidden></div>
+                <div class="mod-card" style="flex:1 1 200px;min-height:140px;display:flex;flex-direction:column;resize:none;">
+                    <div class="mod-card-head"><strong>🌙 Recent Sleep &amp; Modern Standby Sessions (7 Days)</strong></div>
+                    <div class="mod-table-wrap" style="flex:1 1 auto;min-height:0;overflow:auto;">
+                        <table class="mod-table"><thead><tr><th>Mode</th><th>Entered</th><th>Duration</th><th>Wake Source</th><th>Battery Drain</th></tr></thead><tbody id="battery-sleep-rows"></tbody></table>
+                    </div>
                 </div>
-                <pre id="battery-report-pre" class="mod-pre" style="margin-top:8px;" hidden></pre>
+                <div class="mod-grid" style="flex:0 0 auto;">
+                    <div class="mod-card" style="resize:none;">
+                        <div class="mod-card-head"><strong>🚫 Active Sleep Blockers (powercfg /requests)</strong></div>
+                        <div id="battery-sleep-requests" class="mod-card-sub">Switch to this tab to query active sleep blockers.</div>
+                    </div>
+                    <div class="mod-card" style="resize:none;">
+                        <div class="mod-card-head"><strong>⚡ Wake-Armed Hardware Devices</strong></div>
+                        <div id="battery-wake-devices" class="mod-card-sub">—</div>
+                    </div>
+                </div>
             </div>
         </div>
     </section>
@@ -2103,11 +2187,13 @@
                             <button id="mesh-refresh-btn" class="console-clear-btn" type="button">↻ Poll Peers</button>
                             <button id="mesh-pair-ip-btn" class="console-clear-btn" type="button">🔗 Pair by IP</button>
                             <button id="mesh-room-sync-btn" class="console-clear-btn btn-accent-action" type="button">🌈 Room Sync</button>
+                            <button id="mesh-push-all-btn" class="console-clear-btn btn-accent-action" type="button" title="Push a RustCoreWatch setup .exe sequentially to all online paired peers">⬆️ Push Update to All</button>
                             <label id="mesh-rustdesk-direct-wrap" class="settings-check" title="Enable RustDesk Direct IP Access (TCP 21118) in RustDesk2.toml so LAN peers can connect by IP" hidden><input type="checkbox" id="mesh-rustdesk-direct-ip"> RustDesk Direct IP</label>
                             <button id="mesh-refresh-rustdesk-btn" class="console-clear-btn" type="button" title="Generate &amp; apply a fresh RustDesk password for THIS PC (requires Administrator)" hidden>🔄 Refresh RustDesk</button>
                         </div>
                     </div>
                     <div id="mesh-pending-box" class="mesh-pending-box" hidden></div>
+                    <div id="mesh-fleet-update-box" class="mesh-fleet-update-box" hidden></div>
                     <div id="mesh-discovered-grid" class="mod-grid" data-censor-kind="rustdesk"></div>
                     <div id="mesh-peers-grid" class="mod-grid" data-censor-kind="rustdesk"></div>
                     <pre id="mesh-diagx-pre" class="mod-pre" hidden></pre>
@@ -2131,7 +2217,7 @@
                         <div class="mod-card-head">
                             <div class="panel-actions">
                                 <strong>📋 LAN Mesh Activity Console</strong>
-                                <span id="mesh-console-badge" class="diag-pill diag-neutral">READY</span>
+                                <span id="mesh-console-badge" class="diag-pill diag-ok">READY</span>
                             </div>
                             <div class="panel-actions">
                                 <button id="mesh-console-copy" class="console-clear-btn" type="button">Copy Log</button>
@@ -3017,7 +3103,6 @@
             <div class="mod-toolbar">
                 <input id="sharing-search" class="tab-search-input" aria-label="Filter SMB shares" placeholder="Filter shares, path, or account…">
                 <button id="sharing-refresh-btn" class="console-clear-btn" type="button">↻ Refresh</button>
-                <button id="sharing-fsmgmt-btn" class="console-clear-btn" type="button">fsmgmt.msc</button>
             </div>
         </div>
         <p id="sharing-status" class="mod-status" role="status">Ready.</p>
@@ -3072,11 +3157,15 @@
             <h2 data-abbr="🧩 DEVICES &amp; DRIVERS INSPECTOR|🧩 DEVICES &amp; DRIVERS|🧩 DEVICES">🧩 DEVICES &amp; DRIVERS INSPECTOR</h2>
             <div class="mod-toolbar">
                 <button id="devices-refresh-btn" class="console-clear-btn" type="button">↻ Refresh</button>
-                <button id="devices-devmgmt-btn" class="console-clear-btn btn-accent-action" type="button">devmgmt.msc</button>
             </div>
         </div>
         <p id="devices-status" class="mod-status" role="status">Ready.</p>
         <div id="devices-kpi" class="mod-kpi-strip"></div>
+        <div id="devices-subtabs" class="mod-filter-bar" role="tablist" aria-label="Devices &amp; Drivers views" style="margin:6px 0;">
+            <button type="button" class="mod-filter-pill active" data-dev-tab="hardware">🔧 Hardware &amp; Drivers</button>
+            <button type="button" class="mod-filter-pill" data-dev-tab="recovery">🩺 Peripheral Recovery</button>
+        </div>
+        <div id="devices-pane-hardware" style="display:flex;flex-direction:column;flex:1 1 auto;min-height:0;">
         <div class="mod-toolbar" style="justify-content:space-between;">
             <div class="mod-toolbar">
                 <input id="devices-search" class="tab-search-input" aria-label="Search devices" placeholder="Search device, class, or vendor… (/)">
@@ -3100,6 +3189,36 @@
                 <table class="mod-table" id="devices-table"><thead><tr><th data-sort="name">Device Name</th><th data-sort="class">Class</th><th data-sort="manufacturer">Vendor</th><th data-sort="version">Version</th><th data-sort="date">Driver Date</th><th data-sort="status">Status</th><th>Actions</th></tr></thead><tbody id="devices-rows"></tbody></table>
             </div>
             <div id="devices-show-all-wrap" class="mod-show-more-bar" hidden></div>
+        </div>
+        </div>
+        <div id="devices-pane-recovery" hidden style="display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;overflow:auto;">
+            <div class="mod-toolbar" style="flex:0 0 auto;flex-wrap:wrap;">
+                <button id="pr-refresh-btn" class="console-clear-btn" type="button">↻ Refresh Recovery State</button>
+                <button id="pr-restart-audio-btn" class="console-clear-btn" type="button">🔊 Restart Audio Stack</button>
+                <button id="pr-restart-bt-btn" class="console-clear-btn" type="button">🎧 Restart Bluetooth Service</button>
+                <button id="pr-restart-spooler-btn" class="console-clear-btn" type="button">🖨️ Restart Print Spooler</button>
+                <button id="pr-purge-spool-btn" class="console-clear-btn btn-danger" type="button">🧹 Purge Stuck Spool Files</button>
+                <button id="pr-rescan-pnp-btn" class="console-clear-btn btn-accent-action" type="button">🔎 Rescan PnP Hardware</button>
+            </div>
+            <div id="pr-services" class="mod-kpi-strip" style="flex:0 0 auto;"></div>
+            <div class="mod-grid" style="flex:0 0 auto;">
+                <div class="mod-card" style="resize:none;">
+                    <div class="mod-card-head"><strong>🔊 Audio Output Sinks</strong></div>
+                    <div id="pr-audio-list" style="display:flex;flex-direction:column;gap:6px;margin-top:4px;"></div>
+                </div>
+                <div class="mod-card" style="resize:none;">
+                    <div class="mod-card-head"><strong>🖨️ Printers</strong><span id="pr-spool-badge" class="diag-pill diag-neutral">0 stuck files</span></div>
+                    <div class="mod-table-wrap" style="max-height:260px;overflow:auto;">
+                        <table class="mod-table"><thead><tr><th>Printer</th><th>Port</th><th>Status</th><th>Jobs</th><th>Action</th></tr></thead><tbody id="pr-printers-rows"></tbody></table>
+                    </div>
+                </div>
+            </div>
+            <div class="mod-card" style="flex:1 1 180px;min-height:140px;display:flex;flex-direction:column;resize:none;">
+                <div class="mod-card-head"><strong>📄 Active Print Jobs</strong></div>
+                <div class="mod-table-wrap" style="flex:1 1 auto;min-height:0;overflow:auto;">
+                    <table class="mod-table"><thead><tr><th>ID</th><th>Printer</th><th>Document</th><th>Owner</th><th>Pages / Size</th><th>Status</th><th>Action</th></tr></thead><tbody id="pr-jobs-rows"></tbody></table>
+                </div>
+            </div>
         </div>
     </section>
     </template>
@@ -3500,7 +3619,6 @@
                 <span id="il-capture-badge" class="diag-pill task-proto-tcp" title="Foreground-only Raw Input capture automatically pauses when unfocused">XInput + W3C Live</span>
                 <button id="gp-reset-btn" class="console-clear-btn" type="button" data-abbr="↺ Reset Trails|↺ Trails|↺">↺ Reset Trails</button>
                 <button id="gp-rescan-btn" class="console-clear-btn" type="button" data-abbr="↻ Rescan HID|↻ HID|↻">↻ Rescan HID</button>
-                <button id="gp-open-joycpl" class="console-clear-btn btn-accent-action" type="button" data-abbr="🎯 Windows Calibration (joy.cpl)|🎯 Calibration (joy.cpl)|🎯 joy.cpl">🎯 Windows Calibration (joy.cpl)</button>
                 <button id="gp-open-bt" class="console-clear-btn" type="button" data-abbr="📡 Bluetooth|📡 BT">📡 Bluetooth</button>
                 <button id="gp-restart-bt" class="console-clear-btn" type="button" data-abbr="🔄 Restart BT Service|🔄 BT Svc|🔄 BT" title="Restart Windows Bluetooth Support Service (Admin)">🔄 Restart BT Service</button>
             </div>
@@ -3687,7 +3805,6 @@
                         <button id="gp-win-cal-reset" class="console-clear-btn" type="button" title="Reset Windows DirectInput registry calibration to factory defaults">🧹 Reset Calibration</button>
                         <button id="gp-usb-power-fix" class="console-clear-btn" type="button" title="Disable USB Selective Suspend on active power plan (Admin)">⚡ Disable USB Power Saving</button>
                         <button id="gp-open-steam" class="console-clear-btn" type="button">🎮 Steam Controller</button>
-                        <button id="gp-open-xbox" class="console-clear-btn" type="button">❎ Xbox Accessories</button>
                     </div>
                 </div>
 
@@ -3943,13 +4060,10 @@
                 <input id="gd-search" class="tab-search-input" aria-label="Filter Bluetooth and connected devices" placeholder="Filter Bluetooth devices, controllers, earbuds, phones…">
                 <button id="gd-refresh-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="↻ Rescan Devices|↻ Rescan|↻">↻ Rescan Devices</button>
                 <button id="gd-scan-nearby" class="console-clear-btn btn-accent-action" type="button" data-abbr="🔍 Scan Nearby to Pair|🔍 Scan Nearby|🔍 Pair" title="Scan for nearby discoverable Bluetooth devices and pair directly">🔍 Scan Nearby to Pair</button>
-                <button id="gd-add-bt" class="console-clear-btn" type="button" data-abbr="➕ Windows Pair Settings|➕ Win Pair|➕" title="Open Windows Bluetooth Pairing Settings">➕ Windows Pair Settings</button>
                 <button id="gd-scan-hw" class="console-clear-btn" type="button" data-abbr="🔍 Scan Hardware|🔍 Scan|🔍" title="Scan for Plug-and-Play Bluetooth / USB hardware changes (Admin)">🔍 Scan Hardware</button>
-                <button id="gd-open-bt" class="console-clear-btn" type="button" data-abbr="📡 Bluetooth|📡 BT">📡 Bluetooth</button>
-                <button id="gd-open-sound" class="console-clear-btn" type="button" data-abbr="🔊 Sound|🔊">🔊 Sound</button>
                 <button id="gd-open-phonelink" class="console-clear-btn" type="button" data-abbr="📱 Phone Link|📱 Phone|📱">📱 Phone Link</button>
                 <button id="gd-restart-bt" class="console-clear-btn" type="button" data-abbr="🔄 Restart BT|🔄 BT" title="Restart Bluetooth Support Service (Admin)">🔄 Restart BT</button>
-                <button id="gd-open-devmgmt" class="console-clear-btn" type="button" data-abbr="devmgmt.msc|DevMgmt">devmgmt.msc</button>
+                <button id="gd-open-devmgmt" class="console-clear-btn" type="button" data-abbr="🔧 Devices &amp; Drivers|🔧 Devices">🔧 Devices &amp; Drivers</button>
             </div>
         </div>
         <p id="gd-status" class="mod-status" role="status">Click Rescan Devices to discover paired Bluetooth devices, radio adapters, controllers, earbuds &amp; audio endpoints.</p>
@@ -4422,7 +4536,6 @@
                 <button id="dpCompareBtn" type="button" class="console-clear-btn" title="Compare current disks against a saved layout snapshot (.json)">🔍 Compare</button>
                 <input id="dpCompareFile" type="file" accept=".json" hidden>
                 <button id="dpRescanBtn" type="button" class="console-clear-btn">↻ Rescan</button>
-                <button id="dpDiskMgmtBtn" type="button" class="console-clear-btn">diskmgmt.msc</button>
                 <button id="dpMaximizeBtn" type="button" class="console-clear-btn" aria-pressed="false" title="Expand / Restore Disk Partitioner size">⛶ Expand</button>
                 <button id="dpCloseBtn" type="button" class="console-clear-btn btn-accent-action">Close &amp; Resume</button>
             </div>

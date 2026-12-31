@@ -14,8 +14,8 @@ use std::{
     env, fs,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
+    process::{Command, Stdio},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -702,16 +702,88 @@ fn parse_dumpsys_notifications(raw: &str) -> Vec<PhoneNotification> {
     out
 }
 
+fn run_adb_with_timeout(
+    adb: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<std::process::Output, String> {
+    use std::io::Read;
+    let mut child = Command::new(adb)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Failed running ADB command: {e}"))?;
+    let mut out_pipe = child.stdout.take();
+    let mut err_pipe = child.stderr.take();
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut p) = out_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut p) = err_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    // Detach readers on timeout so an orphaned grandchild holding pipe handles
+                    // cannot block returning the timeout error.
+                    drop(out_reader);
+                    drop(err_reader);
+                    return Err(format!(
+                        "ADB command timed out after {}s (device unreachable or busy).",
+                        timeout.as_secs().max(1)
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                drop(out_reader);
+                drop(err_reader);
+                return Err(format!("Failed waiting on ADB command: {e}"));
+            }
+        }
+    };
+    let stdout = out_reader.join().unwrap_or_default();
+    let stderr = err_reader.join().unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+fn run_adb_shell_timeout(
+    adb: &Path,
+    serial: &str,
+    shell_cmd: &str,
+    timeout: Duration,
+) -> Result<std::process::Output, String> {
+    run_adb_with_timeout(adb, &["-s", serial.trim(), "shell", shell_cmd], timeout)
+}
+
 fn run_adb_shell(
     adb: &Path,
     serial: &str,
     shell_cmd: &str,
 ) -> Result<std::process::Output, String> {
-    Command::new(adb)
-        .args(["-s", serial.trim(), "shell", shell_cmd])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("Failed running ADB shell command: {e}"))
+    run_adb_shell_timeout(adb, serial, shell_cmd, Duration::from_secs(10))
 }
 
 fn parse_row_blocks(raw: &str) -> Vec<String> {
@@ -1474,11 +1546,12 @@ pub fn execute(dir: Option<&Path>, action: PhoneLinkAction) -> Result<String, St
                 return Err("Invalid Android device serial.".into());
             }
             let adb = adb_executable().ok_or("ADB is not installed.")?;
-            let out = Command::new(adb)
-                .args(["-s", serial.trim(), "shell", "dumpsys", "notification", "--noredact"])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                .map_err(|e| format!("Failed reading Android notifications: {e}"))?;
+            let out = run_adb_with_timeout(
+                &adb,
+                &["-s", serial.trim(), "shell", "dumpsys", "notification", "--noredact"],
+                Duration::from_secs(12),
+            )
+            .map_err(|e| format!("Failed reading Android notifications: {e}"))?;
             if !out.status.success() {
                 let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
                 return Err(if err.is_empty() {
@@ -1673,10 +1746,11 @@ pub fn execute(dir: Option<&Path>, action: PhoneLinkAction) -> Result<String, St
             let mut tid = String::from("0");
             let mut date_ms: u64 = 0;
 
-            if let Ok(out) = run_adb_shell(
+            if let Ok(out) = run_adb_shell_timeout(
                 &adb,
                 &serial,
                 "content query --uri 'content://mms-sms/conversations?simple=true' --projection _id:date --sort 'date DESC LIMIT 1'",
+                Duration::from_secs(5),
             ) && out.status.success()
             {
                 let text = String::from_utf8_lossy(&out.stdout);
@@ -1697,10 +1771,11 @@ pub fn execute(dir: Option<&Path>, action: PhoneLinkAction) -> Result<String, St
             }
 
             if date_ms == 0
-                && let Ok(out) = run_adb_shell(
+                && let Ok(out) = run_adb_shell_timeout(
                     &adb,
                     &serial,
                     "content query --uri content://sms --projection _id:date --sort 'date DESC LIMIT 1'",
+                    Duration::from_secs(5),
                 )
                 && out.status.success()
             {
@@ -1729,8 +1804,9 @@ pub fn execute(dir: Option<&Path>, action: PhoneLinkAction) -> Result<String, St
             let mut adb_blocked = false;
             if valid_adb_target(&serial)
                 && let Some(adb) = adb_executable()
-                && let Ok(out) = Command::new(adb)
-                    .args([
+                && let Ok(out) = run_adb_with_timeout(
+                    &adb,
+                    &[
                         "-s",
                         serial.trim(),
                         "shell",
@@ -1740,9 +1816,9 @@ pub fn execute(dir: Option<&Path>, action: PhoneLinkAction) -> Result<String, St
                         "content://com.android.contacts/data/phones",
                         "--projection",
                         "display_name:data1",
-                    ])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .output()
+                    ],
+                    Duration::from_secs(12),
+                )
             {
                 let stdout = String::from_utf8_lossy(&out.stdout);
                 let stderr = String::from_utf8_lossy(&out.stderr);
@@ -1859,15 +1935,21 @@ pub fn execute(dir: Option<&Path>, action: PhoneLinkAction) -> Result<String, St
 
             for wait_ms in [750u64, 650u64] {
                 std::thread::sleep(std::time::Duration::from_millis(wait_ms));
-                let mut xml = run_adb_shell(&adb, &serial, "uiautomator dump /dev/tty")
-                    .ok()
-                    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                    .unwrap_or_default();
+                let mut xml = run_adb_shell_timeout(
+                    &adb,
+                    &serial,
+                    "uiautomator dump /dev/tty",
+                    Duration::from_secs(6),
+                )
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                .unwrap_or_default();
                 if !xml.contains("<node ") {
-                    xml = run_adb_shell(
+                    xml = run_adb_shell_timeout(
                         &adb,
                         &serial,
                         "uiautomator dump /sdcard/cw_sms_ui.xml >/dev/null 2>&1 && cat /sdcard/cw_sms_ui.xml; rm -f /sdcard/cw_sms_ui.xml",
+                        Duration::from_secs(6),
                     )
                     .ok()
                     .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
@@ -2190,6 +2272,26 @@ mod tests {
         assert_eq!(
             parse_lockscreen_state("mDreamingLockscreen=true", "mWakefulness=Dozing"),
             (true, true)
+        );
+    }
+
+    #[test]
+    fn adb_command_timeout_kills_hung_subprocess() {
+        let cmd = Path::new("cmd.exe");
+        let start = Instant::now();
+        let res = run_adb_with_timeout(
+            cmd,
+            &["/C", "ping -n 6 127.0.0.1 >nul"],
+            Duration::from_millis(200),
+        );
+        assert!(res.is_err(), "expected timeout error");
+        assert!(
+            res.unwrap_err().contains("timed out"),
+            "error should mention timeout"
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "timed-out subprocess should be killed promptly"
         );
     }
 }
