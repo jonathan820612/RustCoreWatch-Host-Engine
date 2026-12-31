@@ -641,7 +641,7 @@ $wingetInst = Join-Path $wingetDir "CoreWatch.RustCoreWatch.installer.yaml"
 if ($UpdateWinGet -and $setupSha256 -and (Test-Path -LiteralPath $wingetInst)) {
     $wg = Get-Content -LiteralPath $wingetInst -Raw
     $wg = [regex]::Replace($wg, '(?m)^PackageVersion:\s*.*$', "PackageVersion: $AppVersion")
-    $wg = [regex]::Replace($wg, '(?m)^(\s*InstallerUrl:\s*).*$', "`${1}https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/v$AppVersion/RustCoreWatch-$AppVersion-Setup.exe")
+    $wg = [regex]::Replace($wg, '(?m)^(\s*InstallerUrl:\s*).*$', "`${1}https://github.com/jonathan820612/RustCoreWatch-Host-Engine/releases/download/v$AppVersion/RustCoreWatch-$AppVersion-Setup.exe")
     $wg = [regex]::Replace($wg, '(?m)^(\s*InstallerSha256:\s*).*$', "`${1}$setupSha256")
     [System.IO.File]::WriteAllText($wingetInst, $wg, [System.Text.UTF8Encoding]::new($false))
 }
@@ -650,6 +650,7 @@ foreach ($wgFile in @("CoreWatch.RustCoreWatch.yaml", "CoreWatch.RustCoreWatch.l
     if ($UpdateWinGet -and (Test-Path -LiteralPath $p)) {
         $raw = Get-Content -LiteralPath $p -Raw
         $raw = [regex]::Replace($raw, '(?m)^PackageVersion:\s*.*$', "PackageVersion: $AppVersion")
+        $raw = [regex]::Replace($raw, '(?m)^(\s*ReleaseNotesUrl:\s*).*$', "`${1}https://github.com/jonathan820612/RustCoreWatch-Host-Engine/releases/tag/v$AppVersion")
         [System.IO.File]::WriteAllText($p, $raw, [System.Text.UTF8Encoding]::new($false))
     }
 }
