@@ -113,10 +113,14 @@ pub fn unprotect_secret(stored: &str) -> Result<String, String> {
         )
     };
     if ok == 0 || output.pb_data.is_null() {
-        return Err(format!(
-            "Windows DPAPI decryption failed (OS error {}).",
-            unsafe { GetLastError() }
-        ));
+        let code = unsafe { GetLastError() };
+        if code == 0x8009_000B {
+            return Err(
+                "Windows DPAPI decryption failed (OS error 2148073483 — Windows key state changed after a password reset or account recovery; re-enter/re-pair credentials)."
+                    .into(),
+            );
+        }
+        return Err(format!("Windows DPAPI decryption failed (OS error {code})."));
     }
     let plaintext = unsafe {
         let slice = std::slice::from_raw_parts(output.pb_data, output.cb_data as usize);

@@ -76,7 +76,18 @@ fn envelope(bytes: &[u8]) -> Option<(usize, usize)> {
         .then_some((len, end))
 }
 
+const EMPTY_STUB_PREFIX: &[u8] = &[0x43, 0x42, 0x01, 0x00, 0x0a, 0x02, 0x01, 0x00, 0x2a, 0x2a];
+
+fn is_empty_cloudstore_stub(bytes: &[u8]) -> bool {
+    bytes.starts_with(EMPTY_STUB_PREFIX)
+        && bytes.len() <= 16
+        && bytes[EMPTY_STUB_PREFIX.len()..].iter().all(|&b| b == 0)
+}
+
 fn state(bytes: &[u8]) -> Option<bool> {
+    if is_empty_cloudstore_stub(bytes) {
+        return Some(false);
+    }
     let (len, end) = envelope(bytes)?;
     let content = bytes.get(len + 5..end)?;
     if content.starts_with(FLAG) {
@@ -134,6 +145,7 @@ fn bump(bytes: &mut Vec<u8>, len: usize) {
 }
 
 fn change_state(bytes: Option<Vec<u8>>, enabled: bool) -> Result<Option<Vec<u8>>, String> {
+    let bytes = bytes.filter(|b| !is_empty_cloudstore_stub(b));
     if let Some(mut bytes) = bytes {
         let old =
             state(&bytes).ok_or("Windows returned an unsupported Night Light state format.")?;
@@ -212,7 +224,9 @@ pub fn set_warmth(percent: u32) -> Result<(), String> {
         .map_err(|_| "Night Light controls are unavailable.")?;
     let kelvin = 6500 - 53 * percent;
     let (path, bytes) = read(SETTINGS).map_err(|e| e.to_string())?;
-    let mut data = bytes.unwrap_or_else(|| {
+    let mut data = bytes
+        .filter(|b| !is_empty_cloudstore_stub(b))
+        .unwrap_or_else(|| {
         let mut inner = HEADER.to_vec();
         inner.extend([0xca, 0x32, 0, 0xca, 0x3c, 0, 0, 0, 0, 0]);
         wrap(&inner, timestamp())
@@ -272,5 +286,17 @@ mod tests {
             Some(false)
         );
         assert!(change_state(Some(vec![1, 2, 3]), true).is_err());
+
+        let stub = vec![
+            0x43, 0x42, 0x01, 0x00, 0x0a, 0x02, 0x01, 0x00, 0x2a, 0x2a, 0x00, 0x00, 0x00,
+        ];
+        assert_eq!(state(&stub), Some(false));
+        assert_eq!(change_state(Some(stub.clone()), false).unwrap(), None);
+        let initialized = change_state(Some(stub), true).unwrap().unwrap();
+        assert_eq!(state(&initialized), Some(true));
+        assert_eq!(
+            state(&change_state(Some(initialized), false).unwrap().unwrap()),
+            Some(false)
+        );
     }
 }

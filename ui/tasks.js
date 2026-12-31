@@ -720,7 +720,7 @@ function createTasksView(invoke) {
         const stoppedAuto = isStoppedAuto(service);
         const row = element("tr", stoppedAuto ? "tasks-stopped-auto" : "");
         const state = element("td", "");
-        state.append(element("span", "diag-pill " + (service.state === "Running" ? "diag-ok" : stoppedAuto ? "diag-crit" : "diag-neutral"), service.state));
+        state.append(element("span", "diag-pill " + (service.state === "Running" ? "diag-ok" : service.state === "Stopped" ? "diag-crit" : "diag-warn"), service.state));
         const mode = element("select", "tab-sort-select");
         const startup = service.start_mode === "Auto" ? "automatic" : service.start_mode.toLowerCase();
         mode.replaceChildren(new Option(service.delayed_auto_start ? "Auto (Delayed)" : "Auto", "automatic"), new Option("Manual", "manual"), new Option("Disabled", "disabled"));
@@ -1071,6 +1071,191 @@ function createTasksView(invoke) {
         if (live) void reload(); else schedule();
     });
     document.addEventListener("visibilitychange", schedule);
+
+    // ---- File Locksmith Drawer (Roadmap Section 6) ----
+    const lockBox = byId("tasks-locksmith-box");
+    const lockPathInput = byId("tasks-locksmith-path");
+    const lockResults = byId("tasks-locksmith-results");
+    async function runLocksmithScan(targetPath) {
+        if (!lockResults) return;
+        const clean = String(targetPath || "").trim();
+        if (!clean) return;
+        lockResults.textContent = "Querying Windows Restart Manager…";
+        try {
+            const list = await invoke("power_tools_action", { action: { kind: "find_file_lockers", path: clean } });
+            if (!Array.isArray(list) || !list.length) {
+                lockResults.replaceChildren(element("div", "mod-card-sub", "No running processes are currently locking this file or folder."));
+                return;
+            }
+            const tbl = element("table", "tasks-table");
+            tbl.innerHTML = "<thead><tr><th>PID</th><th>Process</th><th>Service</th><th>Type</th><th>Path</th><th>Action</th></tr></thead>";
+            const tb = document.createElement("tbody");
+            for (const p of list) {
+                const tr = document.createElement("tr");
+                const actTd = document.createElement("td");
+                if (p.protected) {
+                    const pill = element("span", "diag-pill diag-warn", `Protected`);
+                    pill.title = p.protectedReason || "Protected process";
+                    actTd.append(pill);
+                } else {
+                    const endBtn = document.createElement("button");
+                    endBtn.type = "button";
+                    endBtn.className = "console-clear-btn btn-danger";
+                    endBtn.textContent = "⏹ End Process";
+                    endBtn.addEventListener("click", async () => {
+                        if (!p.token) return;
+                        if (!(await confirmDashboardAction(`End ${p.name} (PID ${p.pid})?`, `Terminate '${p.name}' to release its file lock?`, "End Process"))) return;
+                        try {
+                            await invoke("power_tools_action", { action: { kind: "end_locker_process", pid: p.pid, token: p.token } });
+                            window.showToast?.(`Ended ${p.name} (PID ${p.pid})`, "ok");
+                            void runLocksmithScan(clean);
+                        } catch (err) {
+                            window.showToast?.(String(err), "crit");
+                        }
+                    });
+                    actTd.append(endBtn);
+                }
+                tr.append(
+                    element("td", "mod-mono", String(p.pid)),
+                    element("td", "", p.name || "—"),
+                    element("td", "mod-mono mod-card-sub", p.serviceName || "—"),
+                    element("td", "mod-card-sub", p.appType || "—"),
+                    element("td", "mod-mono mod-card-sub", p.exePath || "—"),
+                    actTd
+                );
+                tb.append(tr);
+            }
+            tbl.append(tb);
+            lockResults.replaceChildren(tbl);
+        } catch (err) {
+            lockResults.textContent = String(err);
+        }
+    }
+    byId("tasks-locksmith-toggle")?.addEventListener("click", () => {
+        if (!lockBox) return;
+        lockBox.hidden = !lockBox.hidden;
+        if (!lockBox.hidden) lockPathInput?.focus();
+    });
+    byId("tasks-locksmith-close")?.addEventListener("click", () => { if (lockBox) lockBox.hidden = true; });
+    byId("tasks-locksmith-form")?.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        void runLocksmithScan(lockPathInput?.value || "");
+    });
+    window.cwOpenFileLocksmith = (filePath) => {
+        if (lockBox) lockBox.hidden = false;
+        if (lockPathInput) lockPathInput.value = filePath || "";
+        if (filePath) void runLocksmithScan(filePath);
+    };
+
+    // ---- Environment Variables (PATH) Editor Drawer (Roadmap Section 6) ----
+    const pathBox = byId("tasks-path-box");
+    let pathScope = "user";
+    let pathData = { user: [], machine: [], isAdmin: false };
+    let pathDraft = [];
+    async function loadPathEditor() {
+        try {
+            pathData = await invoke("power_tools_action", { action: { kind: "read_path_entries" } });
+            pathDraft = (pathData[pathScope] || []).map((e) => ({ ...e }));
+            renderPathEditor();
+        } catch (err) {
+            window.showToast?.(String(err), "crit");
+        }
+    }
+    function renderPathEditor() {
+        const kpi = byId("tasks-path-kpi");
+        const listEl = byId("tasks-path-list");
+        if (!listEl) return;
+        const missingCnt = pathDraft.filter((e) => !e.exists).length;
+        const dupCnt = pathDraft.filter((e) => e.isDuplicate).length;
+        if (kpi) {
+            const mk = (lbl, val, tone) => {
+                const c = element("span", `mod-kpi-chip${tone ? ` is-${tone}` : ""}`);
+                c.append(document.createTextNode(`${lbl}: `), element("strong", "", String(val)));
+                return c;
+            };
+            kpi.replaceChildren(
+                mk("Scope", pathScope === "machine" ? "System" : "User"),
+                mk("Entries", pathDraft.length),
+                mk("Missing", missingCnt, missingCnt ? "warn" : "ok"),
+                mk("Duplicates", dupCnt, dupCnt ? "warn" : "ok"),
+                mk("Admin", pathData.isAdmin ? "Yes" : "Read-Only (Machine)", pathData.isAdmin ? "ok" : "")
+            );
+        }
+        const tbl = element("table", "tasks-table");
+        tbl.innerHTML = "<thead><tr><th>Directory</th><th>Status</th><th style=\"width:110px;\">Order</th></tr></thead>";
+        const tb = document.createElement("tbody");
+        pathDraft.forEach((entry, idx) => {
+            const tr = document.createElement("tr");
+            const stTd = document.createElement("td");
+            if (!entry.exists) stTd.append(element("span", "diag-pill diag-warn", "Missing"));
+            else if (entry.isDuplicate) stTd.append(element("span", "diag-pill diag-crit", "Duplicate"));
+            else stTd.append(element("span", "diag-pill diag-ok", "OK"));
+            const ordTd = document.createElement("td");
+            const acts = element("div", "panel-actions");
+            const mkB = (lbl, fn, cls = "console-clear-btn") => {
+                const b = document.createElement("button");
+                b.type = "button"; b.className = cls; b.textContent = lbl; b.addEventListener("click", fn); return b;
+            };
+            acts.append(
+                mkB("↑", () => { if (idx > 0) { [pathDraft[idx - 1], pathDraft[idx]] = [pathDraft[idx], pathDraft[idx - 1]]; renderPathEditor(); } }),
+                mkB("↓", () => { if (idx < pathDraft.length - 1) { [pathDraft[idx + 1], pathDraft[idx]] = [pathDraft[idx], pathDraft[idx + 1]]; renderPathEditor(); } }),
+                mkB("✕", () => { pathDraft.splice(idx, 1); renderPathEditor(); }, "console-clear-btn btn-danger")
+            );
+            ordTd.append(acts);
+            tr.append(element("td", "mod-mono", entry.raw), stTd, ordTd);
+            tb.append(tr);
+        });
+        tbl.append(tb);
+        listEl.replaceChildren(tbl);
+    }
+    byId("tasks-path-toggle")?.addEventListener("click", () => {
+        if (!pathBox) return;
+        pathBox.hidden = !pathBox.hidden;
+        if (!pathBox.hidden) void loadPathEditor();
+    });
+    byId("tasks-path-close")?.addEventListener("click", () => { if (pathBox) pathBox.hidden = true; });
+    for (const btn of document.querySelectorAll("[data-path-scope]")) {
+        btn.addEventListener("click", () => {
+            pathScope = btn.dataset.pathScope;
+            for (const b of document.querySelectorAll("[data-path-scope]")) b.classList.toggle("active", b === btn);
+            pathDraft = (pathData[pathScope] || []).map((e) => ({ ...e }));
+            renderPathEditor();
+        });
+    }
+    byId("tasks-path-add-btn")?.addEventListener("click", () => {
+        const inp = byId("tasks-path-add-input");
+        const val = inp?.value?.trim();
+        if (!val) return;
+        pathDraft.push({ raw: val, expanded: val, exists: true, isDuplicate: false });
+        if (inp) inp.value = "";
+        renderPathEditor();
+    });
+    byId("tasks-path-dedup-btn")?.addEventListener("click", () => {
+        const seen = new Set();
+        pathDraft = pathDraft.filter((e) => {
+            const k = String(e.expanded || e.raw).trim().replace(/[\\/]+$/, "").toLowerCase();
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+        }).map((e) => ({ ...e, isDuplicate: false }));
+        renderPathEditor();
+    });
+    byId("tasks-path-prune-btn")?.addEventListener("click", () => {
+        pathDraft = pathDraft.filter((e) => e.exists);
+        renderPathEditor();
+    });
+    byId("tasks-path-save-btn")?.addEventListener("click", async () => {
+        if (!(await confirmDashboardAction(`Save ${pathScope === "machine" ? "System" : "User"} PATH?`, `Write ${pathDraft.length} directory entries to ${pathScope.toUpperCase()} PATH and broadcast WM_SETTINGCHANGE?`, "Save PATH"))) return;
+        try {
+            const res = await invoke("power_tools_action", {
+                action: { kind: "save_path_entries", scope: pathScope, entries: pathDraft.map((e) => e.raw) }
+            });
+            window.showToast?.(res?.message || "Saved PATH", "ok");
+            await loadPathEditor();
+        } catch (err) {
+            window.showToast?.(String(err), "crit");
+        }
+    });
 
     return {
         show(visible) {

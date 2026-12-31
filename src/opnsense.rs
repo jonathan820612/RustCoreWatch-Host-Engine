@@ -156,6 +156,8 @@ fn opn_request(
         .map_err(|e| format!("Invalid OPNsense JSON from {api_path}: {e}"))
 }
 
+const GRID_SEARCH_BODY: &[u8] = br#"{"current":1,"rowCount":-1,"sort":{},"searchPhrase":""}"#;
+
 fn extract_rows(val: &serde_json::Value) -> Vec<serde_json::Value> {
     if let Some(arr) = val.get("rows").and_then(|v| v.as_array()) {
         return arr.clone();
@@ -167,6 +169,60 @@ fn extract_rows(val: &serde_json::Value) -> Vec<serde_json::Value> {
         return arr.clone();
     }
     Vec::new()
+}
+
+fn opn_search_grid(
+    c: &ServerConnection,
+    api_path: &str,
+    timeout_ms: i32,
+    max_bytes: usize,
+) -> Result<Vec<serde_json::Value>, String> {
+    let post_res = opn_request(
+        c,
+        "POST",
+        api_path,
+        Some(GRID_SEARCH_BODY),
+        timeout_ms,
+        max_bytes,
+    );
+    if let Ok(ref v) = post_res {
+        let rows = extract_rows(v);
+        if !rows.is_empty() {
+            return Ok(rows);
+        }
+    }
+    match opn_request(c, "GET", api_path, None, timeout_ms, max_bytes) {
+        Ok(v) => Ok(extract_rows(&v)),
+        Err(_) => match post_res {
+            Ok(_) => Ok(Vec::new()),
+            Err(e) => Err(e),
+        },
+    }
+}
+
+fn fetch_dhcp_leases(c: &ServerConnection) -> Result<Vec<serde_json::Value>, String> {
+    let mut any_ok = false;
+    let mut last_err = None;
+    for path in [
+        "/dnsmasq/leases/search",
+        "/kea/leases4/search",
+        "/dhcpv4/leases/searchLease",
+    ] {
+        match opn_search_grid(c, path, 4000, 512 * 1024) {
+            Ok(rows) => {
+                any_ok = true;
+                if !rows.is_empty() {
+                    return Ok(rows);
+                }
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    if any_ok {
+        Ok(Vec::new())
+    } else {
+        Err(last_err.unwrap_or_else(|| "No OPNsense DHCP lease endpoint responded.".into()))
+    }
 }
 
 pub fn probe_summary(
@@ -215,22 +271,8 @@ pub fn execute(c: &ServerConnection, action: OpnSenseAction) -> Result<OpnSenseR
                 });
                 let h_wol = s
                     .spawn(|| opn_request(c, "GET", "/wol/wol/searchHost", None, 4000, 256 * 1024));
-                let h_svc = s.spawn(|| {
-                    opn_request(c, "GET", "/core/service/search", None, 4000, 256 * 1024)
-                });
-                let h_dhcp = s.spawn(|| {
-                    opn_request(
-                        c,
-                        "GET",
-                        "/dhcpv4/leases/searchLease",
-                        None,
-                        4000,
-                        512 * 1024,
-                    )
-                    .or_else(|_| {
-                        opn_request(c, "GET", "/kea/leases4/search", None, 4000, 512 * 1024)
-                    })
-                });
+                let h_svc = s.spawn(|| opn_search_grid(c, "/core/service/search", 4000, 256 * 1024));
+                let h_dhcp = s.spawn(|| fetch_dhcp_leases(c));
                 (
                     h_fw.join().unwrap_or_else(|_| Err("Thread failed".into())),
                     h_gw.join().unwrap_or_else(|_| Err("Thread failed".into())),
@@ -265,8 +307,10 @@ pub fn execute(c: &ServerConnection, action: OpnSenseAction) -> Result<OpnSenseR
                 .unwrap_or_default();
             let wg_rows = wg_res.as_ref().ok().map(extract_rows).unwrap_or_default();
             let wol_hosts = wol_res.as_ref().ok().map(extract_rows).unwrap_or_default();
-            let services = svc_res.as_ref().ok().map(extract_rows).unwrap_or_default();
-            let leases = dhcp_res.as_ref().ok().map(extract_rows).unwrap_or_default();
+            let services_error = svc_res.as_ref().err().cloned();
+            let leases_error = dhcp_res.as_ref().err().cloned();
+            let services = svc_res.unwrap_or_default();
+            let leases = dhcp_res.unwrap_or_default();
 
             let version = fw
                 .get("product_version")
@@ -301,7 +345,9 @@ pub fn execute(c: &ServerConnection, action: OpnSenseAction) -> Result<OpnSenseR
                     "wireguard": wg_rows,
                     "wolHosts": wol_hosts,
                     "services": services,
+                    "servicesError": services_error,
                     "leases": leases,
+                    "leasesError": leases_error,
                 }),
             })
         }
@@ -413,5 +459,18 @@ mod tests {
                 .iter()
                 .any(|(k, v)| *k == "Content-Type" && *v == "application/json")
         );
+    }
+
+    #[test]
+    fn extracts_rows_from_opnsense_grid_payloads() {
+        let from_rows = serde_json::json!({ "total": 1, "rows": [{ "id": "unbound" }] });
+        let from_items = serde_json::json!({ "items": [{ "name": "WAN_DHCP" }] });
+        let from_arr = serde_json::json!([{ "id": "dnsmasq" }]);
+        let empty = serde_json::json!({ "status": "ok" });
+
+        assert_eq!(extract_rows(&from_rows).len(), 1);
+        assert_eq!(extract_rows(&from_items).len(), 1);
+        assert_eq!(extract_rows(&from_arr).len(), 1);
+        assert!(extract_rows(&empty).is_empty());
     }
 }

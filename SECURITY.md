@@ -4,14 +4,14 @@
 
 | Edition / Branch | Status | Security & Anti-Cheat Updates |
 | --- | --- | --- |
-| **RustCoreWatch `v2.4.x` (`v3.0-dev` / `main`)** | Active Flagship | Full security patches, Defender audits, and Anti-Cheat Guardrails |
+| **RustCoreWatch `v2.4.x` (`dev-beta` / `main`)** | Active Flagship | Full security patches, Defender audits, and Anti-Cheat Guardrails |
 | **Legacy PowerShell (`v0.9.3` / `legacy-powershell/`)** | End-of-Life | Archived — no new features or security updates |
 
 ---
 
 ## Report a Vulnerability
 
-Use [GitHub's private vulnerability reporting form](https://github.com/jonathan820612/CoreWatch-Host-Engine/security/advisories/new). Include the RustCoreWatch version, Windows version, affected feature, expected impact, and steps to reproduce privately. Redact credentials, tokens, and personal data from logs and screenshots.
+Use [GitHub's private vulnerability reporting form](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/security/advisories/new). Include the RustCoreWatch version, Windows version, affected feature, expected impact, and steps to reproduce privately. Redact credentials, tokens, and personal data from logs and screenshots.
 
 - **Anti-Cheat False Positives / Compatibility Issues:** If any anti-cheat blocks, warns, or flags RustCoreWatch, please open an issue or private advisory with the exact game title, anti-cheat name/error code, and RustCoreWatch version (`SHA-256` from the release).
 
@@ -19,10 +19,10 @@ Use [GitHub's private vulnerability reporting form](https://github.com/jonathan8
 
 ## Verify a Download
 
-- Compare your downloaded `RustCoreWatch-*-Setup.exe` or `RustCoreWatch-*-Portable.zip` against the `RustCoreWatch-*-SHA256SUMS.txt` file attached to each [GitHub Release](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases). See **[Building, Signing & Verification](docs/wiki/Building-and-Verification.md)** for PowerShell `Get-FileHash` verification commands.
-- Release binaries are compiled directly from public source on GitHub Actions (`windows-latest`) via [Build & Publish Release](https://github.com/jonathan820612/CoreWatch-Host-Engine/actions/workflows/release.yml) and checked on every commit by [Windows checks](https://github.com/jonathan820612/CoreWatch-Host-Engine/actions/workflows/windows.yml).
-- **Beta Signing Notice:** Current `v2.4.0-beta.*` pre-releases are unsigned; Windows SmartScreen may show a publisher warning until Authenticode signing (e.g., via SignPath.io) is enabled. Always verify the SHA-256 checksum against the GitHub Release before running.
-- For published security fixes, see [GitHub Security Advisories](https://github.com/jonathan820612/CoreWatch-Host-Engine/security/advisories).
+- Compare your downloaded `RustCoreWatch-*-Setup.exe` or `RustCoreWatch-*-Portable.zip` against the `RustCoreWatch-*-SHA256SUMS.txt` file attached to each [GitHub Release](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/releases). See **[Building, Signing & Verification](docs/wiki/Building-and-Verification.md)** for PowerShell `Get-FileHash` verification commands.
+- Release binaries are compiled directly from public source on GitHub Actions (`windows-latest`) via [Build & Publish Release](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/actions/workflows/release.yml) and checked on every commit by [Windows checks](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/actions/workflows/windows.yml).
+- **Code Signing Notice:** Current `v2.4.x` releases are unsigned; Windows SmartScreen may show a publisher warning until Authenticode signing (e.g., via SignPath.io) is enabled. Always verify the SHA-256 checksum against the GitHub Release before running.
+- For published security fixes, see [GitHub Security Advisories](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/security/advisories).
 
 ---
 
@@ -65,7 +65,7 @@ Full details live in **[Anti-Cheat Safety & Guardrails](docs/wiki/Anti-Cheat-Saf
 
 ## Release Security Review
 
-- The [RustSec workflow](https://github.com/jonathan820612/CoreWatch-Host-Engine/actions/workflows/rustsec.yml) checks `Cargo.lock` on pull requests, pushes to `main`, weekly (`cron`), and on published releases (`RustSec-audit.md`). The automated check applies no exceptions; any decision to ship with an advisory must be documented in release notes with the advisory ID, rationale, and review date.
+- The [RustSec workflow](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/actions/workflows/rustsec.yml) checks `Cargo.lock` on pull requests, pushes to `main`, weekly (`cron`), and on published releases (`RustSec-audit.md`). The automated check applies no exceptions; any decision to ship with an advisory must be documented in release notes with the advisory ID, rationale, and review date.
 - Prioritize Tauri command permissions, elevated helpers/drivers (`PawnIO` / `ViGEmBus`), updater/installer paths, and plugin execution during code review. Test standard-user and elevated setup, upgrades, and uninstall in a clean Windows VM.
 - Authenticode-sign and timestamp the installer and first-party executables once code signing is provisioned (e.g., SignPath.io), publish `SHA256SUMS.txt` for all final assets, and link malware/Defender scan results by exact artifact hash.
 - When releases are built in GitHub Actions, publish an [artifact attestation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) and SPDX software bill of materials where applicable.

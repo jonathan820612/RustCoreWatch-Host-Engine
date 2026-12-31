@@ -16,3 +16,192 @@
     gap: 6px;
     margin-top: 6px;
 }
+#viewPhoneLinkPanel .mod-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+#viewPhoneLinkPanel #pl-devices-grid {
+    flex: 0 0 auto;
+}
+#viewPhoneLinkPanel #pl-hub-card:not([hidden]) {
+    flex: 1 1 auto;
+    min-height: 360px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    resize: none;
+    margin-top: 0 !important;
+}
+#pl-pane-sms:not([hidden]),
+#pl-pane-notifs:not([hidden]),
+#pl-pane-clip:not([hidden]) {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+#pl-notifs-list {
+    flex: 1 1 auto;
+    min-height: 160px;
+    overflow-y: auto;
+    align-content: start;
+}
+.pl-sms-layout {
+    display: grid;
+    grid-template-columns: minmax(220px, 280px) 1fr;
+    gap: 10px;
+    flex: 1 1 auto;
+    min-height: 360px;
+}
+@media (max-width: 760px) {
+    .pl-sms-layout {
+        grid-template-columns: 1fr;
+    }
+}
+.pl-sms-sidebar,
+.pl-sms-main {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: 4px;
+    border: 1px solid var(--cw-border);
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    box-sizing: border-box;
+}
+.pl-sms-side-head,
+.pl-sms-thread-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--cw-border);
+    flex: 0 0 auto;
+}
+.pl-sms-conv-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow-y: auto;
+    min-height: 64px;
+}
+#pl-sms-convs {
+    flex: 1.4 1 0;
+    min-height: 140px;
+    max-height: none;
+}
+#pl-sms-contacts {
+    flex: 1 1 0;
+    min-height: 110px;
+    max-height: none;
+}
+.pl-sms-conv-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--cw-border);
+    background: rgba(var(--cw-bg-surface-rgb), 0.72);
+    text-align: left;
+    cursor: pointer;
+    color: var(--cw-text-primary);
+    min-width: 0;
+}
+.pl-sms-conv-item:hover {
+    border-color: var(--cw-accent-soft);
+    background: var(--cw-bg-control);
+}
+.pl-sms-conv-item.is-active {
+    border-color: var(--cw-accent-light);
+    background: rgba(var(--cw-accent-rgb), 0.16);
+}
+.pl-sms-conv-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+.pl-sms-conv-preview {
+    font-size: calc(9.5px * var(--cw-font-scale, 1));
+    color: var(--cw-text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.pl-contact-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+.pl-contact-form {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 5px;
+    align-items: center;
+}
+@media (max-width: 980px) {
+    .pl-contact-form {
+        grid-template-columns: 1fr;
+    }
+}
+.pl-sms-thread {
+    flex: 1 1 0;
+    min-height: 180px;
+    max-height: none;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 4px 2px;
+}
+.pl-bubble {
+    max-width: 82%;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--cw-border);
+    font-size: calc(11px * var(--cw-font-scale, 1));
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.pl-bubble.is-inbox {
+    align-self: flex-start;
+    background: rgba(var(--cw-bg-surface-rgb), 0.85);
+}
+.pl-bubble.is-sent {
+    align-self: flex-end;
+    background: rgba(var(--cw-accent-rgb), 0.2);
+    border-color: var(--cw-accent-light);
+}
+.pl-bubble-meta {
+    margin-top: 3px;
+    font-size: calc(9px * var(--cw-font-scale, 1));
+    color: var(--cw-text-muted);
+}
+.pl-sms-composer {
+    display: grid;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--cw-border);
+}
+.pl-sms-field {
+    display: grid;
+    gap: 3px;
+    font-size: calc(10px * var(--cw-font-scale, 1));
+    color: var(--cw-text-secondary);
+}
+.pl-sms-send-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+}

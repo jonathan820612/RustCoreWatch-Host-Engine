@@ -93,12 +93,16 @@ function createCreatorStudio(invoke, helpers = {}) {
 
     function setSubtab(tab) {
         currentSubtab = tab;
-        for (const name of ["readiness", "audio", "broadcast", "media"]) {
+        for (const name of ["readiness", "audio", "camera", "broadcast", "media"]) {
             const el = byId(`cs-pane-${name}`);
             if (el) el.hidden = name !== tab;
         }
         for (const b of document.querySelectorAll("#cs-subtabs [data-cs-tab]")) {
             b.classList.toggle("active", b.dataset.csTab === tab);
+        }
+        if (tab !== "camera") stopCameraPreview();
+        if (tab === "camera") {
+            void refreshCameras(false);
         }
         if (tab === "audio") {
             void refreshAudio(false);
@@ -399,7 +403,7 @@ function createCreatorStudio(invoke, helpers = {}) {
         const body = byId("cs-obs-live-body");
         if (!resp?.data?.connected) {
             obsStatus = null;
-            if (badge) { badge.textContent = "OBS Disconnected"; badge.className = "diag-pill diag-neutral"; }
+            if (badge) { badge.textContent = "OBS Disconnected"; badge.className = "diag-pill diag-crit"; }
             if (body) body.hidden = true;
             return;
         }
@@ -642,7 +646,7 @@ function createCreatorStudio(invoke, helpers = {}) {
             const head = element("div", "mod-card-head");
             head.append(
                 element("strong", "", `${l.kind === "wled" ? "🌈" : "💡"} ${l.name}`),
-                pill(l.on ? `ON · ${l.brightness}%` : "OFF", l.on ? "ok" : "neutral")
+                pill(l.on ? `ON · ${l.brightness}%` : "OFF", l.on ? "ok" : "crit")
             );
             const sub = element("div", "mod-card-sub mod-mono", `${l.kind.toUpperCase()} · ${l.host}:${l.port}`);
             sub.dataset.sensitive = "true";
@@ -993,6 +997,319 @@ function createCreatorStudio(invoke, helpers = {}) {
         }
     }
 
+    // ---- Native UVC Camera Control ----
+    let camState = null;
+    let selectedCamId = "";
+    let camStream = null;
+    const camDebounceTimers = new Map();
+
+    function stopCameraPreview() {
+        if (camStream) {
+            for (const track of camStream.getTracks()) track.stop();
+            camStream = null;
+        }
+        const video = byId("cs-cam-video");
+        if (video) video.srcObject = null;
+        const empty = byId("cs-cam-stage-empty");
+        if (empty) empty.hidden = false;
+        const btn = byId("cs-cam-preview-btn");
+        if (btn) btn.textContent = "▶ Start Preview";
+        const badge = byId("cs-cam-preview-badge");
+        if (badge) {
+            badge.textContent = "PREVIEW OFF";
+            badge.className = "diag-pill diag-crit";
+        }
+    }
+
+    async function callCamera(action, btn = null, silent = false) {
+        if (btn) btn.disabled = true;
+        try {
+            const resp = await invoke("camera_control_action", { action });
+            if (resp?.data) {
+                camState = resp.data;
+                if (!selectedCamId && camState.cameras.length) {
+                    selectedCamId = camState.cameras[0].id;
+                } else if (selectedCamId && !camState.cameras.some((c) => c.id === selectedCamId)) {
+                    selectedCamId = camState.cameras[0]?.id || "";
+                }
+                renderCameraUi();
+            }
+            if (!silent && resp?.message) show("cs-status", resp.message);
+            return resp;
+        } catch (err) {
+            const msg = String(err);
+            if (!silent) {
+                show("cs-status", msg);
+                notify(msg, "crit");
+            }
+            return null;
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    const camLockedProps = new Map();
+    function clearCameraLocks(cameraId) {
+        const prefix = `${cameraId}:`;
+        for (const k of [...camLockedProps.keys()]) {
+            if (k.startsWith(prefix)) camLockedProps.delete(k);
+        }
+    }
+
+    async function refreshCameras(silent = false) {
+        if (selectedCamId) clearCameraLocks(selectedCamId);
+        else camLockedProps.clear();
+        await callCamera({ kind: "scan" }, byId("cs-cam-refresh"), silent);
+    }
+
+    function sendCameraProp(cameraId, propKey, value, auto, immediate = false) {
+        const key = `${cameraId}:${propKey}`;
+        if (camDebounceTimers.has(key)) {
+            clearTimeout(camDebounceTimers.get(key));
+            camDebounceTimers.delete(key);
+        }
+        const exec = () => {
+            void invoke("camera_control_action", {
+                action: { kind: "set_property", camera_id: cameraId, prop_key: propKey, value, auto }
+            }).then((resp) => {
+                if (resp?.ok === false && resp?.rejectedProp) {
+                    camLockedProps.set(`${cameraId}:${resp.rejectedProp}`, resp.lockReason || resp.message);
+                    if (resp.data) camState = resp.data;
+                    renderCameraUi();
+                    notify(resp.message, "warn");
+                    return;
+                }
+                if (resp?.ok && propKey === "zoom") {
+                    camLockedProps.delete(`${cameraId}:pan`);
+                    camLockedProps.delete(`${cameraId}:tilt`);
+                    if (resp.data) {
+                        camState = resp.data;
+                        renderCameraUi();
+                    }
+                }
+                if (resp?.message && immediate) show("cs-status", resp.message);
+            }).catch((err) => notify(String(err), "crit"));
+        };
+        if (immediate) exec();
+        else camDebounceTimers.set(key, setTimeout(() => { camDebounceTimers.delete(key); exec(); }, 45));
+    }
+
+    function renderCameraPropList(hostId, cam, props, emptyText) {
+        const host = byId(hostId);
+        if (!host) return;
+        host.replaceChildren();
+        if (!cam) {
+            host.append(element("div", "mod-card-sub", "No webcam detected."));
+            return;
+        }
+        if (!props.length) {
+            host.append(element("div", "mod-card-sub", emptyText));
+            return;
+        }
+        for (const p of props) {
+            const lockKey = `${cam.id}:${p.key}`;
+            const runtimeLock = camLockedProps.get(lockKey);
+            const isStatic = p.writable === false || Boolean(runtimeLock);
+            const lockTip = runtimeLock || p.lockReason || "Read-only / not adjustable on this camera";
+
+            const row = element("div", "cs-cam-control-row" + (isStatic ? " is-static" : ""));
+            if (isStatic) row.title = lockTip;
+            const head = element("div", "cs-cam-control-head");
+            head.append(element("strong", "", p.label));
+            const rightMeta = element("div", "");
+            rightMeta.style.display = "inline-flex";
+            rightMeta.style.alignItems = "center";
+            rightMeta.style.gap = "6px";
+            if (isStatic) {
+                const lockPill = element("span", "diag-pill diag-neutral", "🔒 Static");
+                lockPill.title = lockTip;
+                rightMeta.append(lockPill);
+            }
+            const valEl = element("span", "cs-cam-control-val", p.auto ? "Auto" : `${p.value}${p.unit}`);
+            rightMeta.append(valEl);
+            head.append(rightMeta);
+
+            const inputs = element("div", "cs-cam-control-inputs");
+            const slider = document.createElement("input");
+            slider.type = "range";
+            slider.className = "cs-cam-slider";
+            slider.min = String(p.min);
+            slider.max = String(p.max);
+            slider.step = String(Math.max(1, p.step));
+            slider.value = String(p.value);
+            slider.disabled = isStatic || p.auto || !p.supportsManual;
+            slider.setAttribute("aria-label", p.label);
+
+            let autoChk = null;
+            slider.addEventListener("input", () => {
+                const v = Number(slider.value);
+                p.value = v;
+                valEl.textContent = `${v}${p.unit}`;
+                sendCameraProp(cam.id, p.key, v, false, false);
+            });
+            slider.addEventListener("change", () => {
+                const v = Number(slider.value);
+                p.value = v;
+                sendCameraProp(cam.id, p.key, v, false, true);
+            });
+            inputs.append(slider);
+
+            if (p.supportsAuto) {
+                const lbl = document.createElement("label");
+                lbl.className = "settings-check";
+                lbl.style.flexShrink = "0";
+                autoChk = document.createElement("input");
+                autoChk.type = "checkbox";
+                autoChk.checked = Boolean(p.auto);
+                autoChk.disabled = isStatic;
+                autoChk.addEventListener("change", () => {
+                    p.auto = autoChk.checked;
+                    slider.disabled = isStatic || p.auto || !p.supportsManual;
+                    valEl.textContent = p.auto ? "Auto" : `${slider.value}${p.unit}`;
+                    sendCameraProp(cam.id, p.key, Number(slider.value), p.auto, true);
+                });
+                lbl.append(autoChk, document.createTextNode(" Auto"));
+                inputs.append(lbl);
+            }
+
+            row.append(head, inputs);
+            host.append(row);
+        }
+    }
+
+    function renderCameraUi() {
+        const sel = byId("cs-cam-select");
+        const cams = camState?.cameras || [];
+        if (sel) {
+            sel.replaceChildren();
+            if (!cams.length) {
+                sel.append(new Option("No UVC cameras detected", ""));
+                sel.disabled = true;
+            } else {
+                sel.disabled = false;
+                for (const c of cams) {
+                    const opt = new Option(c.name, c.id);
+                    if (c.id === selectedCamId) opt.selected = true;
+                    sel.append(opt);
+                }
+            }
+        }
+        const resetBtn = byId("cs-cam-reset");
+        if (resetBtn) resetBtn.disabled = !cams.length;
+        const activeCam = cams.find((c) => c.id === selectedCamId) || cams[0] || null;
+        renderCameraPropList(
+            "cs-cam-picture-controls",
+            activeCam,
+            activeCam ? activeCam.controls.filter((c) => c.group === "picture") : [],
+            "This camera does not expose adjustable picture controls."
+        );
+        renderCameraPropList(
+            "cs-cam-lens-controls",
+            activeCam,
+            activeCam ? activeCam.controls.filter((c) => c.group === "lens") : [],
+            "This camera does not expose adjustable exposure, focus, or PTZ controls."
+        );
+
+        const presetsHost = byId("cs-cam-presets-list");
+        if (presetsHost) {
+            const presets = camState?.presets || [];
+            const onAirId = camState?.onAirPresetId || null;
+            presetsHost.replaceChildren();
+            if (!presets.length) {
+                presetsHost.append(element("div", "mod-card-sub", "No saved camera presets yet. Tune sliders above and click Save Current."));
+            } else {
+                for (const pr of presets) {
+                    const row = element("div", "cs-cam-preset-row");
+                    const meta = element("div", "");
+                    meta.append(
+                        element("strong", "", pr.name),
+                        element("div", "mod-card-sub", `${pr.cameraName} · ${Object.keys(pr.values || {}).length} control(s)`)
+                    );
+                    const acts = element("div", "panel-actions");
+                    acts.append(mkBtn("▶ Apply", "console-clear-btn btn-accent-action", async (b) => {
+                        const r = await callCamera({ kind: "apply_preset", preset_id: pr.id, camera_id: activeCam?.id || pr.cameraId }, b);
+                        if (r?.ok) notify(r.message, "ok");
+                    }));
+                    const isOnAir = pr.id === onAirId;
+                    const onAirBtn = mkBtn(isOnAir ? "On-Air: ON" : "On-Air: OFF", isOnAir ? "diag-pill diag-ok appmgr-pill-btn" : "diag-pill diag-crit appmgr-pill-btn", async (b) => {
+                        const r = await callCamera({ kind: "set_on_air_preset", preset_id: isOnAir ? null : pr.id }, b);
+                        if (r?.ok) notify(r.message, isOnAir ? "info" : "ok");
+                    }, "Automatically apply this camera preset when starting On-Air Mode");
+                    acts.append(onAirBtn);
+                    acts.append(mkBtn("🗑️", "console-clear-btn btn-danger", async (b) => {
+                        const r = await callCamera({ kind: "delete_preset", preset_id: pr.id }, b);
+                        if (r?.ok) notify(r.message, "info");
+                    }, "Delete preset"));
+                    row.append(meta, acts);
+                    presetsHost.append(row);
+                }
+            }
+        }
+    }
+
+    async function toggleCameraPreview() {
+        if (camStream) {
+            stopCameraPreview();
+            notify("Camera preview stopped — device released.", "info");
+            return;
+        }
+        if (!navigator.mediaDevices?.getUserMedia) {
+            notify("Camera preview is unavailable in this WebView2 environment.", "warn");
+            return;
+        }
+        const activeCam = camState?.cameras?.find((c) => c.id === selectedCamId);
+        try {
+            let constraints = { video: true, audio: false };
+            const md = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+            const targetName = (activeCam?.name || "").toLowerCase();
+            if (targetName) {
+                const match = md.find((d) => d.kind === "videoinput" && d.label.toLowerCase().includes(targetName));
+                if (match?.deviceId) constraints = { video: { deviceId: { exact: match.deviceId } }, audio: false };
+            }
+            camStream = await navigator.mediaDevices.getUserMedia(constraints);
+            const video = byId("cs-cam-video");
+            if (video) video.srcObject = camStream;
+            const empty = byId("cs-cam-stage-empty");
+            if (empty) empty.hidden = true;
+            const btn = byId("cs-cam-preview-btn");
+            if (btn) btn.textContent = "⏹ Stop Preview";
+            const badge = byId("cs-cam-preview-badge");
+            if (badge) {
+                badge.textContent = "PREVIEW ON";
+                badge.className = "diag-pill diag-ok";
+            }
+            notify(`Camera preview started${activeCam ? `: ${activeCam.name}` : ""}.`, "ok");
+        } catch (err) {
+            stopCameraPreview();
+            notify(`Could not open preview (camera may be in use by OBS/Discord): ${String(err)}`, "warn");
+        }
+    }
+
+    byId("cs-cam-select")?.addEventListener("change", (ev) => {
+        selectedCamId = ev.target.value || "";
+        stopCameraPreview();
+        renderCameraUi();
+    });
+    byId("cs-cam-refresh")?.addEventListener("click", () => void refreshCameras(false));
+    byId("cs-cam-reset")?.addEventListener("click", async (ev) => {
+        if (!selectedCamId) return;
+        clearCameraLocks(selectedCamId);
+        const r = await callCamera({ kind: "reset_defaults", camera_id: selectedCamId }, ev.currentTarget);
+        if (r?.ok) notify(r.message, "ok");
+    });
+    byId("cs-cam-preview-btn")?.addEventListener("click", () => void toggleCameraPreview());
+    byId("cs-cam-preset-form")?.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const inp = byId("cs-cam-preset-name");
+        const name = inp?.value?.trim() || "";
+        if (!name || !selectedCamId) return;
+        const r = await callCamera({ kind: "save_preset", name, camera_id: selectedCamId }, ev.currentTarget.querySelector('button[type="submit"]'));
+        if (r?.ok) {
+            notify(r.message, "ok");
+            if (inp) inp.value = "";
+        }
+    });
+
     return {
         async show() {
             if (!config) await hydrateConfig();
@@ -1000,6 +1317,7 @@ function createCreatorStudio(invoke, helpers = {}) {
         },
         leave() {
             stopTimers();
+            stopCameraPreview();
         }
     };
 }

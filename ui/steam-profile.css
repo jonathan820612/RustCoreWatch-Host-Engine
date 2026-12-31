@@ -138,3 +138,19 @@
     font-weight: 600;
     color: var(--cw-text-primary);
 }
+#viewSteamProfilePanel .mod-scroll > .mod-card {
+    flex: 0 0 auto;
+    overflow: visible;
+    resize: none;
+}
+#viewSteamProfilePanel .mod-scroll > .mod-card:last-child {
+    flex: 1 1 auto;
+    min-height: 260px;
+    display: flex;
+    flex-direction: column;
+}
+#viewSteamProfilePanel .mod-scroll > .mod-card:last-child .mod-table-wrap {
+    flex: 1 1 auto;
+    min-height: 180px;
+    overflow: auto;
+}

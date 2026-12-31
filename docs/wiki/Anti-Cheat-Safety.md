@@ -11,7 +11,7 @@ RustCoreWatch **never** injects DLLs, hooks game rendering pipelines, or reads/w
 | Technique | Used by Overlays/Tweakers | RustCoreWatch Approach |
 | --- | --- | --- |
 | **In-Game Overlay / FPS** | `Present()` / DXGI DLL injection | **Zero-injection ETW** (`Microsoft-Windows-DXGI`) + DWM fallback in a separate always-on-top Win32 window |
-| **Game Memory & Handles** | `ReadProcessMemory`, `WriteProcessMemory`, `CreateRemoteThread`, `SeDebugPrivilege` | **Never used.** Verified at build time by [`Test-AntiCheatAudit.ps1`](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/build/Test-AntiCheatAudit.ps1) |
+| **Game Memory & Handles** | `ReadProcessMemory`, `WriteProcessMemory`, `CreateRemoteThread`, `SeDebugPrivilege` | **Never used.** Verified at build time by [`Test-AntiCheatAudit.ps1`](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/blob/main/build/Test-AntiCheatAudit.ps1) |
 | **Input & Macro Hooks** | `SetWindowsHookEx`, `SendInput` | **Never used.** Gamepad & HID Lab reads standard Win32 Raw Input / XInput passively |
 | **Hardware Sensors** | Legacy `WinRing0` (blocked by Vanguard/EAC/Defender) | Signed **[PawnIO](https://pawnio.eu/)** kernel driver (`AMDFamily17.bin` / `IntelMSR.bin` / `LpcIO.bin`) |
 

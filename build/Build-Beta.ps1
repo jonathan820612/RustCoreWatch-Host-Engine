@@ -40,6 +40,40 @@ param(
 $ErrorActionPreference = "Stop"
 $BuildStartedAt = Get-Date
 
+# Auto-locate Windows SDK rc.exe so tauri-winres never fails in plain PowerShell sessions.
+if (-not $env:RC) {
+    $kitsRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
+    if (Test-Path -LiteralPath $kitsRoot) {
+        $rcExe = Get-ChildItem -Path $kitsRoot -Recurse -Filter "rc.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*\x64\*" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+        if ($rcExe) {
+            $env:RC = $rcExe
+            $env:PATH = "$(Split-Path -Parent $rcExe);$env:PATH"
+        }
+    }
+}
+
+$StepPercents = @(0, 3, 18, 42, 72, 82, 86, 95, 100)
+function Format-Elapsed {
+    param([double]$Seconds)
+    $ts = [TimeSpan]::FromSeconds([Math]::Max(0, [int][Math]::Round($Seconds)))
+    return ("{0:D2}:{1:D2}" -f [int][Math]::Floor($ts.TotalMinutes), $ts.Seconds)
+}
+function Show-BuildStepProgress {
+    param([int]$Step, [string]$Message)
+    $pct = $StepPercents[[Math]::Min($Step - 1, $StepPercents.Count - 1)]
+    $elapsed = ((Get-Date) - $BuildStartedAt).TotalSeconds
+    $etaStr = if ($pct -gt 0) {
+        "~$(Format-Elapsed (($elapsed * (100 - $pct)) / $pct)) left"
+    } else {
+        "calculating..."
+    }
+    Write-Progress -Activity "RustCoreWatch Beta Build" -Status "[$Step/8] $Message ($pct% | Elapsed $(Format-Elapsed $elapsed) | Est. $etaStr)" -PercentComplete $pct
+    Write-Host ("[{0}/8 | {1,2}% | Elapsed {2} | Est. {3}] {4}" -f $Step, $pct, (Format-Elapsed $elapsed), $etaStr, $Message) -ForegroundColor Gray
+}
+
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $BuildDir    = $PSScriptRoot
 $DistRoot    = Join-Path $ProjectRoot "dist"
@@ -328,7 +362,7 @@ function Invoke-SmokeTest {
     }
 }
 
-Write-Host "[1/8] Rendering high-DPI Dark & Light installer artwork..." -ForegroundColor Gray
+Show-BuildStepProgress -Step 1 -Message "Rendering high-DPI Dark & Light installer artwork..."
 New-WizardSideBanner -OutPath (Join-Path $BuildDir "wizard-side-dark.png")    -IconPath $SourcePng -VersionText $AppVersion -DarkMode $true
 New-WizardSideBanner -OutPath (Join-Path $BuildDir "wizard-side-light.png")   -IconPath $SourcePng -VersionText $AppVersion -DarkMode $false
 New-WizardSmallIcon  -OutPath (Join-Path $BuildDir "wizard-header-dark.png")  -IconPath $SourcePng -DarkMode $true
@@ -337,7 +371,7 @@ New-WizardSmallIcon  -OutPath (Join-Path $BuildDir "wizard-header-light.png") -I
 # 3. Static & Security Audits, Clippy, Unit Tests, Release Build & Smoke Tests
 Push-Location $ProjectRoot
 try {
-    Write-Host "[2/8] Running Anti-Cheat, formatting, JS, and RustSec audits..." -ForegroundColor Gray
+    Show-BuildStepProgress -Step 2 -Message "Running Anti-Cheat, formatting, JS, and RustSec audits..."
 
     # Anti-Cheat Static Audit (always runs — zero-injection & Safe Mode verification)
     & (Join-Path $BuildDir "Test-AntiCheatAudit.ps1") -ProjectRoot $ProjectRoot
@@ -351,11 +385,13 @@ try {
             Write-Host "  [OK] rustfmt check clean." -ForegroundColor Green
         }
 
-        if (Get-Command node -ErrorAction SilentlyContinue) {
+        $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+        $nodeExe = if ($nodeCmd) { $nodeCmd.Source } elseif (Test-Path -LiteralPath "C:\Program Files\nodejs\node.exe") { "C:\Program Files\nodejs\node.exe" } else { $null }
+        if ($nodeExe) {
             $jsFiles = @(Get-ChildItem -LiteralPath (Join-Path $ProjectRoot "ui") -Filter "*.js" -File)
             Write-Host ("  -> Checking syntax of {0} bundled UI JavaScript file(s)..." -f $jsFiles.Count) -ForegroundColor DarkCyan
             foreach ($script in $jsFiles) {
-                & node --check $script.FullName
+                & $nodeExe --check $script.FullName
                 if ($LASTEXITCODE -ne 0) { throw "node --check failed on $($script.Name) (exit $LASTEXITCODE)" }
             }
             Write-Host "  [OK] Bundled UI JavaScript syntax clean." -ForegroundColor Green
@@ -381,7 +417,7 @@ try {
     }
 
     if (-not $SkipTests) {
-        Write-Host "[3/8] Running cargo clippy & cargo test (--locked)..." -ForegroundColor Gray
+        Show-BuildStepProgress -Step 3 -Message "Running cargo clippy & cargo test (--locked)..."
         & cargo clippy --all-targets --locked @featureArgs -- -D warnings
         if ($LASTEXITCODE -ne 0) { throw "cargo clippy failed with exit code $LASTEXITCODE" }
         & cargo test --locked @featureArgs
@@ -392,7 +428,7 @@ try {
 
     # 4. Build optimized Release binaries (RustCoreWatch + corewatch-agent)
     if (-not $SkipBuild) {
-        Write-Host "[4/8] Building optimized release binaries..." -ForegroundColor Gray
+        Show-BuildStepProgress -Step 4 -Message "Building optimized release binaries..."
         & cargo build --locked --release @featureArgs @buildBins
         if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed with exit code $LASTEXITCODE" }
     } else {
@@ -409,7 +445,7 @@ if (-not (Test-Path -LiteralPath $ReleaseExe)) {
 }
 
 if (-not $SkipSmokeTests -and -not $SkipTests) {
-    Write-Host "[5/8] Running live GUI smoke tests (--smoke-test)..." -ForegroundColor Gray
+    Show-BuildStepProgress -Step 5 -Message "Running live GUI smoke tests (--smoke-test)..."
     Invoke-SmokeTest -ExePath $ReleaseExe -Label "Default" -Arguments @('--smoke-test')
     Invoke-SmokeTest -ExePath $ReleaseExe -Label "Narrow 480x720" -Arguments @('--smoke-test', '--narrow')
     Invoke-SmokeTest -ExePath $ReleaseExe -Label "Maximized" -Arguments @('--smoke-test', '--maximized')
@@ -418,7 +454,7 @@ if (-not $SkipSmokeTests -and -not $SkipTests) {
 }
 
 # 5. Stage Release Directory (RustCoreWatch + corewatch-agent + proven LHM Hardware Sensor Helper)
-Write-Host "[6/8] Staging release directory: $StageDir" -ForegroundColor Gray
+Show-BuildStepProgress -Step 6 -Message "Staging release directory: $StageDir"
 if (Test-Path -LiteralPath $DistRoot) {
     Get-ChildItem -LiteralPath $DistRoot -Directory -Filter ".stale-*" -ErrorAction SilentlyContinue | ForEach-Object {
         try { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop } catch {}
@@ -532,13 +568,15 @@ Quick Tips:
   dashboard layout, telemetry, Admin/User launch mode, and visible tabs.
 - Press Ctrl+K for the Quick Command Palette (50+ actions).
 - Press Ctrl+, for Settings (Launch Privilege Mode, General,
-  Font Size, Directories, Telemetry, and Modules & Tabs).
+  Font Size, Directories, Telemetry, Privacy & Reports).
+- Click Modules in the header bar to show/hide sections or apply presets.
 - To enable CPU die temperatures and SMBus DRAM RGB control, install
   the signed PawnIO driver (winget install namazso.PawnIO) and choose
   Administrator mode in Setup or Settings -> General.
 
 Project & Releases:
-https://github.com/jonathan820612/CoreWatch-Host-Engine
+https://rustcorewatch.com
+https://github.com/jonathan820612/RustCoreWatch-Host-Engine
 "@
 $readmeTxt | Set-Content -LiteralPath (Join-Path $StageDir "README.txt") -Encoding UTF8
 
@@ -552,7 +590,7 @@ if ($SignRelease) {
 }
 
 if (-not $SkipZip) {
-    Write-Host "[7/8] Packaging Portable ZIP: $ZipPath" -ForegroundColor Gray
+    Show-BuildStepProgress -Step 7 -Message "Packaging Portable ZIP: $ZipPath"
     if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force }
     Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $ZipPath -CompressionLevel Optimal -Force
     $artifacts.Add($ZipPath)
@@ -569,7 +607,7 @@ if (-not $SkipInstaller) {
         throw "Inno Setup 6 (ISCC.exe) was not found. Install Inno Setup 6.7+ or pass -SkipInstaller."
     }
 
-    Write-Host "[7/8] Compiling modular installer via Inno Setup ($iscc)..." -ForegroundColor Gray
+    Show-BuildStepProgress -Step 7 -Message "Compiling modular installer via Inno Setup ($iscc)..."
     $issPath = Join-Path $BuildDir "RustCoreWatch.iss"
     $setupArgs = @("/O$DistRoot", "/DMyAppVersion=$AppVersion", "/DMyVersionInfo=$VersionInfo", "/DStageDir=$StageDir")
     if ($HasAgent) { $setupArgs += "/DHasFleetAgent" }
@@ -619,7 +657,7 @@ foreach ($wgFile in @("CoreWatch.RustCoreWatch.yaml", "CoreWatch.RustCoreWatch.l
 }
 
 if (-not $SkipDefenderAudit) {
-    Write-Host "[8/8] Running Windows Defender & behavioral trigger audit..." -ForegroundColor Gray
+    Show-BuildStepProgress -Step 8 -Message "Running Windows Defender & behavioral trigger audit..."
     $auditTargets = New-Object System.Collections.Generic.List[string]
     $stagedExe = Join-Path $StageDir "RustCoreWatch.exe"
     if (Test-Path -LiteralPath $stagedExe) { $auditTargets.Add($stagedExe) }
@@ -629,8 +667,10 @@ if (-not $SkipDefenderAudit) {
     Write-Host "[8/8] Skipping Windows Defender audit (-SkipDefenderAudit)." -ForegroundColor Yellow
 }
 
+Write-Progress -Activity "RustCoreWatch Beta Build" -Completed
+$totalElapsed = Format-Elapsed (((Get-Date) - $BuildStartedAt).TotalSeconds)
 Write-Host "`n=================================================================" -ForegroundColor Green
-Write-Host "  RustCoreWatch v$AppVersion Beta Build Complete!" -ForegroundColor Green
+Write-Host "  RustCoreWatch v$AppVersion Beta Build Complete! (Total time: $totalElapsed)" -ForegroundColor Green
 foreach ($file in $artifacts) {
     $item = Get-Item -LiteralPath $file
     $mb = [math]::Round($item.Length / 1MB, 2)

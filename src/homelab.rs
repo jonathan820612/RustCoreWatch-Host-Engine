@@ -124,6 +124,32 @@ impl HomelabManager {
         sanitize_for_ui(&self.lock())
     }
 
+    pub fn mark_live_status(
+        &self,
+        id: &str,
+        online: bool,
+        detail: &str,
+        discovered_mac: Option<&str>,
+    ) -> Vec<HomelabNode> {
+        let ts = now_ms();
+        let mut guard = self.lock();
+        if let Some(n) = guard.iter_mut().find(|n| n.id == id) {
+            n.online = Some(online);
+            n.last_checked_ms = Some(ts);
+            n.detail = Some(detail.to_owned());
+            if n.mac_address.is_none() {
+                let candidate = discovered_mac
+                    .and_then(|m| normalize_mac(m).ok())
+                    .or_else(|| online.then(|| lookup_arp_mac_for_host(&n.host)).flatten());
+                if let Some(mac) = candidate {
+                    n.mac_address = Some(mac);
+                }
+            }
+            self.persist(&guard);
+        }
+        sanitize_for_ui(&guard)
+    }
+
     pub fn proxmox_connection(&self, id: &str) -> Result<ProxmoxConnection, String> {
         let target = self
             .lock()

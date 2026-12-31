@@ -8,7 +8,7 @@ Menu location: **`💻 Dev & Work`** → **`🌐 Multi-PC / Homelab`**.
 ---
 
 ## Functions & Features
-- **🕸️ [CoreWatch LAN Mesh (Dedicated Guide)](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/CoreWatch-LAN-Mesh)** *(Dedicated Sub-Section in Homelab)*:
+- **🕸️ [CoreWatch LAN Mesh (Dedicated Guide)](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/CoreWatch-LAN-Mesh)** *(Dedicated Sub-Section in Homelab)*:
   - **Strict Opt-In (`OFF` by default)**: Zero listening sockets until enabled; binds strictly to private LAN subnets (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) with UDP discovery (`9178`) + TCP peer server (`9179`).
   - **6-Digit PIN Pairing + DPAPI Keys**: Pair PCs via a one-time 6-digit PIN shown on the target PC; all requests are authenticated with `HMAC-SHA256` + 300s replay protection and peer keys are encrypted at rest with Windows DPAPI.
   - **Granular Per-Peer Permissions & Audit Log**: Independently toggle **Telemetry**, **Workspace (RGB/Profile Sync, Quick-Drop, DiagX Pull)**, and **Alert Forwarding** per peer, with a visible header `🔗 Peer` indicator and local audit log.

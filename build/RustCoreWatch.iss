@@ -1,21 +1,21 @@
 ; RustCoreWatch Modular Installer Script for Inno Setup 6.7+
-; Modern Windows 11 dynamic Light/Dark UI, grouped 27-tab modular selection,
+; Modern Windows 11 dynamic Light/Dark UI, grouped 34-module selection,
 ; optional Hardware Sensor Helper & PawnIO, and Finish-page Start with Windows toggle.
 
 #ifndef MyAppName
   #define MyAppName "RustCoreWatch"
 #endif
 #ifndef MyAppVersion
-  #define MyAppVersion "2.0.0"
+  #define MyAppVersion "2.4.5"
 #endif
 #ifndef MyVersionInfo
-  #define MyVersionInfo "2.0.0.0"
+  #define MyVersionInfo "2.4.5.0"
 #endif
 #ifndef MyAppExeName
   #define MyAppExeName "RustCoreWatch.exe"
 #endif
 #ifndef StageDir
-  #define StageDir "..\dist\RustCoreWatch-2.0.0"
+  #define StageDir "..\dist\RustCoreWatch-2.4.5"
 #endif
 #define KoFiURL "https://ko-fi.com/rustcorewatch"
 
@@ -25,9 +25,9 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} v{#MyAppVersion}
 AppPublisher=CoreWatch
-AppPublisherURL=https://github.com/jonathan820612/CoreWatch-Host-Engine
-AppSupportURL=https://github.com/jonathan820612/CoreWatch-Host-Engine/issues
-AppUpdatesURL=https://github.com/jonathan820612/CoreWatch-Host-Engine/releases
+AppPublisherURL=https://rustcorewatch.com
+AppSupportURL=https://github.com/jonathan820612/RustCoreWatch-Host-Engine/issues
+AppUpdatesURL=https://github.com/jonathan820612/RustCoreWatch-Host-Engine/releases
 VersionInfoVersion={#MyVersionInfo}
 VersionInfoProductName={#MyAppName}
 VersionInfoProductTextVersion={#MyAppVersion}
@@ -41,7 +41,6 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
-AppMutex=Local\RustCoreWatch_SingleInstance_v1
 CloseApplications=yes
 CloseApplicationsFilter=RustCoreWatch.exe,CoreWatchSensorHelper.exe
 RestartApplications=no
@@ -70,10 +69,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 WelcomeLabel1=Welcome to RustCoreWatch Setup
 WelcomeLabel2=This wizard installs [name/ver] — a native Rust system telemetry dashboard, standalone RGB lighting studio, diagnostics lab, and operations suite.%n%nAnti-Cheat Safe by Design: zero DLL injection, zero game memory hooks, and automatic Anti-Cheat Safe Mode for Riot Vanguard, Easy Anti-Cheat, and BattlEye.%n%nOn the next steps you can choose a preset or pick the exact tabs and optional hardware components you want installed.
 SelectComponentsDesc=Choose a preset or pick the exact tabs and modules you want enabled in RustCoreWatch.
-SelectComponentsLabel2=Manage modules in Settings or by re-running Setup.
+SelectComponentsLabel2=Manage modules in the Modules window or by re-running Setup.
 
 [Types]
-Name: "full"; Description: "Full Suite — All 29 Tabs & Modules (Recommended)"
+Name: "full"; Description: "Full Suite — All 34 Tabs & Modules (Recommended)"
 Name: "essentials"; Description: "Home & Essentials — Telemetry, Diagnostics, Protection, Storage & RGB"
 Name: "gamer"; Description: "Gamer & RGB Enthusiast — Telemetry, RGB Studio, Profiles, Network & Alerts"
 Name: "creator"; Description: "Creator & Streamer — Creator Studio, Telemetry, Thermal Lab, RGB, Storage & Homelab"
@@ -82,55 +81,56 @@ Name: "itpro"; Description: "IT & SysAdmin Suite — Network, Diagnostics, Secur
 Name: "custom"; Description: "Custom — Pick & Choose Individual Tabs"; Flags: iscustom
 
 [Components]
-Name: "core"; Description: "RustCoreWatch Core Engine & Live Telemetry Dashboard (Required)"; Types: full essentials gamer developer itpro custom; Flags: fixed
+Name: "core"; Description: "RustCoreWatch Core Engine & Live Telemetry Dashboard (Required)"; Types: full essentials gamer creator developer itpro custom; Flags: fixed
 
 ; Modular Tabs (Grouped to match RustCoreWatch navigation)
-Name: "tabs"; Description: "Feature Tabs & Modules"; Types: full essentials gamer developer itpro
-Name: "tabs\top"; Description: "Top-Level Suites"; Types: full essentials gamer developer itpro
-Name: "tabs\top\netmanager"; Description: "Network Manager & Diagnostics"; Types: full gamer developer itpro
-Name: "tabs\top\tasksports"; Description: "Tasks, Services & Ports"; Types: full essentials gamer developer itpro
-Name: "tabs\top\diagx"; Description: "UltimaDiagX (Crash & Event Analyzer)"; Types: full essentials gamer developer itpro
+Name: "tabs"; Description: "Feature Tabs & Modules"; Types: full essentials gamer creator developer itpro
+Name: "tabs\top"; Description: "Top-Level Suites"; Types: full essentials gamer creator developer itpro
+Name: "tabs\top\netmanager"; Description: "Network Manager, Diagnostics & Hosts File Editor"; Types: full gamer creator developer itpro
+Name: "tabs\top\tasksports"; Description: "Tasks, Services, Ports, File Locksmith & PATH Editor"; Types: full essentials gamer creator developer itpro
+Name: "tabs\top\diagx"; Description: "UltimaDiagX (Crash & Event Analyzer)"; Types: full essentials gamer creator developer itpro
 
-Name: "tabs\dev"; Description: "Dev & Work"; Types: full developer itpro
+Name: "tabs\dev"; Description: "Dev & Work"; Types: full creator developer itpro
 Name: "tabs\dev\github"; Description: "GitHub Manager"; Types: full developer
 Name: "tabs\dev\jira"; Description: "Jira Manager"; Types: full developer
 Name: "tabs\dev\wsl"; Description: "WSL Manager"; Types: full developer
 Name: "tabs\dev\docker"; Description: "Docker & Local Dev Services"; Types: full developer
 Name: "tabs\dev\sshcerts"; Description: "SSH Hosts & Certificate Inspector"; Types: full developer itpro
-Name: "tabs\dev\homelab"; Description: "Multi-PC / Homelab Monitor"; Types: full developer itpro
+Name: "tabs\dev\homelab"; Description: "CoreWatch LAN Mesh & Homelab Fleet (Proxmox VE, TrueNAS, Home Assistant & OPNsense)"; Types: full creator developer itpro
 
-Name: "tabs\ops"; Description: "Ops & Guard"; Types: full essentials gamer developer itpro
-Name: "tabs\ops\alerts"; Description: "Smart Alerts & Watchdog Rules"; Types: full essentials gamer developer itpro
+Name: "tabs\ops"; Description: "Ops & Guard"; Types: full essentials gamer creator developer itpro
+Name: "tabs\ops\alerts"; Description: "Smart Alerts & Watchdog Rules"; Types: full essentials gamer creator developer itpro
 Name: "tabs\ops\snapshots"; Description: "System Snapshots & Diff"; Types: full essentials itpro
-Name: "tabs\ops\backupsync"; Description: "Backup & Folder Sync Manager"; Types: full essentials developer itpro
+Name: "tabs\ops\backupsync"; Description: "Backup & Folder Sync Manager"; Types: full essentials creator developer itpro
 Name: "tabs\ops\battery"; Description: "Battery & Wireless Peripherals"; Types: full essentials
-Name: "tabs\ops\phonelink"; Description: "Phone Link (Android Hub via ADB & scrcpy)"; Types: full essentials developer
+Name: "tabs\ops\phonelink"; Description: "Phone Link (Android Hub — Live SMS/RCS, Notifications, Clipboard, ADB & scrcpy)"; Types: full essentials developer
 Name: "tabs\ops\security"; Description: "Security & Repair Toolkit"; Types: full essentials itpro
 
 Name: "tabs\gaming"; Description: "Gaming & RGB"; Types: full essentials gamer creator developer
 Name: "tabs\gaming\creatorstudio"; Description: "Creator Studio (OBS WebSocket v5, Audio Guard, USB Map, Key Lights, Control Deck & Media)"; Types: full creator
 Name: "tabs\gaming\gameblackbox"; Description: "Gaming Capture & Compare (90s Rolling Buffer & A/B Compare)"; Types: full essentials gamer developer
 Name: "tabs\gaming\gameprofiles"; Description: "Per-Game Performance & Telemetry Profiles (Hybrid/X3D Routing & Proof Mode)"; Types: full essentials gamer developer
-Name: "tabs\gaming\steamprofile"; Description: "Steam Profile & Game Roulette (Owned vs Installed Library & 1-Click Install)"; Types: full essentials gamer
+Name: "tabs\gaming\steamprofile"; Description: "Gaming Library (Steam, Epic, GOG, EA, Ubisoft, Open Launchers & Cross-Store Game Roulette)"; Types: full essentials gamer
 Name: "tabs\gaming\gamepad"; Description: "Input & HID Diagnostics Lab (Gamepad, ANSI Keyboard, Mouse & Generic HID)"; Types: full essentials gamer developer
 Name: "tabs\gaming\gamingdevices"; Description: "Gaming & Wireless Device Manager (Controllers, Earbuds, Phones)"; Types: full essentials gamer developer
-Name: "tabs\gaming\rgbstudio"; Description: "RGB Lighting Studio (Direct USB HID / NVAPI / SMBus)"; Types: full essentials gamer developer
+Name: "tabs\gaming\rgbstudio"; Description: "RGB Lighting Studio (Direct USB HID / NVAPI / SMBus)"; Types: full essentials gamer creator developer
 
-Name: "tabs\system"; Description: "System & Hardware"; Types: full essentials gamer developer itpro
-Name: "tabs\system\profiles"; Description: "System Profiles & Modes"; Types: full essentials gamer developer itpro
+Name: "tabs\system"; Description: "System & Hardware"; Types: full essentials gamer creator developer itpro
+Name: "tabs\system\profiles"; Description: "System Profiles & Modes"; Types: full essentials gamer creator developer itpro
 Name: "tabs\system\startup"; Description: "Startup Apps Manager"; Types: full essentials gamer developer itpro
 Name: "tabs\system\sharing"; Description: "SMB Sharing Center"; Types: full itpro
-Name: "tabs\system\apps"; Description: "App Center (Apps, Updates & Package Managers)"; Types: full essentials gamer developer itpro
-Name: "tabs\system\diskmap"; Description: "Disk Map (Visual Treemap)"; Types: full essentials gamer developer itpro
-Name: "tabs\system\writewatch"; Description: "WriteWatch (Live SSD Write & Wear Monitor)"; Types: full essentials gamer developer itpro
+Name: "tabs\system\apps"; Description: "App Center (Apps, Bulk Uninstall, Leftover Scanner, Bundles & Updates)"; Types: full essentials gamer creator developer itpro
+Name: "tabs\system\diskmap"; Description: "Disk Map & Safe Disk/Cache Cleaner"; Types: full essentials gamer creator developer itpro
+Name: "tabs\system\writewatch"; Description: "SSD Write Monitor (Live SSD Write & Wear Monitor)"; Types: full essentials gamer creator developer itpro
 Name: "tabs\system\devices"; Description: "Devices & Drivers Tree"; Types: full itpro
-Name: "tabs\system\organizer"; Description: "File Organizer"; Types: full essentials
-Name: "tabs\system\thermal"; Description: "Thermal & Cooling Lab (Temps, AIO/Pump, Fan Control & Health Diagnostics)"; Types: full essentials gamer developer itpro
+Name: "tabs\system\organizer"; Description: "File Organizer"; Types: full essentials creator
+Name: "tabs\system\thermal"; Description: "Thermal & Cooling Lab (Temps, AIO/Pump, Fan Control & Health Diagnostics)"; Types: full essentials gamer creator developer itpro
 Name: "tabs\system\boardmap"; Description: "Interactive Motherboard Blueprint (Editable PCB & Live Sensor Map)"; Types: full gamer itpro
 Name: "tabs\system\plugins"; Description: "Plugins & Extension SDK (Native Rust & PowerShell Extensions)"; Types: full essentials gamer developer itpro
+Name: "tabs\system\winsystem"; Description: "Windows System (Reversible OS Preferences, Privacy, Lockout Safety & Explorer UX)"; Types: full essentials gamer creator developer itpro
 
 ; Optional Companion Tools & Hardware Sensor Helper
-Name: "extras"; Description: "Optional Hardware Sensors & Companion Tools"; Types: full essentials gamer developer itpro
+Name: "extras"; Description: "Optional Hardware Sensors & Companion Tools"; Types: full essentials gamer creator developer itpro
 #ifdef HasSensors
 Name: "extras\sensors"; Description: "Full Hardware Sensor & Fan Control Helper (Legacy LibreHardwareMonitor — skip for Riot Vanguard/EAC games; prefer PawnIO)"; Types: custom
 #endif
@@ -179,6 +179,7 @@ Type: filesandordirs; Name: "{app}\sensors"
 Filename: "winget.exe"; Parameters: "install --id namazso.PawnIO --source winget --accept-package-agreements --accept-source-agreements"; StatusMsg: "Installing PawnIO signed kernel driver via WinGet..."; Flags: waituntilterminated runhidden; Tasks: installpawnio; Check: not IsPawnIoInstalled
 Filename: "winget.exe"; Parameters: "install --id ViGEm.ViGEmBus --source winget --accept-package-agreements --accept-source-agreements"; StatusMsg: "Installing ViGEmBus signed virtual controller driver via WinGet..."; Flags: waituntilterminated runhidden; Tasks: installvigem; Check: not IsVigemInstalled
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch RustCoreWatch"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Relaunch RustCoreWatch after update"; Flags: nowait postinstall skipifnotsilent; Check: HasRelaunchSwitch
 
 [Code]
 var
@@ -363,6 +364,11 @@ begin
   end;
 end;
 
+function HasRelaunchSwitch(): Boolean;
+begin
+  Result := GetSwitchValue('RELAUNCH') = '1';
+end;
+
 function BoolToJson(const Value: Boolean): String;
 begin
   if Value then Result := 'true' else Result := 'false';
@@ -447,6 +453,7 @@ begin
     AppendModuleIfSelected('tabs\system\thermal', 'thermal', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\boardmap', 'boardmap', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\plugins', 'plugins', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\system\winsystem', 'winsystem', ModList, NotFirst);
 
     if not WizardIsComponentSelected('extras\sensors') then
       DelTree(ExpandConstant('{app}\sensors'), True, True, True);

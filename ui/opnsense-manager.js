@@ -208,32 +208,56 @@ function createOpnSenseManager(invoke, helpers = {}) {
         const services = Array.isArray(data?.services) ? data.services : [];
         if (svcRows) {
             svcRows.replaceChildren();
-            for (const s of services) {
-                const name = s.name || s.id || "";
-                const running = s.running === 1 || s.running === true || String(s.status || "").toLowerCase() === "running";
+            if (!services.length) {
                 const tr = document.createElement("tr");
-                const tdSt = document.createElement("td");
-                tdSt.append(pill(running ? "RUNNING" : "STOPPED", running ? "ok" : "neutral"));
-                const tdActs = document.createElement("td");
-                tdActs.className = "panel-actions";
-                tdActs.append(
-                    mkBtn("↻ Restart", "console-clear-btn", async (b) => {
-                        const r = await callOpn({ kind: "service_control", id: selectedServerId, service: name, command: "restart" }, b);
-                        if (r?.ok) { notify(r.message, "ok"); await loadOverview(); }
-                    }),
-                    mkBtn(running ? "⏹ Stop" : "▶ Start", running ? "console-clear-btn btn-danger" : "console-clear-btn btn-accent-action", async (b) => {
-                        const r = await callOpn({ kind: "service_control", id: selectedServerId, service: name, command: running ? "stop" : "start" }, b);
-                        if (r?.ok) { notify(r.message, "ok"); await loadOverview(); }
-                    })
-                );
-                tr.append(element("td", "", name), element("td", "", s.description || "—"), tdSt, tdActs);
+                const td = document.createElement("td");
+                td.colSpan = 4;
+                td.className = "mod-card-sub";
+                td.textContent = data?.servicesError
+                    ? `Could not load OPNsense services: ${data.servicesError}`
+                    : "No services returned by OPNsense (check that your API user has 'Status: Services' / 'System: Services' privileges).";
+                tr.append(td);
                 svcRows.append(tr);
+            } else {
+                for (const s of services) {
+                    const svcId = s.id || s.name || "";
+                    const displayName = s.name || s.id || "—";
+                    const running = s.running === 1 || s.running === true || String(s.status || "").toLowerCase() === "running";
+                    const tr = document.createElement("tr");
+                    const tdSt = document.createElement("td");
+                    tdSt.append(pill(running ? "RUNNING" : "STOPPED", running ? "ok" : "crit"));
+                    const tdActs = document.createElement("td");
+                    tdActs.className = "panel-actions";
+                    tdActs.append(
+                        mkBtn("↻ Restart", "console-clear-btn", async (b) => {
+                            const r = await callOpn({ kind: "service_control", id: selectedServerId, service: svcId, command: "restart" }, b);
+                            if (r?.ok) { notify(r.message, "ok"); await loadOverview(); }
+                        }),
+                        mkBtn(running ? "⏹ Stop" : "▶ Start", running ? "console-clear-btn btn-danger" : "console-clear-btn btn-accent-action", async (b) => {
+                            const r = await callOpn({ kind: "service_control", id: selectedServerId, service: svcId, command: running ? "stop" : "start" }, b);
+                            if (r?.ok) { notify(r.message, "ok"); await loadOverview(); }
+                        })
+                    );
+                    tr.append(element("td", "", displayName), element("td", "", s.description || "—"), tdSt, tdActs);
+                    svcRows.append(tr);
+                }
             }
         }
 
         const leaseRows = byId("opn-lease-rows");
         if (leaseRows) {
             leaseRows.replaceChildren();
+            if (!leases.length) {
+                const tr = document.createElement("tr");
+                const td = document.createElement("td");
+                td.colSpan = 5;
+                td.className = "mod-card-sub";
+                td.textContent = data?.leasesError
+                    ? `Could not load DHCP leases: ${data.leasesError}`
+                    : "No active DHCP leases reported (checked Dnsmasq, Kea, and ISC DHCPv4).";
+                tr.append(td);
+                leaseRows.append(tr);
+            }
             const q = (byId("opn-lease-search")?.value || "").trim().toLowerCase();
             for (const l of leases) {
                 const ip = l.address || l.ip || "";
@@ -272,8 +296,12 @@ function createOpnSenseManager(invoke, helpers = {}) {
         const has = servers.length > 0;
         const empty = byId("opn-empty-state");
         const body = byId("opn-workspace-body");
+        const editBtn = byId("opn-edit-server-btn");
+        const remBtn = byId("opn-remove-server-btn");
         if (empty) empty.hidden = has;
         if (body) body.hidden = !has;
+        if (editBtn) editBtn.hidden = !has;
+        if (remBtn) remBtn.hidden = !has;
     }
 
     byId("opn-server-select")?.addEventListener("change", (ev) => {
@@ -291,7 +319,47 @@ function createOpnSenseManager(invoke, helpers = {}) {
     });
     byId("opn-add-server-toggle")?.addEventListener("click", () => {
         const box = byId("opn-quick-add-box");
+        const f = byId("opn-quick-add-form");
+        if (f) {
+            f.reset();
+            if (f.id) f.id.value = "";
+            f.port.value = "443";
+        }
         if (box) box.hidden = !box.hidden;
+    });
+    byId("opn-edit-server-btn")?.addEventListener("click", () => {
+        const cur = servers.find((s) => s.id === selectedServerId);
+        const box = byId("opn-quick-add-box");
+        const f = byId("opn-quick-add-form");
+        if (!cur || !box || !f) return;
+        if (f.id) f.id.value = cur.id;
+        f.name.value = cur.name || "";
+        f.host.value = cur.host || "";
+        f.port.value = String(cur.port || 443);
+        f.apiKey.value = "";
+        f.apiSecret.value = "";
+        box.hidden = false;
+        f.apiKey.focus();
+    });
+    byId("opn-remove-server-btn")?.addEventListener("click", async () => {
+        const cur = servers.find((s) => s.id === selectedServerId);
+        if (!cur) return;
+        const ok = typeof confirmDashboardAction === "function"
+            ? await confirmDashboardAction(`Remove ${cur.name}?`, "Remove this saved OPNsense router and its stored API credentials?", "Remove")
+            : confirm(`Remove ${cur.name}?`);
+        if (!ok) return;
+        try {
+            const [list, msg] = await invoke("homelab_action", { action: { kind: "delete_node", id: cur.id } });
+            overview = null;
+            onServerAdded?.(list);
+            setServers(list);
+            if (selectedServerId) await loadOverview();
+            showStatus(msg || `Removed ${cur.name}.`);
+            notify(msg || `Removed ${cur.name}.`, "ok");
+        } catch (err) {
+            showStatus(String(err));
+            notify(String(err), "crit");
+        }
     });
     byId("opn-quick-add-close")?.addEventListener("click", () => {
         const box = byId("opn-quick-add-box");
@@ -300,6 +368,7 @@ function createOpnSenseManager(invoke, helpers = {}) {
     byId("opn-quick-add-form")?.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         const f = ev.currentTarget;
+        const editId = f.id?.value?.trim() || "";
         const apiKey = f.apiKey.value.trim();
         const apiSecret = f.apiSecret.value.trim();
         if (!apiKey || !apiSecret) {
@@ -307,7 +376,7 @@ function createOpnSenseManager(invoke, helpers = {}) {
             return;
         }
         const node = {
-            id: "",
+            id: editId,
             name: f.name.value.trim() || "OPNsense",
             host: f.host.value.trim(),
             port: Number(f.port.value) || 443,
@@ -317,17 +386,22 @@ function createOpnSenseManager(invoke, helpers = {}) {
             hasToken: true
         };
         try {
-            const [list] = await invoke("homelab_action", { action: { kind: "save_node", node } });
+            const [list, msg] = await invoke("homelab_action", { action: { kind: "save_node", node } });
             f.reset();
+            if (f.id) f.id.value = "";
+            f.port.value = "443";
             const box = byId("opn-quick-add-box");
             if (box) box.hidden = true;
             onServerAdded?.(list);
             setServers(list);
             if (servers.length) {
-                selectedServerId = servers[servers.length - 1].id;
+                selectedServerId = editId && servers.some((s) => s.id === editId)
+                    ? editId
+                    : servers[servers.length - 1].id;
                 syncServerSelect();
                 await loadOverview();
             }
+            if (msg) notify(msg, "ok");
         } catch (err) {
             notify(String(err), "crit");
         }

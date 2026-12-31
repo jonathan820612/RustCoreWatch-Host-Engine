@@ -101,7 +101,7 @@ jobs:
           $noteLines.Add('- Verified with `build/Test-DefenderAudit.ps1` (`MpCmdRun.exe` unexcluded scan + behavioral guardrails) and `RustSec` dependency audit.')
           $noteLines.Add("")
           $noteLines.Add("> [!NOTE]")
-          $noteLines.Add("> See **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/docs/wiki/Anti-Cheat-Safety.md)**, **[Building & Verification](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/docs/wiki/Building-and-Verification.md)**, and **[Security Policy](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/SECURITY.md)** for full verification details.")
+          $noteLines.Add("> See **[rustcorewatch.com](https://rustcorewatch.com)**, **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/blob/main/docs/wiki/Anti-Cheat-Safety.md)**, **[Building & Verification](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/blob/main/docs/wiki/Building-and-Verification.md)**, and **[Security Policy](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/blob/main/SECURITY.md)** for full verification details.")
           $noteLines.Add("")
           $noteLines.Add("---")
           $noteLines.Add("")

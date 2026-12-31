@@ -451,20 +451,20 @@ function createRgbStudio(invoke) {
         const hidPill = byId("rgb-hid-pill");
         if (hidPill) {
             hidPill.textContent = `USB HID · ${state.directHidCount ?? 0}`;
-            hidPill.className = "diag-pill " + ((state.directHidCount ?? 0) > 0 ? "diag-ok" : "diag-neutral");
+            hidPill.className = "diag-pill " + ((state.directHidCount ?? 0) > 0 ? "diag-ok" : "diag-crit");
             hidPill.title = state.directHidStatus || "Native Win32 USB HID RGB backend";
         }
         const nvapiPill = byId("rgb-nvapi-pill");
         if (nvapiPill) {
             nvapiPill.textContent = `GPU NVAPI · ${state.directNvapiCount ?? 0}`;
-            nvapiPill.className = "diag-pill " + ((state.directNvapiCount ?? 0) > 0 ? "diag-ok" : "diag-neutral");
+            nvapiPill.className = "diag-pill " + ((state.directNvapiCount ?? 0) > 0 ? "diag-ok" : "diag-crit");
             nvapiPill.title = state.directNvapiStatus || "Native NVIDIA NVAPI I2C GPU RGB backend";
         }
         const smbusPill = byId("rgb-smbus-pill");
         if (smbusPill) {
             const cnt = state.directSmbusCount ?? 0;
             smbusPill.textContent = state.smbusNeedsAdmin ? "RAM · Admin Needed" : `RAM SMBus · ${cnt}`;
-            smbusPill.className = "diag-pill " + (cnt > 0 ? "diag-ok" : state.smbusNeedsAdmin ? "diag-warn" : "diag-neutral");
+            smbusPill.className = "diag-pill " + (cnt > 0 ? "diag-ok" : "diag-crit");
             smbusPill.title = state.directSmbusStatus || "Native PawnIO SMBus DRAM RGB backend";
         }
         const adminBanner = byId("rgb-admin-banner");
@@ -473,7 +473,7 @@ function createRgbStudio(invoke) {
         const win11Pill = byId("rgb-win11-pill");
         if (win11Pill) {
             win11Pill.textContent = `Win11 HID · ${state.win11LampCount}`;
-            win11Pill.className = "diag-pill " + (state.win11LampCount > 0 ? "diag-ok" : "diag-neutral");
+            win11Pill.className = "diag-pill " + (state.win11LampCount > 0 ? "diag-ok" : "diag-crit");
             win11Pill.title = state.win11Status;
         }
         const orgbPill = byId("rgb-openrgb-pill");
@@ -481,7 +481,7 @@ function createRgbStudio(invoke) {
             orgbPill.textContent = state.openrgbConnected
                 ? `v${state.openrgbProtocol} · Connected`
                 : "Offline";
-            orgbPill.className = "diag-pill " + (state.openrgbConnected ? "diag-ok" : "diag-neutral");
+            orgbPill.className = "diag-pill " + (state.openrgbConnected ? "diag-ok" : "diag-crit");
             orgbPill.title = state.openrgbError || "Optional OpenRGB SDK TCP bridge";
         }
         const summary = byId("rgb-backend-summary");

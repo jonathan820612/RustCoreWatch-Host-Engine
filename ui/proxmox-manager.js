@@ -18,8 +18,12 @@ function createProxmoxManager(invoke, helpers = {}) {
     let inspectedGuest = null; // { node, guestType, vmid, name, isTemplate }
     let inspectedData = null;
     let inspectedTab = "config";
-    let activeStorage = null; // { node, storage }
-    let activeTask = null; // { node, upid, label }
+    let activeStorage = null; // { node, storage, content }
+    let activeTask = null; // { node, upid, label, running }
+    let nodeDetailData = null;
+    let nodeDetailTab = "overview";
+    let nodeSyslogLines = [];
+    let nodeSmartCache = null;
     const selectedKeys = new Set(); // "node|type|vmid"
 
     const pill = (text, tone = "neutral") => element("span", `diag-pill diag-${tone}`, text);
@@ -105,6 +109,52 @@ function createProxmoxManager(invoke, helpers = {}) {
         }
     }
 
+    function makeSparklineSvg(values, color = "#38bdf8", maxFixed = null) {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 200 36");
+        svg.setAttribute("preserveAspectRatio", "none");
+        const nums = (values || []).filter((v) => typeof v === "number" && Number.isFinite(v));
+        if (nums.length < 2) return svg;
+        const min = 0;
+        const max = maxFixed != null ? maxFixed : Math.max(1e-6, ...nums);
+        const pts = nums.map((v, i) => {
+            const x = ((i / (nums.length - 1)) * 200).toFixed(1);
+            const y = (34 - ((v - min) / Math.max(1e-6, max - min)) * 30).toFixed(1);
+            return `${x},${y}`;
+        });
+        const poly = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+        poly.setAttribute("points", pts.join(" "));
+        poly.setAttribute("fill", "none");
+        poly.setAttribute("stroke", color);
+        poly.setAttribute("stroke-width", "1.75");
+        svg.append(poly);
+        return svg;
+    }
+
+    function buildRrdSparkGrid(rrd) {
+        const list = Array.isArray(rrd) ? rrd : [];
+        if (list.length < 2) return null;
+        const grid = element("div", "pve-sparkline-grid");
+        const cpuVals = list.map((p) => (typeof p.cpu === "number" ? p.cpu * 100 : null));
+        const ramVals = list.map((p) => (typeof p.memused === "number" && p.memtotal > 0 ? (p.memused / p.memtotal) * 100 : (typeof p.mem === "number" && p.maxmem > 0 ? (p.mem / p.maxmem) * 100 : null)));
+        const netInVals = list.map((p) => (typeof p.netin === "number" ? p.netin / 1024 : null));
+        const netOutVals = list.map((p) => (typeof p.netout === "number" ? p.netout / 1024 : null));
+        const lastValid = (arr) => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] != null) return arr[i]; return null; };
+        const addCard = (label, vals, fmt, color, maxFixed = null) => {
+            const card = element("div", "pve-spark-card");
+            const head = element("div", "mod-card-head");
+            const lv = lastValid(vals);
+            head.append(element("span", "mod-card-sub", label), element("strong", "mod-mono", lv != null ? fmt(lv) : "—"));
+            card.append(head, makeSparklineSvg(vals, color, maxFixed));
+            grid.append(card);
+        };
+        addCard("CPU (1h)", cpuVals, (v) => `${v.toFixed(1)}%`, "#38bdf8", 100);
+        addCard("RAM (1h)", ramVals, (v) => `${v.toFixed(1)}%`, "#4ade80", 100);
+        addCard("Net In (1h)", netInVals, (v) => `${v.toFixed(1)} KiB/s`, "#a78bfa");
+        addCard("Net Out (1h)", netOutVals, (v) => `${v.toFixed(1)} KiB/s`, "#f59e0b");
+        return grid;
+    }
+
     function setSubView(view) {
         currentView = view;
         for (const name of ["guests", "nodes", "storage", "tasks"]) {
@@ -114,11 +164,19 @@ function createProxmoxManager(invoke, helpers = {}) {
         for (const b of document.querySelectorAll("#pve-subtabs [data-pve-view]")) {
             b.classList.toggle("active", b.dataset.pveView === view);
         }
+        if (view === "nodes" && !nodeDetailData && overview?.nodes?.length) {
+            const firstOnline = overview.nodes.find((n) => n.status === "online") || overview.nodes[0];
+            if (firstOnline?.name) {
+                void callPve({ kind: "node_status", id: selectedServerId, pve_node: firstOnline.name }).then((r) => {
+                    if (r?.data) renderNodeDetail(r.data);
+                });
+            }
+        }
     }
 
     function setInspTab(tab) {
         inspectedTab = tab;
-        for (const name of ["config", "snapshots", "backupclone"]) {
+        for (const name of ["config", "snapshots", "firewall", "backupclone"]) {
             const el = byId(`pve-insp-pane-${name}`);
             if (el) el.hidden = name !== tab;
         }
@@ -217,6 +275,8 @@ function createProxmoxManager(invoke, helpers = {}) {
         const sel = byId("pve-server-select");
         const empty = byId("pve-empty-state");
         const body = byId("pve-workspace-body");
+        const editBtn = byId("pve-edit-server-btn");
+        const remBtn = byId("pve-remove-server-btn");
         if (!sel) return;
         const prev = selectedServerId;
         sel.replaceChildren();
@@ -225,6 +285,8 @@ function createProxmoxManager(invoke, helpers = {}) {
             selectedServerId = "";
             if (empty) empty.hidden = false;
             if (body) body.hidden = true;
+            if (editBtn) editBtn.hidden = true;
+            if (remBtn) remBtn.hidden = true;
             const vb = byId("pve-version-badge");
             if (vb) vb.hidden = true;
             syncWakeButton();
@@ -241,6 +303,8 @@ function createProxmoxManager(invoke, helpers = {}) {
         sel.value = selectedServerId;
         if (empty) empty.hidden = true;
         if (body) body.hidden = false;
+        if (editBtn) editBtn.hidden = false;
+        if (remBtn) remBtn.hidden = false;
         syncWakeButton();
     }
 
@@ -250,6 +314,10 @@ function createProxmoxManager(invoke, helpers = {}) {
         const resp = await callPve({ kind: "overview", id: selectedServerId }, silent ? null : byId("pve-refresh-btn"));
         if (!resp?.data) return;
         overview = resp.data;
+        if (Array.isArray(overview.homelabNodes)) {
+            if (onServerAdded) onServerAdded(overview.homelabNodes);
+            else setServers(overview.homelabNodes, selectedServerId);
+        }
         renderOverview();
         if (inspectedGuest) {
             const refreshed = (overview.guests || []).find(
@@ -574,6 +642,14 @@ function createProxmoxManager(invoke, helpers = {}) {
         const pwr = byId("pve-insp-power");
         if (pwr) {
             pwr.replaceChildren();
+            const activeLock = cur.lock || g.lock || "";
+            if (activeLock) {
+                pwr.append(mkBtn(`🔓 Unlock (${activeLock})`, "console-clear-btn btn-accent-action", async (b) => {
+                    if (!(await confirmDashboardAction(`Unlock ${g.guestType.toUpperCase()} ${g.vmid}?`, `Clear lock '${activeLock}' on '${g.name}'? Only do this if no backup, snapshot, or migration is actively running.`, "Unlock"))) return;
+                    const r = await callPve({ kind: "unlock_guest", id: selectedServerId, pve_node: g.node, guest_type: g.guestType, vmid: Number(g.vmid) }, b);
+                    if (r?.ok) { notify(r.message, "ok"); void openGuestInspector(g, true); void loadOverview(true); }
+                }));
+            }
             if (g.isTemplate) {
                 pwr.append(mkBtn("🧬 Deploy New Guest from Template", "console-clear-btn btn-accent-action", () => setInspTab("backupclone")));
             } else {
@@ -655,6 +731,50 @@ function createProxmoxManager(invoke, helpers = {}) {
             } else if (isRunning && isVm) {
                 netEl.append(element("div", "mod-card-sub", "Tip: Install/enable qemu-guest-agent inside this VM to display live IP addresses & 1-click SSH/RDP buttons here."));
             }
+
+            // Configured NIC MACs, bridges & VLAN tags
+            const nics = Array.isArray(cfg.nics) ? cfg.nics : [];
+            if (nics.length) {
+                const nicRow = element("div", "panel-actions pve-ip-row");
+                nicRow.append(element("span", "mod-card-sub", "NICs / MAC:"));
+                for (const nic of nics) {
+                    const chip = element("span", "pve-nic-chip");
+                    const label = `${nic.device}${nic.mac ? " " + nic.mac : ""}${nic.bridge ? " → " + nic.bridge : ""}${nic.tag ? " (VLAN " + nic.tag + ")" : ""}`;
+                    chip.append(element("span", "mod-mono", label));
+                    if (nic.mac) {
+                        chip.append(mkBtn("Copy", "console-clear-btn", () => {
+                            navigator.clipboard?.writeText(nic.mac).then(() => notify(`Copied MAC ${nic.mac}`, "ok"));
+                        }));
+                    }
+                    nicRow.append(chip);
+                }
+                netEl.append(nicRow);
+            }
+
+            // In-Guest Filesystems (QEMU Guest Agent)
+            const fsList = Array.isArray(d.fsInfo) ? d.fsInfo : [];
+            if (fsList.length) {
+                const fsBox = element("div", "pve-subbox");
+                fsBox.append(element("strong", "", "💽 In-Guest Filesystems (Agent)"));
+                for (const fs of fsList.slice(0, 6)) {
+                    const row = element("div", "pve-fs-row");
+                    const bar = element("div", "pve-bar-track");
+                    const fill = element("div", `pve-bar-fill${fs.usedPct >= 90 ? " is-crit" : fs.usedPct >= 75 ? " is-warn" : ""}`);
+                    fill.style.width = `${Math.min(100, Math.max(0, Number(fs.usedPct) || 0))}%`;
+                    bar.append(fill);
+                    row.append(
+                        element("span", "mod-mono", `${fs.mountpoint || fs.name}`),
+                        bar,
+                        element("span", "mod-card-sub mod-mono", `${fmtBytes(fs.usedBytes)} / ${fmtBytes(fs.totalBytes)} (${fs.usedPct}%)`)
+                    );
+                    fsBox.append(row);
+                }
+                netEl.append(fsBox);
+            }
+
+            // 1-Hour RRD Sparklines
+            const rrdGrid = buildRrdSparkGrid(d.rrd);
+            if (rrdGrid) netEl.append(rrdGrid);
         }
 
         // Fill Config Form
@@ -680,6 +800,59 @@ function createProxmoxManager(invoke, helpers = {}) {
                 cdDevSel.replaceChildren();
                 for (const c of cdroms) {
                     cdDevSel.append(new Option(`${c.device}${c.iso ? " (" + c.iso + ")" : " (empty)"}`, c.device));
+                }
+            }
+        }
+
+        // Disk resize dropdown
+        const resizeBox = byId("pve-resize-box");
+        const resizeSel = byId("pve-resize-disk");
+        if (resizeBox && resizeSel) {
+            const disks = Array.isArray(cfg.disks) ? cfg.disks : [];
+            resizeBox.hidden = !disks.length || Boolean(g.isTemplate);
+            resizeSel.replaceChildren();
+            for (const dk of disks) {
+                resizeSel.append(new Option(`${dk.device} (${dk.spec.split(",")[0]})`, dk.device));
+            }
+        }
+
+        // Firewall tab
+        const fw = d.firewall || {};
+        const fwEnabled = Number(fw.options?.enable) === 1;
+        const fwPill = byId("pve-fw-state-pill");
+        if (fwPill) {
+            fwPill.textContent = fwEnabled ? "ENABLED" : "DISABLED";
+            fwPill.className = `diag-pill diag-${fwEnabled ? "ok" : "neutral"}`;
+        }
+        const fwBtn = byId("pve-fw-toggle-btn");
+        if (fwBtn) {
+            fwBtn.textContent = fwEnabled ? "Disable Firewall" : "Enable Firewall";
+            fwBtn.dataset.nextEnable = fwEnabled ? "0" : "1";
+        }
+        const fwBody = byId("pve-fw-rows");
+        if (fwBody) {
+            const rules = Array.isArray(fw.rules) ? fw.rules : [];
+            fwBody.replaceChildren();
+            if (!rules.length) {
+                const tr = document.createElement("tr");
+                const td = element("td", "mod-card-sub", "No guest firewall rules configured.");
+                td.colSpan = 8;
+                tr.append(td);
+                fwBody.append(tr);
+            } else {
+                for (const r of rules) {
+                    const tr = document.createElement("tr");
+                    tr.append(
+                        element("td", "mod-mono", String(r.pos ?? "")),
+                        element("td", "", r.action || "—"),
+                        element("td", "mod-card-sub", r.type || "—"),
+                        element("td", "mod-mono", r.proto || "any"),
+                        element("td", "mod-mono", r.source || "any"),
+                        element("td", "mod-mono", r.dest || "any"),
+                        element("td", "mod-mono", r.dport || "any"),
+                        element("td", "mod-card-sub", r.comment || "—")
+                    );
+                    fwBody.append(tr);
                 }
             }
         }
@@ -790,6 +963,7 @@ function createProxmoxManager(invoke, helpers = {}) {
         const grid = byId("pve-nodes-grid");
         if (!grid) return;
         grid.replaceChildren();
+        const savedMac = currentServer()?.macAddress || "";
         for (const pn of pveNodes) {
             const card = element("div", "mod-card pve-card");
             const head = element("div", "mod-card-head");
@@ -801,11 +975,28 @@ function createProxmoxManager(invoke, helpers = {}) {
                 kpiChip("Root Disk", `${pn.diskGiB ?? 0}/${pn.maxDiskGiB ?? 0} GiB (${pn.diskPct}%)`),
                 kpiChip("Uptime", fmtUptime(pn.uptimeSec))
             );
+            if (pn.ioWaitPct != null) strip.append(kpiChip("IO Wait", `${pn.ioWaitPct}%`, pn.ioWaitPct >= 15 ? "warn" : ""));
+            if (Array.isArray(pn.loadavg) && pn.loadavg.length) strip.append(kpiChip("Load", pn.loadavg.join(" / ")));
+            if (pn.bootMode) strip.append(kpiChip("Boot", `${String(pn.bootMode).toUpperCase()}${pn.secureBoot ? " (SB)" : ""}`));
+            const mac = pn.wakeonlanMac || savedMac;
+            if (mac) strip.append(kpiChip("Host MAC", mac));
+
+            const hwLine = [];
+            if (pn.cpuModel) hwLine.push(`${pn.cpuModel}${pn.cpus ? ` (${pn.sockets || 1}s/${pn.cpus}t)` : ""}`);
+            if (pn.kversion) hwLine.push(pn.kversion);
+            const hwSub = hwLine.length ? element("div", "mod-card-sub mod-mono", hwLine.join(" · ")) : null;
+
             const acts = element("div", "panel-actions");
-            acts.append(mkBtn("🔍 Host Status & Updates", "console-clear-btn btn-accent-action", async (b) => {
+            acts.append(mkBtn("🔍 Full Hardware & Services", "console-clear-btn btn-accent-action", async (b) => {
                 const r = await callPve({ kind: "node_status", id: selectedServerId, pve_node: pn.name }, b);
                 if (r?.data) renderNodeDetail(r.data);
             }));
+            acts.append(mkBtn("⌨️ Host Shell", "console-clear-btn", (b) => callPve({ kind: "open_node_shell", id: selectedServerId, pve_node: pn.name }, b)));
+            if (mac) {
+                acts.append(mkBtn("Copy MAC", "console-clear-btn", () => {
+                    navigator.clipboard?.writeText(mac).then(() => notify(`Copied MAC ${mac}`, "ok"));
+                }));
+            }
             acts.append(mkBtn("⚡ Wake Host", "console-clear-btn", async (b) => {
                 if (pn.status !== "online" && pveNodes.length > 1) {
                     const r = await callPve({ kind: "node_wake", id: selectedServerId, pve_node: pn.name }, b);
@@ -824,12 +1015,15 @@ function createProxmoxManager(invoke, helpers = {}) {
                 const r = await callPve({ kind: "node_power", id: selectedServerId, pve_node: pn.name, command: "shutdown" }, b);
                 if (r?.ok) notify(r.message, "warn");
             }));
-            card.append(head, strip, acts);
+            card.append(head, strip);
+            if (hwSub) card.append(hwSub);
+            card.append(acts);
             grid.append(card);
         }
     }
 
     function renderNodeDetail(data) {
+        nodeDetailData = data;
         const box = byId("pve-node-detail-card");
         if (!box) return;
         const st = data.status || {};
@@ -837,22 +1031,304 @@ function createProxmoxManager(invoke, helpers = {}) {
         const mem = st.memory || {};
         const swap = st.swap || {};
         const load = Array.isArray(st.loadavg) ? st.loadavg.join(" / ") : "—";
+        const hostMac = data.config?.wakeonlan || currentServer()?.macAddress || "";
+
         box.hidden = false;
         box.replaceChildren();
+
         const head = element("div", "mod-card-head");
-        head.append(element("strong", "", `🖧 Host Diagnostics: ${data.node}`), mkBtn("✕ Close", "console-clear-btn", () => { box.hidden = true; }));
-        const strip = element("div", "mod-kpi-strip");
-        strip.append(
-            kpiChip("CPU Model", cpu.model || "—"),
-            kpiChip("Sockets / Cores", `${cpu.sockets || 1}s / ${cpu.cpus || 0}t`),
-            kpiChip("Kernel", st.kversion || "—"),
-            kpiChip("PVE Version", st.pveversion || "—"),
-            kpiChip("Load Avg (1/5/15m)", load),
-            kpiChip("RAM", `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)}`),
-            kpiChip("Swap", `${fmtBytes(swap.used)} / ${fmtBytes(swap.total)}`),
-            kpiChip("Pending APT Updates", data.pendingUpdates != null ? data.pendingUpdates : "N/A", (data.pendingUpdates || 0) > 0 ? "warn" : "ok")
+        const headActs = element("div", "panel-actions");
+        headActs.append(
+            mkBtn("↻ Refresh Host", "console-clear-btn", async (b) => {
+                const r = await callPve({ kind: "node_status", id: selectedServerId, pve_node: data.node }, b);
+                if (r?.data) renderNodeDetail(r.data);
+            }),
+            mkBtn("⌨️ Host Shell", "console-clear-btn btn-accent-action", (b) => callPve({ kind: "open_node_shell", id: selectedServerId, pve_node: data.node }, b)),
+            mkBtn("✕ Close", "console-clear-btn", () => { box.hidden = true; })
         );
-        box.append(head, strip);
+        head.append(element("strong", "", `🖧 Host Inspector: ${data.node}`), headActs);
+
+        const tabs = element("div", "mod-filter-bar pve-host-tabs");
+        const tabDefs = [
+            ["overview", "Overview & Graphs"],
+            ["disks", `Disks & SMART (${(data.disks || []).length})`],
+            ["hardware", `PCIe / USB (${(data.pciDevices || []).length}/${(data.usbDevices || []).length})`],
+            ["network", `Network & MAC (${(data.network || []).length})`],
+            ["services", `Services (${(data.services || []).length})`],
+            ["apt", `APT Updates (${data.pendingUpdates ?? 0})`],
+            ["syslog", "Syslog"]
+        ];
+        for (const [key, label] of tabDefs) {
+            const tb = mkBtn(label, `mod-filter-pill${nodeDetailTab === key ? " active" : ""}`, () => {
+                nodeDetailTab = key;
+                if (key === "syslog" && !nodeSyslogLines.length) {
+                    void callPve({ kind: "node_syslog", id: selectedServerId, pve_node: data.node, limit: 150 }).then((r) => {
+                        nodeSyslogLines = r?.data?.lines || [];
+                        renderNodeDetail(nodeDetailData);
+                    });
+                    return;
+                }
+                renderNodeDetail(data);
+            });
+            tabs.append(tb);
+        }
+
+        const body = element("div", "pve-insp-pane");
+        if (nodeDetailTab === "overview") {
+            const strip = element("div", "mod-kpi-strip");
+            strip.append(
+                kpiChip("CPU Model", cpu.model || "—"),
+                kpiChip("Sockets / Threads", `${cpu.sockets || 1}s / ${cpu.cpus || 0}t`),
+                kpiChip("Kernel", st.kversion || "—"),
+                kpiChip("PVE", st.pveversion || "—"),
+                kpiChip("Boot", st["boot-info"]?.mode ? String(st["boot-info"].mode).toUpperCase() : "—"),
+                kpiChip("Load Avg", load),
+                kpiChip("IO Wait", st.wait != null ? `${(st.wait * 100).toFixed(1)}%` : "—"),
+                kpiChip("RAM", `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)}`),
+                kpiChip("Swap", `${fmtBytes(swap.used)} / ${fmtBytes(swap.total)}`),
+                kpiChip("KSM Saved", fmtBytes(st.ksm?.shared || 0)),
+                kpiChip("Host MAC", hostMac || "Auto/Unset"),
+                kpiChip("APT Updates", data.pendingUpdates != null ? data.pendingUpdates : "N/A", (data.pendingUpdates || 0) > 0 ? "warn" : "ok")
+            );
+            body.append(strip);
+
+            const cs = Array.isArray(overview?.clusterStatus) ? overview.clusterStatus : [];
+            const clEntry = cs.find((c) => c.type === "cluster");
+            if (clEntry) {
+                const quorumStrip = element("div", "mod-kpi-strip");
+                quorumStrip.append(
+                    kpiChip("Cluster", clEntry.name || "—"),
+                    kpiChip("Quorum", clEntry.quorate === 1 ? "Quorate" : "No Quorum", clEntry.quorate === 1 ? "ok" : "crit"),
+                    kpiChip("Cluster Nodes", clEntry.nodes ?? "—")
+                );
+                body.append(quorumStrip);
+            }
+
+            const rrdGrid = buildRrdSparkGrid(data.rrd);
+            if (rrdGrid) body.append(rrdGrid);
+
+            const certs = Array.isArray(data.certificates) ? data.certificates : [];
+            if (certs.length) {
+                const certRow = element("div", "panel-actions");
+                certRow.style.flexWrap = "wrap";
+                certRow.append(element("span", "mod-card-sub", "TLS Certificates:"));
+                for (const c of certs) {
+                    const days = c.notafter ? Math.round((c.notafter * 1000 - Date.now()) / 86400000) : null;
+                    certRow.append(pill(`${c.filename || "cert"}: ${days != null ? `${days}d left` : "ok"}`, days != null && days < 30 ? "warn" : "ok"));
+                }
+                body.append(certRow);
+            }
+        } else if (nodeDetailTab === "disks") {
+            const disks = Array.isArray(data.disks) ? data.disks : [];
+            const wrap = element("div", "mod-table-wrap pve-subtable-wrap");
+            const tbl = element("table", "mod-table");
+            tbl.innerHTML = "<thead><tr><th>Device</th><th>Model</th><th>Serial</th><th>Type</th><th>Size</th><th>Health</th><th>Wearout</th><th>Used</th><th>SMART</th></tr></thead>";
+            const tb = document.createElement("tbody");
+            for (const dk of disks) {
+                const tr = document.createElement("tr");
+                const h = dk.health || "UNKNOWN";
+                const hTd = document.createElement("td");
+                hTd.append(pill(h, h === "PASSED" || h === "OK" ? "ok" : h === "UNKNOWN" ? "neutral" : "crit"));
+                const sTd = document.createElement("td");
+                sTd.append(mkBtn("🔬 SMART", "console-clear-btn", async (b) => {
+                    const r = await callPve({ kind: "disk_smart", id: selectedServerId, pve_node: data.node, disk: dk.devpath }, b);
+                    if (r?.data) { nodeSmartCache = r.data; renderNodeDetail(nodeDetailData); }
+                }));
+                tr.append(
+                    element("td", "mod-mono", dk.devpath || "—"),
+                    element("td", "", dk.model || "—"),
+                    element("td", "mod-mono mod-card-sub", dk.serial || "—"),
+                    element("td", "mod-card-sub", dk.type || "—"),
+                    element("td", "mod-mono", fmtBytes(dk.size)),
+                    hTd,
+                    element("td", "mod-mono", dk.wearout != null && dk.wearout !== "N/A" ? `${dk.wearout}%` : "—"),
+                    element("td", "mod-card-sub", dk.used || "—"),
+                    sTd
+                );
+                tb.append(tr);
+            }
+            if (!disks.length) {
+                const tr = document.createElement("tr");
+                const td = element("td", "mod-card-sub", "No physical disk info returned (check Sys.Audit permission).");
+                td.colSpan = 9;
+                tr.append(td);
+                tb.append(tr);
+            }
+            tbl.append(tb);
+            wrap.append(tbl);
+            body.append(wrap);
+
+            if (nodeSmartCache) {
+                const preBox = element("div", "pve-subbox");
+                const sm = nodeSmartCache.smart || {};
+                preBox.append(element("strong", "", `🔬 SMART Report: ${nodeSmartCache.disk} (${sm.health || "—"})`));
+                const pre = element("pre", "mod-pre", sm.text || JSON.stringify(sm.attributes || sm, null, 2));
+                pre.style.maxHeight = "180px";
+                preBox.append(pre);
+                body.append(preBox);
+            }
+
+            const zfs = Array.isArray(data.zfsPools) ? data.zfsPools : [];
+            if (zfs.length) {
+                const zWrap = element("div", "pve-subbox");
+                zWrap.append(element("strong", "", "ZFS Pools"));
+                for (const p of zfs) {
+                    const row = element("div", "panel-actions");
+                    row.append(element("strong", "mod-mono", p.name || "pool"), pill(p.health || "—", p.health === "ONLINE" ? "ok" : "warn"), element("span", "mod-card-sub", `${fmtBytes(p.alloc)} / ${fmtBytes(p.size)} · Frag ${p.frag ?? 0}%`));
+                    zWrap.append(row);
+                }
+                body.append(zWrap);
+            }
+        } else if (nodeDetailTab === "hardware") {
+            const pci = Array.isArray(data.pciDevices) ? data.pciDevices : [];
+            const pciWrap = element("div", "mod-table-wrap pve-subtable-wrap");
+            const tbl = element("table", "mod-table");
+            tbl.innerHTML = "<thead><tr><th>Slot</th><th>Class / Device</th><th>Vendor</th><th>IOMMU</th></tr></thead>";
+            const tb = document.createElement("tbody");
+            for (const dev of pci) {
+                const tr = document.createElement("tr");
+                tr.append(
+                    element("td", "mod-mono", dev.id || "—"),
+                    element("td", "", dev.device_name || dev.class || "—"),
+                    element("td", "mod-card-sub", dev.vendor_name || dev.vendor || "—"),
+                    element("td", "mod-mono", dev.iommugroup != null && dev.iommugroup !== -1 ? `Group ${dev.iommugroup}` : "—")
+                );
+                tb.append(tr);
+            }
+            if (!pci.length) {
+                const tr = document.createElement("tr");
+                const td = element("td", "mod-card-sub", "No PCIe devices returned.");
+                td.colSpan = 4;
+                tr.append(td);
+                tb.append(tr);
+            }
+            tbl.append(tb);
+            pciWrap.append(tbl);
+            body.append(pciWrap);
+
+            const usb = Array.isArray(data.usbDevices) ? data.usbDevices : [];
+            if (usb.length) {
+                const uWrap = element("div", "pve-subbox");
+                uWrap.append(element("strong", "", `USB Devices (${usb.length})`));
+                for (const u of usb) {
+                    uWrap.append(element("div", "mod-card-sub mod-mono", `${u.vendid || ""}:${u.prodid || ""} · ${u.product || u.manufacturer || "USB Device"} (Bus ${u.busnum ?? "?"} Port ${u.port ?? "?"})`));
+                }
+                body.append(uWrap);
+            }
+        } else if (nodeDetailTab === "network") {
+            const macRow = element("div", "panel-actions");
+            macRow.append(
+                element("strong", "", "Host MAC / Wake-on-LAN:"),
+                element("span", "mod-mono", hostMac || "Not set"),
+                mkBtn("Edit / Save MAC", "console-clear-btn", () => openWakeBox())
+            );
+            body.append(macRow);
+            const nets = Array.isArray(data.network) ? data.network : [];
+            const wrap = element("div", "mod-table-wrap pve-subtable-wrap");
+            const tbl = element("table", "mod-table");
+            tbl.innerHTML = "<thead><tr><th>Interface</th><th>Type</th><th>Active</th><th>CIDR / IP</th><th>Gateway</th><th>Ports / Slaves</th><th>Comment</th></tr></thead>";
+            const tb = document.createElement("tbody");
+            for (const n of nets) {
+                const tr = document.createElement("tr");
+                const aTd = document.createElement("td");
+                aTd.append(pill(n.active ? "UP" : "DOWN", n.active ? "ok" : "neutral"));
+                tr.append(
+                    element("td", "mod-mono", n.iface || "—"),
+                    element("td", "mod-card-sub", n.type || "—"),
+                    aTd,
+                    element("td", "mod-mono", n.cidr || n.address || "—"),
+                    element("td", "mod-mono", n.gateway || "—"),
+                    element("td", "mod-card-sub mod-mono", n.bridge_ports || n.slaves || "—"),
+                    element("td", "mod-card-sub", (n.comments || "").trim() || "—")
+                );
+                tb.append(tr);
+            }
+            tbl.append(tb);
+            wrap.append(tbl);
+            body.append(wrap);
+        } else if (nodeDetailTab === "services") {
+            const svcs = Array.isArray(data.services) ? data.services : [];
+            const wrap = element("div", "mod-table-wrap pve-subtable-wrap");
+            const tbl = element("table", "mod-table");
+            tbl.innerHTML = "<thead><tr><th>Service</th><th>State</th><th>Description</th><th>Controls</th></tr></thead>";
+            const tb = document.createElement("tbody");
+            for (const s of svcs) {
+                const tr = document.createElement("tr");
+                const stTd = document.createElement("td");
+                stTd.append(pill(s.state || "—", s.state === "running" ? "ok" : "neutral"));
+                const actTd = document.createElement("td");
+                const acts = element("div", "pve-actions");
+                const runSvc = (cmd, btn) => callPve({ kind: "node_service_action", id: selectedServerId, pve_node: data.node, service: s.service || s.name, command: cmd }, btn).then((r) => {
+                    if (r?.ok) { notify(r.message, "ok"); setTimeout(() => void callPve({ kind: "node_status", id: selectedServerId, pve_node: data.node }).then((nr) => nr?.data && renderNodeDetail(nr.data)), 1200); }
+                });
+                if (s.state !== "running") acts.append(mkBtn("▶ Start", "console-clear-btn btn-accent-action", (b) => runSvc("start", b)));
+                acts.append(mkBtn("↻ Restart", "console-clear-btn", (b) => runSvc("restart", b)));
+                if (s.state === "running") acts.append(mkBtn("⏹ Stop", "console-clear-btn btn-danger", async (b) => {
+                    if (!(await confirmDashboardAction(`Stop '${s.name}'?`, `Stop system service '${s.name}' on ${data.node}?`, "Stop Service"))) return;
+                    await runSvc("stop", b);
+                }));
+                actTd.append(acts);
+                tr.append(
+                    element("td", "mod-mono", s.service || s.name || "—"),
+                    stTd,
+                    element("td", "mod-card-sub", s.desc || "—"),
+                    actTd
+                );
+                tb.append(tr);
+            }
+            tbl.append(tb);
+            wrap.append(tbl);
+            body.append(wrap);
+        } else if (nodeDetailTab === "apt") {
+            const top = element("div", "panel-actions");
+            top.append(mkBtn("↻ Refresh Package Lists", "console-clear-btn btn-accent-action", async (b) => {
+                const r = await callPve({ kind: "node_apt_refresh", id: selectedServerId, pve_node: data.node }, b);
+                if (r?.ok) notify(r.message, "ok");
+            }));
+            body.append(top);
+            const pkgs = Array.isArray(data.aptUpdates) ? data.aptUpdates : [];
+            const wrap = element("div", "mod-table-wrap pve-subtable-wrap");
+            const tbl = element("table", "mod-table");
+            tbl.innerHTML = "<thead><tr><th>Package</th><th>Installed</th><th>Available</th><th>Description</th></tr></thead>";
+            const tb = document.createElement("tbody");
+            for (const p of pkgs) {
+                const tr = document.createElement("tr");
+                tr.append(
+                    element("td", "mod-mono", p.Package || "—"),
+                    element("td", "mod-mono mod-card-sub", p.OldVersion || "—"),
+                    element("td", "mod-mono", p.Version || "—"),
+                    element("td", "mod-card-sub", p.Title || p.Description || "—")
+                );
+                tb.append(tr);
+            }
+            if (!pkgs.length) {
+                const tr = document.createElement("tr");
+                const td = element("td", "mod-card-sub", "System packages are up to date (or API token lacks Sys.Audit).");
+                td.colSpan = 4;
+                tr.append(td);
+                tb.append(tr);
+            }
+            tbl.append(tb);
+            wrap.append(tbl);
+            body.append(wrap);
+        } else if (nodeDetailTab === "syslog") {
+            const bar = element("div", "panel-actions");
+            bar.append(
+                mkBtn("↻ Refresh Syslog", "console-clear-btn btn-accent-action", async (b) => {
+                    const r = await callPve({ kind: "node_syslog", id: selectedServerId, pve_node: data.node, limit: 150 }, b);
+                    nodeSyslogLines = r?.data?.lines || [];
+                    renderNodeDetail(nodeDetailData);
+                }),
+                mkBtn("Copy Log", "console-clear-btn", () => {
+                    navigator.clipboard?.writeText(nodeSyslogLines.join("\n")).then(() => notify("Copied syslog", "ok"));
+                })
+            );
+            const pre = element("pre", "mod-pre", nodeSyslogLines.join("\n") || "(Click Refresh Syslog to load host logs)");
+            pre.style.maxHeight = "260px";
+            body.append(bar, pre);
+        }
+
+        box.append(head, tabs, body);
     }
 
     function renderStorageGrid(storages) {
@@ -876,7 +1352,8 @@ function createProxmoxManager(invoke, helpers = {}) {
     }
 
     async function loadStorageContent(pveNode, storage, contentFilter = "", btn = null) {
-        activeStorage = { node: pveNode, storage };
+        const stInfo = (overview?.storages || []).find((s) => s.node === pveNode && s.storage === storage);
+        activeStorage = { node: pveNode, storage, content: stInfo?.content || "" };
         const resp = await callPve({
             kind: "storage_content",
             id: selectedServerId,
@@ -887,8 +1364,13 @@ function createProxmoxManager(invoke, helpers = {}) {
         if (!resp?.data) return;
         const box = byId("pve-storage-browser");
         const title = byId("pve-storage-browser-title");
+        const dlBar = byId("pve-dl-bar");
         const tbody = byId("pve-storage-rows");
         if (box) box.hidden = false;
+        if (dlBar) {
+            const c = activeStorage.content;
+            dlBar.hidden = Boolean(c && !c.includes("iso") && !c.includes("vztmpl"));
+        }
         if (title) title.textContent = `📂 Storage Content: ${storage} on ${pveNode} (${resp.data.items.length} items)`;
         if (!tbody) return;
         tbody.replaceChildren();
@@ -896,20 +1378,52 @@ function createProxmoxManager(invoke, helpers = {}) {
         if (!items.length) {
             const tr = document.createElement("tr");
             const td = element("td", "mod-card-sub", "No matching items in this storage pool.");
-            td.colSpan = 6;
+            td.colSpan = 7;
             tr.append(td);
             tbody.append(tr);
             return;
         }
         for (const it of items) {
             const tr = document.createElement("tr");
+            const actTd = document.createElement("td");
+            const acts = element("div", "pve-actions");
+            if (it.content === "backup") {
+                acts.append(mkBtn("♻️ Restore", "console-clear-btn btn-accent-action", () => {
+                    const rb = byId("pve-restore-box");
+                    const arc = byId("pve-restore-archive");
+                    const rType = byId("pve-restore-type");
+                    const rStor = byId("pve-restore-storage");
+                    const rVmid = byId("pve-restore-vmid");
+                    if (rb) rb.hidden = false;
+                    if (arc) arc.value = it.volid;
+                    if (rType) rType.value = String(it.volid).includes("-lxc-") ? "lxc" : "qemu";
+                    if (rStor) {
+                        rStor.replaceChildren(new Option("(Default)", ""));
+                        for (const s of (overview?.storages || []).filter((x) => x.node === pveNode)) {
+                            rStor.append(new Option(s.storage, s.storage));
+                        }
+                    }
+                    void callPve({ kind: "next_vmid", id: selectedServerId }).then((nr) => {
+                        if (rVmid && nr?.data?.nextid) rVmid.value = String(nr.data.nextid);
+                    });
+                }));
+            }
+            if (["iso", "backup", "vztmpl"].includes(it.content)) {
+                acts.append(mkBtn("🗑 Delete", "console-clear-btn btn-danger", async (b) => {
+                    if (!(await confirmDashboardAction("Delete Storage Item?", `Permanently delete '${it.volid}' from '${storage}'?`, "Delete"))) return;
+                    const r = await callPve({ kind: "delete_storage_content", id: selectedServerId, pve_node: pveNode, storage, volid: it.volid }, b);
+                    if (r?.ok) { notify(r.message, "ok"); setTimeout(() => void loadStorageContent(pveNode, storage, contentFilter), 1000); }
+                }));
+            }
+            actTd.append(acts);
             tr.append(
                 element("td", "mod-mono", it.volid),
                 element("td", "", it.content || "—"),
                 element("td", "mod-card-sub", it.format || "—"),
                 element("td", "mod-mono", fmtBytes(it.size)),
                 element("td", "mod-mono", it.vmid != null ? String(it.vmid) : "—"),
-                element("td", "mod-card-sub", fmtEpoch(it.ctime))
+                element("td", "mod-card-sub", fmtEpoch(it.ctime)),
+                actTd
             );
             tbody.append(tr);
         }
@@ -934,7 +1448,16 @@ function createProxmoxManager(invoke, helpers = {}) {
             stTd.append(pill(t.running ? "RUNNING" : (t.status || "—"), tone));
             const dur = t.endtime && t.starttime ? `${Math.max(0, t.endtime - t.starttime)}s` : (t.running ? "in progress" : "—");
             const logTd = document.createElement("td");
-            logTd.append(mkBtn("📜 Log", "console-clear-btn", (b) => openTaskLog(t.node, t.upid, `${t.type} ${t.id || ""}`, b)));
+            const acts = element("div", "pve-actions");
+            acts.append(mkBtn("📜 Log", "console-clear-btn", (b) => openTaskLog(t.node, t.upid, `${t.type} ${t.id || ""}`, b)));
+            if (t.running) {
+                acts.append(mkBtn("⏹ Stop", "console-clear-btn btn-danger", async (b) => {
+                    if (!(await confirmDashboardAction("Stop Running Task?", `Cancel task '${t.type} ${t.id || ""}' on ${t.node}?`, "Stop Task"))) return;
+                    const r = await callPve({ kind: "stop_task", id: selectedServerId, pve_node: t.node, upid: t.upid }, b);
+                    if (r?.ok) { notify(r.message, "warn"); setTimeout(() => void loadOverview(true), 1000); }
+                }));
+            }
+            logTd.append(acts);
             tr.append(
                 stTd,
                 element("td", "mod-mono", t.type || "—"),
@@ -950,17 +1473,21 @@ function createProxmoxManager(invoke, helpers = {}) {
     }
 
     async function openTaskLog(pveNode, upid, label = "", btn = null) {
-        activeTask = { node: pveNode, upid, label };
+        activeTask = { node: pveNode, upid, label, running: false };
         const resp = await callPve({ kind: "task_log", id: selectedServerId, pve_node: pveNode, upid }, btn);
         if (!resp?.data) return;
         const box = byId("pve-task-log-box");
         const title = byId("pve-task-log-title");
         const stPill = byId("pve-task-log-status");
+        const stopBtn = byId("pve-task-log-stop");
         const pre = byId("pve-task-log-pre");
         if (box) box.hidden = false;
         if (title) title.textContent = `📜 Task Log: ${label || upid}`;
         const st = resp.data.status || {};
-        const statusStr = st.status === "running" ? "RUNNING" : (st.exitstatus || st.status || "DONE");
+        const isRunning = st.status === "running";
+        activeTask.running = isRunning;
+        const statusStr = isRunning ? "RUNNING" : (st.exitstatus || st.status || "DONE");
+        if (stopBtn) stopBtn.hidden = !isRunning;
         if (stPill) {
             stPill.textContent = statusStr;
             stPill.className = `diag-pill diag-${statusStr === "OK" ? "ok" : statusStr === "RUNNING" ? "warn" : "crit"}`;
@@ -1013,7 +1540,52 @@ function createProxmoxManager(invoke, helpers = {}) {
     });
     byId("pve-add-server-toggle")?.addEventListener("click", () => {
         const box = byId("pve-quick-add-box");
+        const f = byId("pve-quick-add-form");
+        if (f) {
+            f.reset();
+            if (f.id) f.id.value = "";
+            f.port.value = "8006";
+        }
         if (box) box.hidden = !box.hidden;
+    });
+    byId("pve-edit-server-btn")?.addEventListener("click", () => {
+        const cur = servers.find((s) => s.id === selectedServerId);
+        const box = byId("pve-quick-add-box");
+        const f = byId("pve-quick-add-form");
+        if (!cur || !box || !f) return;
+        if (f.id) f.id.value = cur.id;
+        f.name.value = cur.name || "";
+        f.host.value = cur.host || "";
+        f.port.value = String(cur.port || 8006);
+        if (f.macAddress) f.macAddress.value = cur.macAddress || "";
+        f.token.value = "";
+        box.hidden = false;
+        f.token.focus();
+    });
+    byId("pve-remove-server-btn")?.addEventListener("click", async () => {
+        const cur = servers.find((s) => s.id === selectedServerId);
+        if (!cur) return;
+        const ok = typeof confirmDashboardAction === "function"
+            ? await confirmDashboardAction(`Remove ${cur.name}?`, "Remove this saved Proxmox VE server and its stored API credentials?", "Remove")
+            : confirm(`Remove ${cur.name}?`);
+        if (!ok) return;
+        try {
+            const [list, msg] = await invoke("homelab_action", { action: { kind: "delete_node", id: cur.id } });
+            overview = null;
+            inspectedGuest = null;
+            inspectedData = null;
+            selectedKeys.clear();
+            const insp = byId("pve-inspector");
+            if (insp) insp.hidden = true;
+            onServerAdded?.(list);
+            setServers(list);
+            if (selectedServerId) await loadOverview(false);
+            showStatus(msg || `Removed ${cur.name}.`);
+            notify(msg || `Removed ${cur.name}.`, "ok");
+        } catch (err) {
+            showStatus(String(err));
+            notify(String(err), "err");
+        }
     });
     byId("pve-quick-add-close")?.addEventListener("click", () => {
         const box = byId("pve-quick-add-box");
@@ -1022,6 +1594,7 @@ function createProxmoxManager(invoke, helpers = {}) {
     byId("pve-quick-add-form")?.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         const f = ev.currentTarget;
+        const editId = f.id?.value?.trim() || "";
         const submitBtn = f.querySelector('button[type="submit"]');
         if (submitBtn) submitBtn.disabled = true;
         try {
@@ -1029,7 +1602,7 @@ function createProxmoxManager(invoke, helpers = {}) {
                 action: {
                     kind: "save_node",
                     node: {
-                        id: "",
+                        id: editId,
                         name: f.name.value,
                         host: f.host.value,
                         port: Number(f.port.value) || 8006,
@@ -1048,12 +1621,13 @@ function createProxmoxManager(invoke, helpers = {}) {
             showStatus(msg);
             notify(msg, "ok");
             f.reset();
+            if (f.id) f.id.value = "";
             f.port.value = "8006";
             const box = byId("pve-quick-add-box");
             if (box) box.hidden = true;
             if (onServerAdded) onServerAdded(list);
-            const newest = list.filter((n) => (n.protocol || "").toLowerCase() === "proxmox").slice(-1)[0];
-            setServers(list, newest?.id || "");
+            const targetId = editId || list.filter((n) => (n.protocol || "").toLowerCase() === "proxmox").slice(-1)[0]?.id || "";
+            setServers(list, targetId);
             await loadOverview(false);
         } catch (err) {
             showStatus(String(err));
@@ -1297,6 +1871,70 @@ function createProxmoxManager(invoke, helpers = {}) {
         activeStorage = null;
         const box = byId("pve-storage-browser");
         if (box) box.hidden = true;
+    });
+    byId("pve-resize-btn")?.addEventListener("click", async (ev) => {
+        if (!inspectedGuest) return;
+        const disk = byId("pve-resize-disk")?.value || "";
+        const size = byId("pve-resize-size")?.value?.trim() || "";
+        if (!disk || !size) { notify("Select a disk and size increment (e.g. +10G).", "warn"); return; }
+        if (!(await confirmDashboardAction(`Grow Disk ${disk}?`, `Expand '${disk}' on ${inspectedGuest.guestType.toUpperCase()} ${inspectedGuest.vmid} by '${size}'? (Shrinking is not supported.)`, "Grow Disk"))) return;
+        const r = await callPve({ kind: "resize_guest_disk", id: selectedServerId, pve_node: inspectedGuest.node, guest_type: inspectedGuest.guestType, vmid: Number(inspectedGuest.vmid), disk, size }, ev.currentTarget);
+        if (r?.ok) { notify(r.message, "ok"); void openGuestInspector(inspectedGuest, true); }
+    });
+    byId("pve-fw-toggle-btn")?.addEventListener("click", async (ev) => {
+        if (!inspectedGuest) return;
+        const enable = ev.currentTarget.dataset.nextEnable === "1";
+        const r = await callPve({ kind: "set_guest_firewall", id: selectedServerId, pve_node: inspectedGuest.node, guest_type: inspectedGuest.guestType, vmid: Number(inspectedGuest.vmid), enable }, ev.currentTarget);
+        if (r?.ok) { notify(r.message, "ok"); void openGuestInspector(inspectedGuest, true); }
+    });
+    byId("pve-template-btn")?.addEventListener("click", async (ev) => {
+        if (!inspectedGuest) return;
+        if (!(await confirmDashboardAction(`Convert ${inspectedGuest.vmid} to Template?`, `Convert '${inspectedGuest.name}' into a read-only template? This is irreversible.`, "Convert"))) return;
+        const r = await callPve({ kind: "convert_to_template", id: selectedServerId, pve_node: inspectedGuest.node, guest_type: inspectedGuest.guestType, vmid: Number(inspectedGuest.vmid) }, ev.currentTarget);
+        if (r?.ok) { notify(r.message, "warn"); void loadOverview(true); }
+    });
+    byId("pve-delete-guest-btn")?.addEventListener("click", async (ev) => {
+        if (!inspectedGuest) return;
+        const typed = window.prompt(`Type VMID "${inspectedGuest.vmid}" to permanently destroy '${inspectedGuest.name}':`);
+        if (typed !== String(inspectedGuest.vmid)) return;
+        const purge = Boolean(byId("pve-delete-purge")?.checked);
+        const r = await callPve({ kind: "delete_guest", id: selectedServerId, pve_node: inspectedGuest.node, guest_type: inspectedGuest.guestType, vmid: Number(inspectedGuest.vmid), purge, destroy_unreferenced_disks: true }, ev.currentTarget);
+        if (r?.ok) {
+            notify(r.message, "warn");
+            inspectedGuest = null;
+            inspectedData = null;
+            const box = byId("pve-inspector");
+            if (box) box.hidden = true;
+            setTimeout(() => void loadOverview(true), 1200);
+        }
+    });
+    byId("pve-dl-form")?.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        if (!activeStorage) return;
+        const f = ev.currentTarget;
+        const r = await callPve({ kind: "download_url_to_storage", id: selectedServerId, pve_node: activeStorage.node, storage: activeStorage.storage, content: f.content.value, filename: f.filename.value.trim(), url: f.url.value.trim() }, f.querySelector('button[type="submit"]'));
+        if (r?.ok) { notify(r.message, "ok"); f.reset(); void loadOverview(true); }
+    });
+    byId("pve-restore-close")?.addEventListener("click", () => {
+        const rb = byId("pve-restore-box");
+        if (rb) rb.hidden = true;
+    });
+    byId("pve-restore-form")?.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        if (!activeStorage) return;
+        const f = ev.currentTarget;
+        const r = await callPve({ kind: "restore_backup", id: selectedServerId, pve_node: activeStorage.node, storage: f.storage.value || null, archive: f.archive.value.trim(), vmid: Number(f.vmid.value), guest_type: f.guestType.value, force: Boolean(f.force.checked) }, f.querySelector('button[type="submit"]'));
+        if (r?.ok) {
+            notify(r.message, "ok");
+            const rb = byId("pve-restore-box");
+            if (rb) rb.hidden = true;
+            void loadOverview(true);
+        }
+    });
+    byId("pve-task-log-stop")?.addEventListener("click", async (ev) => {
+        if (!activeTask || !activeTask.running) return;
+        const r = await callPve({ kind: "stop_task", id: selectedServerId, pve_node: activeTask.node, upid: activeTask.upid }, ev.currentTarget);
+        if (r?.ok) { notify(r.message, "warn"); setTimeout(() => void openTaskLog(activeTask.node, activeTask.upid, activeTask.label), 1000); }
     });
     byId("pve-task-log-refresh")?.addEventListener("click", (ev) => {
         if (activeTask) void openTaskLog(activeTask.node, activeTask.upid, activeTask.label, ev.currentTarget);

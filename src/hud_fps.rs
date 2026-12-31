@@ -10,7 +10,7 @@ use std::{
     collections::{HashMap, VecDeque},
     mem, ptr,
     sync::{
-        Mutex, OnceLock,
+        Condvar, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU32, Ordering},
     },
     thread,
@@ -79,6 +79,23 @@ static CACHED_FG_PID: AtomicU32 = AtomicU32::new(0);
 static LATEST: OnceLock<Mutex<FpsSnapshot>> = OnceLock::new();
 static ETW_BUF: OnceLock<Mutex<EtwBuffer>> = OnceLock::new();
 static ETW_SESSION_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static SAMPLER_WAKE: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+
+fn sampler_wake() -> &'static (Mutex<bool>, Condvar) {
+    SAMPLER_WAKE.get_or_init(|| (Mutex::new(false), Condvar::new()))
+}
+
+fn notify_sampler() {
+    let (lock, cvar) = sampler_wake();
+    let mut flag = lock.lock().unwrap_or_else(|e| e.into_inner());
+    *flag = true;
+    cvar.notify_all();
+}
+
+#[allow(dead_code)]
+pub fn is_idle() -> bool {
+    !ACTIVE.load(Ordering::Acquire) && !RUNNING.load(Ordering::Acquire)
+}
 
 fn etw_session_lock() -> &'static Mutex<()> {
     ETW_SESSION_LOCK.get_or_init(|| Mutex::new(()))
@@ -118,6 +135,7 @@ fn sync_active() {
         }
     } else {
         ACTIVE.store(false, Ordering::Release);
+        notify_sampler();
         stop_etw_session();
         *latest_lock().lock().unwrap_or_else(|e| e.into_inner()) = FpsSnapshot::default();
         if let Ok(mut b) = etw_buf_lock().lock() {
@@ -500,7 +518,17 @@ fn sampler_main() {
     let mut smooth_dwm_fps: Option<f64> = None;
 
     while ACTIVE.load(Ordering::Acquire) {
-        thread::sleep(Duration::from_millis(350));
+        {
+            let (lock, cvar) = sampler_wake();
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if !*guard && ACTIVE.load(Ordering::Acquire) {
+                let (next_guard, _) = cvar
+                    .wait_timeout(guard, Duration::from_millis(350))
+                    .unwrap_or_else(|e| e.into_inner());
+                guard = next_guard;
+            }
+            *guard = false;
+        }
         if !ACTIVE.load(Ordering::Acquire) {
             break;
         }
@@ -586,5 +614,10 @@ mod tests {
     #[test]
     fn dwm_timing_query_does_not_crash() {
         let _ = read_dwm_timing();
+    }
+
+    #[test]
+    fn fps_sampler_starts_strictly_idle() {
+        assert!(is_idle());
     }
 }

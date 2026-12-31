@@ -450,11 +450,6 @@ function createExtraModules(invoke) {
         const picked = await invoke("pick_folder", { initial: input?.value || "" }).catch(() => null);
         if (picked && input) input.value = picked;
     }));
-    byId("sharing-fsmgmt-btn")?.addEventListener("click", () => {
-        invoke("sharing_action", { action: { kind: "open_fsmgmt" } })
-            .then(([, m]) => show("sharing-status", m))
-            .catch((e) => show("sharing-status", String(e)));
-    });
     byId("sharing-add-form")?.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         const f = ev.currentTarget;
@@ -635,11 +630,6 @@ function createExtraModules(invoke) {
     byId("devices-refresh-btn")?.addEventListener("click", () => void loadDevices());
     byId("devices-search")?.addEventListener("input", renderDevices);
     byId("devices-class-filter")?.addEventListener("change", renderDevices);
-    byId("devices-devmgmt-btn")?.addEventListener("click", () => {
-        invoke("devices_action", { action: { kind: "open_device_manager" } })
-            .then((m) => show("devices-status", m))
-            .catch((e) => show("devices-status", String(e)));
-    });
     for (const btn of document.querySelectorAll("[data-driver-vendor]")) {
         btn.addEventListener("click", () => {
             invoke("devices_action", { action: { kind: "open_vendor", vendor: btn.dataset.driverVendor } })
@@ -647,6 +637,188 @@ function createExtraModules(invoke) {
                 .catch((e) => show("devices-status", String(e)));
         });
     }
+
+    // Peripheral Recovery Sub-Tab (Print Spooler, Audio Stack, Bluetooth & PnP Rescan)
+    let prLoaded = false;
+    async function loadPeripheralRecovery() {
+        await withBusy("pr-load", byId("pr-refresh-btn"), async () => {
+            show("devices-status", "Querying Windows Audio, Bluetooth, Print Spooler & print queues…");
+            try {
+                const snap = await invoke("peripheral_recovery_snapshot");
+                prLoaded = true;
+                const adminBtns = [
+                    "pr-restart-audio-btn",
+                    "pr-restart-bt-btn",
+                    "pr-restart-spooler-btn",
+                    "pr-purge-spool-btn",
+                    "pr-rescan-pnp-btn"
+                ];
+                for (const id of adminBtns) {
+                    const b = byId(id);
+                    if (!b) continue;
+                    b.disabled = !snap.isAdmin;
+                    b.title = snap.isAdmin
+                        ? b.textContent.trim()
+                        : "Restart CoreWatch as Administrator to perform this recovery action";
+                }
+                const svcHost = byId("pr-services");
+                if (svcHost) {
+                    svcHost.replaceChildren(...(snap.services || []).map((s) => {
+                        const chip = element("span", `mod-kpi-chip ${s.running ? "tone-ok" : "tone-crit"}`);
+                        chip.append(
+                            document.createTextNode(`${s.displayName}: `),
+                            element("strong", "", `${s.statusText} (${s.startType})`)
+                        );
+                        return chip;
+                    }));
+                    const privChip = element("span", `mod-kpi-chip ${snap.isAdmin ? "tone-ok" : "tone-purple"}`);
+                    privChip.append(document.createTextNode("Privilege: "), element("strong", "", snap.isAdmin ? "Administrator" : "Standard User"));
+                    svcHost.append(privChip);
+                }
+                const spoolBadge = byId("pr-spool-badge");
+                if (spoolBadge) {
+                    spoolBadge.textContent = `${snap.spoolStuckFiles} stuck file(s)`;
+                    spoolBadge.className = "diag-pill " + (snap.spoolStuckFiles > 0 ? "diag-crit" : "diag-ok");
+                }
+                const audioHost = byId("pr-audio-list");
+                if (audioHost) {
+                    audioHost.replaceChildren();
+                    if (!snap.audioSinks?.length) {
+                        audioHost.append(element("div", "mod-card-sub", "No active audio output devices detected."));
+                    } else {
+                        for (const sink of snap.audioSinks) {
+                            const row = element("div", "mod-card-head");
+                            row.style.padding = "5px 7px";
+                            row.style.borderRadius = "4px";
+                            row.style.border = "1px solid var(--cw-border)";
+                            row.append(element("span", "mod-card-sub", sink.name));
+                            if (sink.isDefault) {
+                                row.append(pill("DEFAULT", "ok"));
+                            } else {
+                                const btn = actionButton("Set Default", () => void runPrAction({ kind: "set_default_audio", endpoint_id: sink.id }, btn));
+                                btn.className = "console-clear-btn";
+                                row.append(btn);
+                            }
+                            audioHost.append(row);
+                        }
+                    }
+                }
+                const pBody = byId("pr-printers-rows");
+                if (pBody) {
+                    pBody.replaceChildren();
+                    if (!snap.printers?.length) {
+                        const tr = document.createElement("tr");
+                        const td = element("td", "driver-text-node", "No printers installed.");
+                        td.colSpan = 5;
+                        tr.append(td);
+                        pBody.append(tr);
+                    } else {
+                        for (const p of snap.printers) {
+                            const tr = document.createElement("tr");
+                            const nameTd = element("td", "", p.name);
+                            if (p.isDefault) nameTd.append(document.createTextNode(" "), pill("DEFAULT", "ok"));
+                            const actTd = document.createElement("td");
+                            const purgeBtn = actionButton("Purge Queue", async () => {
+                                if (!(await confirmDashboardAction(`Purge queue for '${p.name}'?`, "Delete all pending print jobs on this printer?", "Purge"))) return;
+                                await runPrAction({ kind: "purge_printer_queue", printer_name: p.name }, purgeBtn);
+                            });
+                            purgeBtn.className = "console-clear-btn btn-danger";
+                            purgeBtn.disabled = p.jobCount === 0;
+                            actTd.append(purgeBtn);
+                            tr.append(
+                                nameTd,
+                                element("td", "", p.portName || "—"),
+                                element("td", "", p.offline ? pill("OFFLINE", "crit") : pill(p.statusText.toUpperCase(), "ok")),
+                                element("td", "", String(p.jobCount)),
+                                actTd
+                            );
+                            pBody.append(tr);
+                        }
+                    }
+                }
+                const jBody = byId("pr-jobs-rows");
+                if (jBody) {
+                    jBody.replaceChildren();
+                    if (!snap.printJobs?.length) {
+                        const tr = document.createElement("tr");
+                        const td = element("td", "driver-text-node", "Print queue is clear — zero active jobs.");
+                        td.colSpan = 7;
+                        tr.append(td);
+                        jBody.append(tr);
+                    } else {
+                        for (const j of snap.printJobs) {
+                            const tr = document.createElement("tr");
+                            const actTd = document.createElement("td");
+                            const cancelBtn = actionButton("Cancel", () => void runPrAction({ kind: "cancel_print_job", printer_name: j.printerName, job_id: j.jobId }, cancelBtn));
+                            cancelBtn.className = "console-clear-btn btn-danger";
+                            actTd.append(cancelBtn);
+                            tr.append(
+                                element("td", "", `#${j.jobId}`),
+                                element("td", "", j.printerName),
+                                element("td", "", j.document),
+                                element("td", "", j.owner),
+                                element("td", "", `${j.pages} pg · ${j.sizeKb} KB`),
+                                element("td", "", j.status),
+                                actTd
+                            );
+                            jBody.append(tr);
+                        }
+                    }
+                }
+                show("devices-status", `Recovery ready — ${snap.audioSinks.length} audio sink(s), ${snap.printers.length} printer(s), ${snap.printJobs.length} queued job(s).`);
+            } catch (err) {
+                show("devices-status", String(err));
+                toast(String(err), "crit");
+            }
+        });
+    }
+
+    async function runPrAction(action, btn = null) {
+        await withBusy("pr-action", btn, async () => {
+            try {
+                const msg = await invoke("peripheral_recovery_action", { action });
+                show("devices-status", msg);
+                toast(msg, "ok");
+                await loadPeripheralRecovery();
+            } catch (err) {
+                show("devices-status", String(err));
+                toast(String(err), "crit");
+            }
+        });
+    }
+
+    for (const tabBtn of document.querySelectorAll("#devices-subtabs [data-dev-tab]")) {
+        tabBtn.addEventListener("click", () => {
+            const tab = tabBtn.dataset.devTab;
+            for (const b of document.querySelectorAll("#devices-subtabs [data-dev-tab]")) {
+                b.classList.toggle("active", b === tabBtn);
+            }
+            const hw = byId("devices-pane-hardware");
+            const rec = byId("devices-pane-recovery");
+            if (hw) hw.hidden = tab !== "hardware";
+            if (rec) rec.hidden = tab !== "recovery";
+            if (tab === "recovery" && !prLoaded) void loadPeripheralRecovery();
+        });
+    }
+
+    byId("pr-refresh-btn")?.addEventListener("click", () => void loadPeripheralRecovery());
+    byId("pr-restart-audio-btn")?.addEventListener("click", async (ev) => {
+        if (!(await confirmDashboardAction("Restart Audio Stack?", "Audio playback will pause briefly while AudioEndpointBuilder and Audiosrv restart.", "Restart Audio"))) return;
+        await runPrAction({ kind: "restart_audio_stack" }, ev.currentTarget);
+    });
+    byId("pr-restart-bt-btn")?.addEventListener("click", async (ev) => {
+        if (!(await confirmDashboardAction("Restart Bluetooth Service?", "Paired Bluetooth headsets and controllers will briefly reconnect.", "Restart Bluetooth"))) return;
+        await runPrAction({ kind: "restart_bluetooth_stack" }, ev.currentTarget);
+    });
+    byId("pr-restart-spooler-btn")?.addEventListener("click", async (ev) => {
+        if (!(await confirmDashboardAction("Restart Print Spooler?", "Restart the Windows Print Spooler service without deleting queued files.", "Restart Spooler"))) return;
+        await runPrAction({ kind: "restart_spooler", clear_stuck_files: false }, ev.currentTarget);
+    });
+    byId("pr-purge-spool-btn")?.addEventListener("click", async (ev) => {
+        if (!(await confirmDashboardAction("Purge Stuck Spool Files?", "Stop Print Spooler, delete orphaned .spl/.shd files in spool\\PRINTERS, and restart the service.", "Purge & Restart"))) return;
+        await runPrAction({ kind: "restart_spooler", clear_stuck_files: true }, ev.currentTarget);
+    });
+    byId("pr-rescan-pnp-btn")?.addEventListener("click", (ev) => void runPrAction({ kind: "rescan_pnp_hardware" }, ev.currentTarget));
 
     // =========================================================================
     // 4. FILE ORGANIZER (Known Folder Chips + Recursive + Skip Duplicates)
@@ -690,7 +862,7 @@ function createExtraModules(invoke) {
                 element("td", "", r.name),
                 element("td", "", r.folder + "/"),
                 element("td", "mod-card-sub", r.extensions.join(", ")),
-                (() => { const td = document.createElement("td"); td.append(pill(r.enabled ? "ACTIVE" : "OFF", r.enabled ? "ok" : "neutral")); return td; })(),
+                (() => { const td = document.createElement("td"); td.append(pill(r.enabled ? "ACTIVE" : "OFF", r.enabled ? "ok" : "crit")); return td; })(),
                 (() => { const td = document.createElement("td"); td.append(acts); return td; })()
             );
             tbody.append(tr);
@@ -1085,19 +1257,22 @@ function createExtraModules(invoke) {
         }
     }
 
-    function renderCatalog() {
-        const grid = byId("appstore-catalog-grid");
-        const cat = byId("appstore-cat-filter")?.value || "";
-        const q = (byId("appstore-local-filter")?.value || "").trim().toLowerCase();
-        const matches = appCatalog
-            .filter((a) =>
-                (!cat || a.category === cat)
-                && (!q || a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || a.category.toLowerCase().includes(q))
-            )
-            .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-        const installedCount = appCatalog.filter((a) => a.installed).length;
-        grid.replaceChildren();
-        for (const app of matches) {
+    const CATALOG_SECTIONS = [
+        { key: "Developer",     label: "Developer Tools",     icon: "🛠️" },
+        { key: "Runtimes",      label: "Runtimes & SDKs",     icon: "⚙️" },
+        { key: "Gaming",        label: "Gaming",              icon: "🎮" },
+        { key: "Game Dev",      label: "Game Dev",            icon: "🕹️" },
+        { key: "Utilities",     label: "PC Utilities",        icon: "🧰" },
+        { key: "Networking",    label: "Networking & Remote", icon: "🌐" },
+        { key: "Media",         label: "Media & Creative",    icon: "🎬" },
+        { key: "Browsers",      label: "Browsers",            icon: "🌍" },
+        { key: "Communication", label: "Communication",       icon: "💬" },
+    ];
+    const CATALOG_SECTION_MAP = new Map(CATALOG_SECTIONS.map((s) => [s.key, s]));
+    const collapsedCatalogSections = new Set();
+
+    function buildCatalogCard(app) {
+        {
             const versions = Array.isArray(app.versions) && app.versions.length > 1 ? app.versions : null;
             let activeVer = versions
                 ? (versions.find((v) => v.installed) || versions[0])
@@ -1162,7 +1337,7 @@ function createExtraModules(invoke) {
                     essPill.title = "Recommended essential tool";
                     badges.append(essPill);
                 }
-                badges.append(pill(app.category, "neutral"));
+                badges.append(pill(CATALOG_SECTION_MAP.get(app.category)?.label || app.category, "neutral"));
                 cb.checked = selectedPkgIds.has(activeVer.id);
                 card.classList.toggle("is-active", cb.checked);
                 card.classList.toggle("is-installed", Boolean(activeVer.installed));
@@ -1272,9 +1447,95 @@ function createExtraModules(invoke) {
             }
             renderCardState();
             card.append(foot);
-            grid.append(card);
+            return card;
         }
-        show("appstore-status", `Showing ${matches.length} of ${appCatalog.length} curated packages (WinGet · Choco · Scoop) · ${installedCount} installed · ${selectedPkgIds.size} selected.`);
+    }
+
+    function renderCatalog() {
+        const host = byId("appstore-catalog-grid");
+        if (!host) return;
+        const cat = byId("appstore-cat-filter")?.value || "";
+        const q = (byId("appstore-local-filter")?.value || "").trim().toLowerCase();
+        const matches = appCatalog.filter((a) => {
+            if (cat && a.category !== cat) return false;
+            if (!q) return true;
+            const secLabel = (CATALOG_SECTION_MAP.get(a.category)?.label || "").toLowerCase();
+            return a.name.toLowerCase().includes(q)
+                || a.description.toLowerCase().includes(q)
+                || a.id.toLowerCase().includes(q)
+                || a.category.toLowerCase().includes(q)
+                || secLabel.includes(q);
+        });
+        const installedCount = appCatalog.filter((a) => a.installed).length;
+        host.replaceChildren();
+
+        if (!matches.length) {
+            host.append(element("div", "mod-card appstore-empty", "No curated packages match your filter."));
+            show("appstore-status", `Showing 0 of ${appCatalog.length} curated packages (WinGet · Choco · Scoop) · ${installedCount} installed · ${selectedPkgIds.size} selected.`);
+            updateBatchBtn();
+            return;
+        }
+
+        const grouped = new Map();
+        for (const a of matches) {
+            if (!grouped.has(a.category)) grouped.set(a.category, []);
+            grouped.get(a.category).push(a);
+        }
+
+        const orderedKeys = [];
+        for (const s of CATALOG_SECTIONS) {
+            if (grouped.has(s.key)) orderedKeys.push(s.key);
+        }
+        const extraKeys = [...grouped.keys()]
+            .filter((k) => !CATALOG_SECTION_MAP.has(k))
+            .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+        orderedKeys.push(...extraKeys);
+
+        const forceExpand = Boolean(cat || q);
+        for (const key of orderedKeys) {
+            const apps = grouped.get(key)
+                .slice()
+                .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+            const meta = CATALOG_SECTION_MAP.get(key) || { key, label: key, icon: "📦" };
+            const secInstalled = apps.filter((a) => a.installed).length;
+            const isCollapsed = !forceExpand && collapsedCatalogSections.has(key);
+
+            const section = document.createElement("section");
+            section.className = "appstore-section" + (isCollapsed ? " is-collapsed" : "");
+
+            const header = document.createElement("button");
+            header.type = "button";
+            header.className = "appstore-section-head";
+            header.setAttribute("aria-expanded", String(!isCollapsed));
+            const titleWrap = element("span", "appstore-section-title");
+            const chev = element("span", "appstore-section-chev", isCollapsed ? "▸" : "▾");
+            titleWrap.append(chev, element("span", "", `${meta.icon} ${meta.label}`));
+            const metaWrap = element("span", "appstore-section-meta");
+            metaWrap.append(
+                pill(`${apps.length} ${apps.length === 1 ? "app" : "apps"}`, "neutral"),
+                ...(secInstalled > 0 ? [pill(`${secInstalled} installed`, "ok")] : [])
+            );
+            header.append(titleWrap, metaWrap);
+
+            const sectionGrid = element("div", "mod-grid appstore-section-grid");
+            sectionGrid.hidden = isCollapsed;
+            header.addEventListener("click", () => {
+                if (forceExpand) return;
+                const nextCollapsed = !collapsedCatalogSections.has(key);
+                if (nextCollapsed) collapsedCatalogSections.add(key);
+                else collapsedCatalogSections.delete(key);
+                section.classList.toggle("is-collapsed", nextCollapsed);
+                sectionGrid.hidden = nextCollapsed;
+                chev.textContent = nextCollapsed ? "▸" : "▾";
+                header.setAttribute("aria-expanded", String(!nextCollapsed));
+            });
+
+            for (const app of apps) sectionGrid.append(buildCatalogCard(app));
+            section.append(header, sectionGrid);
+            host.append(section);
+        }
+
+        show("appstore-status", `Showing ${matches.length} of ${appCatalog.length} curated packages across ${orderedKeys.length} ${orderedKeys.length === 1 ? "section" : "sections"} (WinGet · Choco · Scoop) · ${installedCount} installed · ${selectedPkgIds.size} selected.`);
         updateBatchBtn();
     }
 
@@ -1342,7 +1603,14 @@ function createExtraModules(invoke) {
                 sel.replaceChildren(new Option(`All Categories (${appCatalog.length})`, ""));
                 const counts = new Map();
                 for (const a of appCatalog) counts.set(a.category, (counts.get(a.category) || 0) + 1);
-                for (const [c, n] of counts) sel.append(new Option(`${c} (${n})`, c));
+                for (const s of CATALOG_SECTIONS) {
+                    const n = counts.get(s.key) || 0;
+                    if (n > 0) sel.append(new Option(`${s.label} (${n})`, s.key));
+                }
+                const extraCats = [...counts.keys()]
+                    .filter((k) => !CATALOG_SECTION_MAP.has(k))
+                    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+                for (const c of extraCats) sel.append(new Option(`${c} (${counts.get(c)})`, c));
                 if (prev) sel.value = prev;
             }
             renderCatalog();
@@ -1541,7 +1809,7 @@ function createExtraModules(invoke) {
                             const errMsg = String(e);
                             byId("github-output-pre").textContent = errMsg;
                             show("github-status", errMsg);
-                            toast(errMsg, "err");
+                            toast(errMsg, "crit");
                         }
                     }));
                     runBuildBtn.className = "console-clear-btn btn-accent-action";
@@ -1729,7 +1997,7 @@ function createExtraModules(invoke) {
     });
     byId("github-releases-btn")?.addEventListener("click", async (ev) => {
         const btn = ev.currentTarget;
-        const slug = await askDashboard("Inspect GitHub Releases", "Enter owner/repo:", { label: "Repository", value: "jonathan820612/CoreWatch-Host-Engine" });
+        const slug = await askDashboard("Inspect GitHub Releases", "Enter owner/repo:", { label: "Repository", value: "jonathan820612/RustCoreWatch-Host-Engine" });
         if (!slug) return;
         await withBusy("github-releases", btn, async () => {
             show("github-status", `Fetching releases for ${slug}…`);

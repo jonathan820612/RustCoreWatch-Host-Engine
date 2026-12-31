@@ -16,4 +16,4 @@ Detects background processes making constant, unnecessary writes that accelerate
 - **Direct Mitigation Actions**: Open File Location, **Lower Process I/O Priority**, or **End Process**.
 
 > [!NOTE]
-> **Anti-Cheat Protection Guardrail:** Critical Windows processes and active anti-cheat executables (`vgc.exe`, `vgtray.exe`, `easyanticheat*.exe`, `beservice.exe`, `eaanticheat*.exe`, `faceit*.exe`, `ace-service64.exe`, `sguard*.exe`) are blocked from I/O priority throttling. See **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)**.
+> **Anti-Cheat Protection Guardrail:** Critical Windows processes and active anti-cheat executables (`vgc.exe`, `vgtray.exe`, `easyanticheat*.exe`, `beservice.exe`, `eaanticheat*.exe`, `faceit*.exe`, `ace-service64.exe`, `sguard*.exe`) are blocked from I/O priority throttling. See **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)**.

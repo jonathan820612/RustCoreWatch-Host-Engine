@@ -1166,6 +1166,21 @@ pub fn scan_leftover_folders(
         return Vec::new();
     }
     let norm_pub = normalize_leftover_token(publisher);
+    let loc_trimmed = install_location.trim().trim_matches('"');
+    let loc_low = loc_trimmed.to_ascii_lowercase();
+    let still_installed_list = list();
+    if still_installed_list.iter().any(|inst| {
+        normalize_leftover_token(&inst.name) == norm_app
+            || (!loc_low.is_empty()
+                && !inst.install_location.trim().is_empty()
+                && inst
+                    .install_location
+                    .trim()
+                    .trim_matches('"')
+                    .eq_ignore_ascii_case(&loc_low))
+    }) {
+        return Vec::new();
+    }
     let roots = leftover_allowed_roots();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -1197,7 +1212,6 @@ pub fn scan_leftover_folders(
         }
     };
 
-    let loc_trimmed = install_location.trim().trim_matches('"');
     if !loc_trimmed.is_empty() {
         let loc_path = PathBuf::from(loc_trimmed);
         if let Some(label) = is_strict_child_of_root(&loc_path, &roots) {
@@ -1249,6 +1263,7 @@ pub fn recycle_leftover_folders(paths: &[String]) -> Result<String, String> {
     }
     let roots = leftover_allowed_roots();
     let mut recycled = 0usize;
+    let mut already_removed = 0usize;
     let mut errors = Vec::new();
     for raw in paths {
         let path = Path::new(raw.trim());
@@ -1270,21 +1285,40 @@ pub fn recycle_leftover_folders(paths: &[String]) -> Result<String, String> {
             ));
             continue;
         }
+        if std::fs::symlink_metadata(path).is_err() {
+            already_removed += 1;
+            continue;
+        }
         match crate::dashboard_actions::recycle_path(path) {
             Ok(()) => recycled += 1,
             Err(e) => errors.push(format!("{}: {e}", path.display())),
         }
     }
-    if recycled == 0 && !errors.is_empty() {
+    if recycled == 0 && already_removed == 0 && !errors.is_empty() {
         return Err(errors.join(" | "));
     }
     if errors.is_empty() {
-        Ok(format!(
-            "Moved {recycled} leftover folder(s) to the Windows Recycle Bin."
-        ))
+        if recycled == 0 && already_removed > 0 {
+            Ok(format!(
+                "All {already_removed} selected folder(s) were already removed by the uninstaller."
+            ))
+        } else if already_removed > 0 {
+            Ok(format!(
+                "Moved {recycled} leftover folder(s) to Recycle Bin ({already_removed} already removed by uninstaller)."
+            ))
+        } else {
+            Ok(format!(
+                "Moved {recycled} leftover folder(s) to the Windows Recycle Bin."
+            ))
+        }
     } else {
+        let extra = if already_removed > 0 {
+            format!(", {already_removed} already removed")
+        } else {
+            String::new()
+        };
         Ok(format!(
-            "Moved {recycled} folder(s) to Recycle Bin; {} skipped/failed: {}",
+            "Moved {recycled} folder(s) to Recycle Bin{extra}; {} skipped/failed: {}",
             errors.len(),
             errors.join(" | ")
         ))
@@ -1427,6 +1461,18 @@ mod tests {
         assert!(!is_safe_leftover_name("windows"));
         assert!(!is_safe_leftover_name("microsoft"));
         assert!(!is_safe_leftover_name("adobe"));
+    }
+
+    #[test]
+    fn recycle_leftovers_treats_already_removed_paths_gracefully() {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let fake = PathBuf::from(local).join("CoreWatchNonExistentTestApp_99887766");
+            if !fake.exists() {
+                let res = recycle_leftover_folders(&[fake.to_string_lossy().into_owned()])
+                    .expect("missing leftover path should not error");
+                assert!(res.contains("already removed"), "got: {res}");
+            }
+        }
     }
 
     #[test]

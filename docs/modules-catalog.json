@@ -3,8 +3,8 @@
   "presets": [
     {
       "id": "full",
-      "name": "Full Installation — All 29 Tabs & Modules (Recommended)",
-      "description": "Installs RustCoreWatch Dashboard plus all 29 built-in native Rust modules across Network, System, Ops & Guard, Dev & Work, WriteWatch, Gaming Capture & Compare, RGB Studio, and Thermal & Cooling Lab."
+      "name": "Full Installation — All 34 Tabs & Modules (Recommended)",
+      "description": "Installs RustCoreWatch Dashboard plus all 34 built-in native Rust modules across Network, System, Ops & Guard, Dev & Work, SSD Write Monitor, Gaming Library, Capture & Compare, Creator Studio, Phone Link, RGB Studio, and Thermal & Cooling Lab."
     },
     {
       "id": "essentials",
@@ -42,10 +42,11 @@
       "navSlot": "top",
       "tabButtonId": "tabNetwork",
       "panelId": "viewNetworkManagerPanel",
-      "description": "Adapter IPv4/DHCP/DNS provisioning, Ping, Traceroute, Port Tester, Wi-Fi RSSI, and Routing Table.",
+      "description": "Adapter IPv4/DHCP/DNS provisioning, Ping, Traceroute, Port Tester, Wi-Fi RSSI, Routing Table, App Traffic & Firewall, and Hosts File Editor.",
       "files": [
         "src\\network.rs",
-        "src\\network_test.rs"
+        "src\\network_test.rs",
+        "src\\power_tools.rs"
       ],
       "installerTypes": ["full", "gamer", "itpro", "developer"],
       "defaultEnabled": true
@@ -59,9 +60,10 @@
       "navSlot": "top",
       "tabButtonId": "tabTasksPorts",
       "panelId": "viewTasksPortsPanel",
-      "description": "Live processes, Windows services health inspector, and open TCP/UDP listening sockets.",
+      "description": "Live processes, Windows services health inspector, open TCP/UDP listening sockets, File Locksmith, and PATH Editor.",
       "files": [
-        "src\\tasks.rs"
+        "src\\tasks.rs",
+        "src\\power_tools.rs"
       ],
       "installerTypes": ["full", "essentials", "gamer", "itpro", "developer"],
       "defaultEnabled": true
@@ -165,16 +167,17 @@
     },
     {
       "id": "homelab",
-      "name": "Multi-PC / Homelab Monitor",
-      "shortName": "Homelab Monitor",
+      "name": "CoreWatch LAN Mesh & Homelab Fleet (Proxmox VE, TrueNAS, Home Assistant & OPNsense)",
+      "shortName": "LAN Mesh & Homelab",
       "icon": "🌐",
       "group": "Developer & Work",
       "navSlot": "dev",
       "tabButtonId": "tabHomelab",
       "panelId": "viewHomelabPanel",
-      "description": "Monitor secondary desktops, servers, or NAS devices via SSH, WinRM, or HTTP/ICMP probes from one dashboard.",
+      "description": "Opt-in LAN Mesh discovery & control plus complete Proxmox VE, TrueNAS, Home Assistant, and OPNsense management from one dashboard.",
       "files": [
-        "src\\homelab.rs"
+        "src\\homelab.rs",
+        "src\\proxmox.rs"
       ],
       "installerTypes": ["full", "itpro", "developer"],
       "defaultEnabled": true
@@ -316,7 +319,7 @@
       "navSlot": "system",
       "tabButtonId": "tabInstalledApps",
       "panelId": "viewInstalledAppsPanel",
-      "description": "Unified software inventory, WinGet/PowerShell/CoreWatch update scanning, interactive & one-click upgrades, package search, and curated app launcher.",
+      "description": "Unified software inventory, Bulk Uninstall, post-uninstall leftover scanner, WinGet/PowerShell/CoreWatch update scanning, Pin/Skip versions, and Package Bundle Export/Import.",
       "files": [
         "src\\installed_apps.rs",
         "src\\update_center.rs",
@@ -334,17 +337,18 @@
       "navSlot": "system",
       "tabButtonId": "tabDiskMap",
       "panelId": "viewDiskMapPanel",
-      "description": "Multithreaded WizTree-style visual storage treemap, largest files, and extension breakdown.",
+      "description": "Multithreaded WizTree-style visual storage treemap, largest files, extension breakdown, and Safe Disk & Cache Cleaner.",
       "files": [
-        "src\\disk_map.rs"
+        "src\\disk_map.rs",
+        "src\\power_tools.rs"
       ],
       "installerTypes": ["full", "essentials", "gamer", "itpro", "developer"],
       "defaultEnabled": true
     },
     {
       "id": "writewatch",
-      "name": "WriteWatch (Live SSD Write & Wear Monitor)",
-      "shortName": "WriteWatch",
+      "name": "SSD Write Monitor (Live SSD Write & Wear Monitor)",
+      "shortName": "SSD Write Monitor",
       "icon": "✍️",
       "group": "Apps & Storage",
       "navSlot": "system",
@@ -492,16 +496,17 @@
     },
     {
       "id": "steamprofile",
-      "name": "Steam Profile & Game Roulette",
-      "shortName": "Steam Profile",
+      "name": "Gaming Library (Steam, Epic, GOG, EA, Ubisoft & Game Roulette)",
+      "shortName": "Gaming Library",
       "icon": "🎲",
       "group": "Gaming & RGB",
       "navSlot": "gaming",
       "tabButtonId": "tabSteamProfile",
       "panelId": "viewSteamProfilePanel",
-      "description": "Local Steam library & Web API profile metrics, owned vs installed tracker, 1-click install/play, and Game Roulette.",
+      "description": "Separate provider tabs for Steam (Web API profile, avatar & library), Epic Games, GOG, EA, and Ubisoft with smart auto-detection, custom library folders, in-app store install, Open Launcher actions, and cross-store Game Roulette.",
       "files": [
-        "src\\steam_profile.rs"
+        "src\\steam_profile.rs",
+        "src\\game_stores.rs"
       ],
       "installerTypes": ["full", "gamer", "essentials"],
       "defaultEnabled": true
@@ -515,7 +520,7 @@
       "navSlot": "ops",
       "tabButtonId": "tabPhoneLink",
       "panelId": "viewPhoneLinkPanel",
-      "description": "USB & Wireless ADB telemetry, scrcpy screen mirroring, screenshots, file push, and media remote controls.",
+      "description": "USB & Wireless ADB telemetry, live SMS/RCS messaging with auto-sync & auto-send, notification mirroring, clipboard sync, scrcpy screen mirroring, screenshots, file push, and media remote controls.",
       "files": [
         "src\\phone_link.rs"
       ],
@@ -569,6 +574,24 @@
         "src\\plugins.rs"
       ],
       "installerTypes": ["full", "essentials", "gamer", "itpro", "developer"],
+      "defaultEnabled": true
+    },
+    {
+      "id": "winsystem",
+      "name": "Windows System (Reversible OS Preferences & Lockout Safety)",
+      "shortName": "Windows System",
+      "icon": "🪟",
+      "group": "System & Administration",
+      "navSlot": "system",
+      "tabButtonId": "tabWindowsSystem",
+      "panelId": "viewWindowsSystemPanel",
+      "description": "Native reversible Windows post-install preferences: privacy/telemetry, account lockout policy, Win11 classic context menu, Explorer/taskbar UX, HAGS/USB power, updates, and background cleanup with automatic snapshot rollback.",
+      "files": [
+        "src\\windows_system.rs",
+        "ui\\windows-system.js",
+        "ui\\windows-system.css"
+      ],
+      "installerTypes": ["full", "essentials", "gamer", "creator", "itpro", "developer"],
       "defaultEnabled": true
     }
   ]

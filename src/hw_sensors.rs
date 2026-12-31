@@ -684,8 +684,17 @@ fn ite_chip_name(id: u16) -> Option<&'static str> {
         0x8665 => "ITE IT8665E",
         0x8628 => "ITE IT8628E",
         0x8625 => "ITE IT8625E",
+        0x8623 => "ITE IT8623E",
+        0x8622 => "ITE IT8622E",
         0x8620 => "ITE IT8620E",
+        0x8659 => "ITE IT8659E",
+        0x8668 => "ITE IT8668E",
+        0x8671 => "ITE IT8671E",
+        0x8685 => "ITE IT8685E",
+        0x8693 => "ITE IT8693E",
+        0x8786 => "ITE IT8786E",
         0x8790 => "ITE IT8790E",
+        0x8791 => "ITE IT8791E",
         0x8792 | 0x8733 => "ITE IT8792E",
         0x8795 => "ITE IT8795E",
         0x8772 => "ITE IT8772E",
@@ -732,6 +741,15 @@ fn ite_has_ext_reg(id: u16) -> bool {
             | 0x8696
             | 0x8772
     )
+}
+
+fn decode_ite_16bit_rpm(lsb: u8, msb: u8) -> u32 {
+    let raw = (u32::from(msb) << 8) | u32::from(lsb);
+    if raw > 0x3F && raw < 0xFFFF {
+        1_350_000 / (raw * 2)
+    } else {
+        0
+    }
 }
 
 fn ite_fan_layout(id: u16) -> &'static [(u8, u8, Option<u8>, Option<u8>)] {
@@ -958,24 +976,29 @@ impl SuperIoManager {
             }
 
             // Try ITE IT86xx / IT87xx first.
-            // On secondary slot 0x4E (IT8792E), check whether config mode is already open before calling it87_enter.
-            let pre_open_ite = slot == 1
-                && lpc_superio_inw(&lpc, 0x20)
-                    .ok()
-                    .and_then(ite_chip_name)
-                    .is_some();
-            if pre_open_ite || it87_enter(&lpc, slot).is_ok() {
-                let chip_id = lpc_superio_inw(&lpc, 0x20).unwrap_or(0xFFFF);
+            // Check whether config mode is already open before calling it87_enter, and retry once on 0xFFFF.
+            let pre_open_ite = lpc_superio_inw(&lpc, 0x20)
+                .ok()
+                .and_then(ite_chip_name)
+                .is_some();
+            let entered = pre_open_ite || it87_enter(&lpc, slot).is_ok();
+            if entered {
+                let mut chip_id = lpc_superio_inw(&lpc, 0x20).unwrap_or(0xFFFF);
+                if chip_id == 0xFFFF {
+                    it87_exit(&lpc, slot);
+                    if it87_enter(&lpc, slot).is_ok() {
+                        chip_id = lpc_superio_inw(&lpc, 0x20).unwrap_or(0xFFFF);
+                    }
+                }
                 if let Some(name) = ite_chip_name(chip_id) {
                     // CRITICAL: find_bars MUST run INSIDE SuperIO config mode while chip_id != 0xFF!
                     let bars_ok = lpc_find_bars(&lpc).is_ok();
                     let mut base = 0u16;
+                    let mut active = false;
                     if bars_ok && lpc_superio_outb(&lpc, 0x07, 0x04).is_ok() {
-                        let active = (lpc_superio_inb(&lpc, 0x30).unwrap_or(0) & 1) != 0;
+                        active = (lpc_superio_inb(&lpc, 0x30).unwrap_or(0) & 1) != 0;
                         let candidate = lpc_superio_inw(&lpc, 0x60).unwrap_or(0) & 0xFFF8;
-                        if (active || is_ite_secondary(chip_id))
-                            && (0x100..0xFF00).contains(&candidate)
-                        {
+                        if (0x100..0xFF00).contains(&candidate) {
                             base = candidate;
                         }
                     }
@@ -991,6 +1014,12 @@ impl SuperIoManager {
                             has_ext_reg: ite_has_ext_reg(chip_id),
                             has_alt_6th: matches!(chip_id, 0x8625 | 0x8665),
                         };
+                        let ec_live = active
+                            || is_ite_secondary(chip_id)
+                            || chip.read_ec(0x00).is_ok_and(|v| v != 0xFF);
+                        if !ec_live {
+                            continue;
+                        }
                         if let Ok(modes) = chip.read_ec(0x0C) {
                             let fan_len = ite_fan_layout(chip_id).len();
                             if fan_len >= 5 {
@@ -1060,20 +1089,21 @@ impl SuperIoManager {
         };
         let multi_chip = self.chips.len() > 1;
         for (chip_idx, chip) in self.chips.iter().enumerate() {
+            let slot_id = chip.slot as usize;
             snap.chips
                 .push(format!("{} @ 0x{:04X}", chip.name, chip.base));
             match chip.kind {
                 SuperIoKind::Ite(chip_id) => {
                     let fan_regs = ite_fan_layout(chip_id);
                     for (idx, &(lsb_r, msb_r, pwm_r, mode_r)) in fan_regs.iter().enumerate() {
-                        let lsb = chip.read_ec(lsb_r).unwrap_or(0xFF);
-                        let msb = chip.read_ec(msb_r).unwrap_or(0xFF);
+                        let mut lsb = chip.read_ec(lsb_r).unwrap_or(0xFF);
+                        let mut msb = chip.read_ec(msb_r).unwrap_or(0xFF);
                         let raw = (u32::from(msb) << 8) | u32::from(lsb);
-                        let rpm = if raw > 0x3F && raw < 0xFFFF {
-                            1_350_000 / (raw * 2)
-                        } else {
-                            0
-                        };
+                        if raw == 0xFFFF || raw == 0x0000 {
+                            lsb = chip.read_ec(lsb_r).unwrap_or(0xFF);
+                            msb = chip.read_ec(msb_r).unwrap_or(0xFF);
+                        }
+                        let rpm = decode_ite_16bit_rpm(lsb, msb);
                         let mode_byte = mode_r.and_then(|mr| chip.read_ec(mr).ok());
                         let controllable =
                             pwm_r.is_some() && mode_r.is_some() && mode_byte.is_some();
@@ -1092,9 +1122,9 @@ impl SuperIoManager {
                         };
                         let enabled_header = idx < 3 || !chip.disabled_fans[idx];
                         if rpm > 0 || (controllable && enabled_header) {
-                            let id = format!("native/sio/{chip_idx}/fan/{}", idx + 1);
+                            let id = format!("native/sio/{slot_id}/fan/{}", idx + 1);
                             let control_id = controllable
-                                .then(|| format!("native/sio/{chip_idx}/ctrl/{}", idx + 1));
+                                .then(|| format!("native/sio/{slot_id}/ctrl/{}", idx + 1));
                             snap.fans.push(NativeFanReading {
                                 id,
                                 control_id,
@@ -1129,7 +1159,7 @@ impl SuperIoManager {
                             let temp = raw as i8;
                             if (8..=118).contains(&temp) {
                                 snap.temperatures.push(ProviderTemp {
-                                    id: format!("native/sio/{chip_idx}/temp/{}", idx + 1),
+                                    id: format!("native/sio/{slot_id}/temp/{}", idx + 1),
                                     name: if multi_chip {
                                         format!(
                                             "{} Temp #{}",
@@ -1170,9 +1200,9 @@ impl SuperIoManager {
                             .map(|v| ((f64::from(v) / 255.0) * 100.0).round());
                         let controllable = pwm.is_some();
                         if rpm > 0 || controllable {
-                            let id = format!("native/sio/{chip_idx}/fan/{}", idx + 1);
+                            let id = format!("native/sio/{slot_id}/fan/{}", idx + 1);
                             let control_id = controllable
-                                .then(|| format!("native/sio/{chip_idx}/ctrl/{}", idx + 1));
+                                .then(|| format!("native/sio/{slot_id}/ctrl/{}", idx + 1));
                             snap.fans.push(NativeFanReading {
                                 id,
                                 control_id,
@@ -1201,7 +1231,7 @@ impl SuperIoManager {
                             let temp = raw as i8;
                             if (8..=118).contains(&temp) {
                                 snap.temperatures.push(ProviderTemp {
-                                    id: format!("native/sio/{chip_idx}/temp/{}", idx + 1),
+                                    id: format!("native/sio/{slot_id}/temp/{}", idx + 1),
                                     name: if multi_chip {
                                         format!(
                                             "{} Temp #{}",
@@ -1224,7 +1254,7 @@ impl SuperIoManager {
                     let _ = chip.write_ec(0x4E, 0);
                 }
             }
-            let _ = chip.slot;
+            let _ = chip_idx;
         }
         snap
     }
@@ -1232,14 +1262,19 @@ impl SuperIoManager {
     fn parse_control_id(control_id: &str) -> Option<(usize, usize)> {
         let rest = control_id.strip_prefix("native/sio/")?;
         let (c_str, f_str) = rest.split_once("/ctrl/")?;
-        let chip_idx: usize = c_str.parse().ok()?;
+        let slot_id: usize = c_str.parse().ok()?;
         let fan_1based: usize = f_str.parse().ok()?;
-        (fan_1based >= 1).then_some((chip_idx, fan_1based - 1))
+        (fan_1based >= 1).then_some((slot_id, fan_1based - 1))
     }
 
     fn set_pwm(&mut self, control_id: &str, percent: u8) -> Result<(), String> {
-        let (chip_idx, fan_idx) = Self::parse_control_id(control_id)
+        let (slot_id, fan_idx) = Self::parse_control_id(control_id)
             .ok_or_else(|| format!("Unknown native fan control ID: {control_id}"))?;
+        let chip_idx = self
+            .chips
+            .iter()
+            .position(|c| c.slot as usize == slot_id)
+            .ok_or("SuperIO chip slot not detected")?;
         let chip_kind = self
             .chips
             .get(chip_idx)
@@ -2034,6 +2069,16 @@ mod tests {
         assert!(is_ite_secondary(0x8792));
         assert_eq!(ite_fan_layout(0x8688).len(), 6);
         assert_eq!(ite_fan_layout(0x8733).len(), 3);
+    }
+
+    #[test]
+    fn decodes_ite_16bit_tachometer_rpm_accurately() {
+        assert_eq!(decode_ite_16bit_rpm(0x46, 0x02), 1159);
+        assert_eq!(decode_ite_16bit_rpm(0x28, 0x03), 835);
+        assert_eq!(decode_ite_16bit_rpm(0x13, 0x03), 857);
+        assert_eq!(decode_ite_16bit_rpm(0xFF, 0xFF), 0);
+        assert_eq!(decode_ite_16bit_rpm(0x00, 0x00), 0);
+        assert_eq!(decode_ite_16bit_rpm(0x3F, 0x00), 0);
     }
 
     #[test]

@@ -187,7 +187,8 @@
     background: rgba(var(--cw-bg-app-rgb, 13, 17, 23), 0.55);
 }
 .ww-watch-events-wrap {
-    max-height: 145px;
+    min-height: 145px;
+    max-height: min(44vh, 480px);
     overflow: auto;
     border: 1px solid var(--cw-border);
     border-radius: 3px;

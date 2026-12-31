@@ -192,8 +192,8 @@ function createDiskMap(invoke) {
         left.append(element("span", "", `${icon} ${details}`));
 
         const right = element("div", "panel-actions");
-        const wwBtn = action("✍️ WriteWatch", () => void window.cwApp?.selectView?.("writewatch"));
-        wwBtn.title = "Inspect live apps writing to this SSD in WriteWatch";
+        const wwBtn = action("✍️ SSD Write Monitor", () => void window.cwApp?.selectView?.("writewatch"));
+        wwBtn.title = "Inspect live apps writing to this SSD in SSD Write Monitor";
         right.append(wwBtn);
         banner.replaceChildren(left, right);
     }
@@ -927,6 +927,166 @@ function createDiskMap(invoke) {
             evictTimer = 0;
         }
     }
+
+    // ---- Safe Disk & Cache Cleaner (Roadmap Section 6) ----
+    const cacheBox = byId("disk-map-cache-box");
+    const cacheList = byId("disk-map-cache-list");
+    const cacheFound = byId("disk-map-cache-found");
+    const cacheTotal = byId("disk-map-cache-total");
+    const cacheCleanBtn = byId("disk-map-cache-clean");
+    let scannedCaches = [];
+    const selectedCacheIds = new Set();
+    function updateCacheSelectionUi() {
+        const bytes = scannedCaches.filter((c) => selectedCacheIds.has(c.id)).reduce((a, c) => a + (c.sizeBytes || 0), 0);
+        if (cacheTotal) cacheTotal.textContent = `Selected: ${size(bytes)}`;
+        if (cacheCleanBtn) cacheCleanBtn.disabled = selectedCacheIds.size === 0;
+    }
+    async function scanSafeCaches() {
+        if (!cacheList) return;
+        cacheList.replaceChildren(element("div", "mod-card-sub", "Scanning safe cache folders…"));
+        if (cacheFound) cacheFound.textContent = "Reclaimable: Scanning…";
+        try {
+            scannedCaches = await invoke("power_tools_action", { action: { kind: "scan_safe_caches" } });
+            selectedCacheIds.clear();
+            const totalBytes = scannedCaches.reduce((sum, c) => sum + (c.sizeBytes || 0), 0);
+            if (cacheFound) cacheFound.textContent = `Reclaimable: ${size(totalBytes)}`;
+            cacheList.replaceChildren();
+            for (const c of scannedCaches) {
+                const isEmpty = !c.sizeBytes;
+                const card = element("label", "disk-map-cache-card" + (isEmpty ? " is-empty" : ""));
+                card.title = c.description || c.path || c.label;
+                card.dataset.cacheId = c.id;
+
+                const top = element("div", "disk-map-cache-top");
+                const checkWrap = element("div", "disk-map-cache-check");
+                const cb = document.createElement("input");
+                cb.type = "checkbox";
+                cb.disabled = isEmpty;
+                cb.addEventListener("change", () => {
+                    if (cb.checked) selectedCacheIds.add(c.id);
+                    else selectedCacheIds.delete(c.id);
+                    card.classList.toggle("is-selected", cb.checked);
+                    updateCacheSelectionUi();
+                });
+                checkWrap.append(cb, element("span", "disk-map-cache-title", c.label));
+
+                const szCls = "disk-map-cache-size" + (isEmpty ? " is-zero" : c.sizeBytes >= 100 * 1024 * 1024 ? " is-large" : "");
+                top.append(checkWrap, element("span", szCls, size(c.sizeBytes)));
+
+                const meta = element("div", "disk-map-cache-meta");
+                const badges = element("span", "disk-map-cache-badges");
+                badges.append(element("span", "diag-pill diag-neutral", c.category));
+                if (c.requiresAdmin) badges.append(element("span", "diag-pill diag-warn", "Admin"));
+                const filesTxt = isEmpty ? "Empty" : `${(c.fileCount || 0).toLocaleString()} ${c.fileCount === 1 ? "file" : "files"}`;
+                meta.append(badges, element("span", "disk-map-cache-files", filesTxt));
+
+                card.append(top, meta);
+                if (c.description || c.path) {
+                    card.append(element("div", "disk-map-cache-desc", c.description || c.path));
+                }
+                cacheList.append(card);
+            }
+            updateCacheSelectionUi();
+        } catch (err) {
+            if (cacheFound) cacheFound.textContent = "Reclaimable: —";
+            cacheList.textContent = String(err);
+        }
+    }
+    byId("disk-map-cache-selall")?.addEventListener("click", () => {
+        if (!cacheList) return;
+        for (const card of cacheList.querySelectorAll(".disk-map-cache-card")) {
+            const cb = card.querySelector('input[type="checkbox"]');
+            if (!cb || cb.disabled) continue;
+            cb.checked = true;
+            selectedCacheIds.add(card.dataset.cacheId);
+            card.classList.add("is-selected");
+        }
+        updateCacheSelectionUi();
+    });
+    byId("disk-map-cache-clear")?.addEventListener("click", () => {
+        if (!cacheList) return;
+        selectedCacheIds.clear();
+        for (const card of cacheList.querySelectorAll(".disk-map-cache-card")) {
+            const cb = card.querySelector('input[type="checkbox"]');
+            if (cb) cb.checked = false;
+            card.classList.remove("is-selected");
+        }
+        updateCacheSelectionUi();
+    });
+    byId("disk-map-cache-toggle")?.addEventListener("click", () => {
+        if (!cacheBox) return;
+        cacheBox.hidden = !cacheBox.hidden;
+        if (!cacheBox.hidden && !scannedCaches.length) void scanSafeCaches();
+    });
+    byId("disk-map-cache-close")?.addEventListener("click", () => { if (cacheBox) cacheBox.hidden = true; });
+    byId("disk-map-cache-scan")?.addEventListener("click", () => void scanSafeCaches());
+    byId("disk-map-cache-clean")?.addEventListener("click", async () => {
+        if (!selectedCacheIds.size) return;
+        const toRecycle = Boolean(byId("disk-map-cache-recycle")?.checked);
+        const modeTxt = toRecycle ? "move to the Windows Recycle Bin" : "permanently delete";
+        if (!(await confirmDashboardAction("Clean Selected Caches?", `Clean ${selectedCacheIds.size} selected cache category(s) (${modeTxt})? Locked files in use will be safely skipped.`, "Clean Caches"))) return;
+        try {
+            const res = await invoke("power_tools_action", {
+                action: { kind: "clean_safe_caches", ids: [...selectedCacheIds], to_recycle_bin: toRecycle }
+            });
+            window.showToast?.(`${res.message} (${size(res.freedBytes)})`, "ok");
+            await scanSafeCaches();
+        } catch (err) {
+            window.showToast?.(String(err), "crit");
+        }
+    });
+
+    // ---- Inline File Locksmith ("Who's Locking?") ----
+    const dmLockBox = byId("disk-map-locksmith-box");
+    const dmLockTitle = byId("disk-map-locksmith-title");
+    const dmLockResults = byId("disk-map-locksmith-results");
+    byId("disk-map-locksmith-close")?.addEventListener("click", () => { if (dmLockBox) dmLockBox.hidden = true; });
+    byId("disk-map-sel-locksmith")?.addEventListener("click", async () => {
+        if (!selectedItem?.path || !dmLockBox || !dmLockResults) return;
+        dmLockBox.hidden = false;
+        if (dmLockTitle) dmLockTitle.textContent = `🔓 Who's Locking: ${selectedItem.name || selectedItem.path}`;
+        dmLockResults.textContent = "Checking Windows Restart Manager…";
+        try {
+            const lockers = await invoke("power_tools_action", { action: { kind: "find_file_lockers", path: selectedItem.path } });
+            if (!Array.isArray(lockers) || !lockers.length) {
+                dmLockResults.replaceChildren(element("div", "mod-card-sub", "No running processes are locking this item."));
+                return;
+            }
+            const wrap = element("div", "disk-map-offenders-list");
+            for (const p of lockers) {
+                const row = element("div", "disk-map-offender-card");
+                const meta = element("div", "disk-map-offender-meta");
+                meta.append(
+                    element("strong", "", `${p.name} (PID ${p.pid})`),
+                    element("small", "", p.appType || "")
+                );
+                row.append(meta);
+                if (p.protected) {
+                    row.append(element("span", "diag-pill diag-warn", p.protectedReason || "Protected"));
+                } else if (p.token) {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "console-clear-btn btn-danger";
+                    btn.textContent = "⏹ End Process";
+                    btn.addEventListener("click", async () => {
+                        if (!(await confirmDashboardAction(`End ${p.name}?`, `Terminate PID ${p.pid} to release the lock?`, "End Process"))) return;
+                        try {
+                            await invoke("power_tools_action", { action: { kind: "end_locker_process", pid: p.pid, token: p.token } });
+                            window.showToast?.(`Ended ${p.name}`, "ok");
+                            byId("disk-map-sel-locksmith")?.click();
+                        } catch (err) {
+                            window.showToast?.(String(err), "crit");
+                        }
+                    });
+                    row.append(btn);
+                }
+                wrap.append(row);
+            }
+            dmLockResults.replaceChildren(wrap);
+        } catch (err) {
+            dmLockResults.textContent = String(err);
+        }
+    });
 
     return {
         async show(target) {

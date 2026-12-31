@@ -240,7 +240,8 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    max-height: 280px;
+    min-height: 220px;
+    max-height: min(56vh, 640px);
     overflow-y: auto;
 }
 

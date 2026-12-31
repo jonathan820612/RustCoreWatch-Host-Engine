@@ -416,7 +416,7 @@ function createModulesHub(invoke, helpers) {
 
             tr.append(
                 nameTd,
-                (() => { const td = document.createElement("td"); td.append(pill(e.enabled ? "ENABLED" : "DISABLED", e.enabled ? "ok" : "neutral")); return td; })(),
+                (() => { const td = document.createElement("td"); td.append(pill(e.enabled ? "ENABLED" : "DISABLED", e.enabled ? "ok" : "crit")); return td; })(),
                 element("td", "", `${e.scope} · ${e.source}`),
                 element("td", "mod-card-sub mod-mono", e.command),
                 (() => { const td = document.createElement("td"); td.append(acts); return td; })()
@@ -473,8 +473,8 @@ function createModulesHub(invoke, helpers) {
         gpu_vram_pct: { label: "GPU VRAM Usage (% ≥)", defaultThreshold: 92 },
         fan_rpm_low: { label: "Fan / Pump RPM Low (≤)", defaultThreshold: 500 },
         drive_free_pct: { label: "Drive Free (% ≤)", defaultThreshold: 10, targetLabel: "Drive Letter (optional)", targetPlaceholder: "e.g. C: or D: (blank = any)" },
-        disk_write_mbps: { label: "WriteWatch Disk Write (MB/s ≥)", defaultThreshold: 100, targetLabel: "Process Name (optional)", targetPlaceholder: "e.g. obs64.exe (blank = system)" },
-        writewatch_burn_gb_day: { label: "WriteWatch Burn Rate (GB/day ≥)", defaultThreshold: 250 },
+        disk_write_mbps: { label: "SSD Write Monitor Disk Write (MB/s ≥)", defaultThreshold: 100, targetLabel: "Process Name (optional)", targetPlaceholder: "e.g. obs64.exe (blank = system)" },
+        writewatch_burn_gb_day: { label: "SSD Write Monitor Burn Rate (GB/day ≥)", defaultThreshold: 250 },
         nvme_temp: { label: "NVMe / Storage Temp (°C ≥)", defaultThreshold: 70 },
         internet_down: { label: "Network Route Lost", defaultThreshold: 1, isBool: true },
         net_rx_mbps: { label: "Download Traffic (Mbps ≥)", defaultThreshold: 100 },
@@ -560,7 +560,7 @@ function createModulesHub(invoke, helpers) {
                 element("td", "", r.name),
                 metricCell,
                 element("td", "", timingText),
-                (() => { const td = document.createElement("td"); td.append(pill(alertsData.muted ? "MUTED" : r.enabled ? "ARMED" : "PAUSED", alertsData.muted ? "warn" : r.enabled ? "ok" : "neutral")); return td; })(),
+                (() => { const td = document.createElement("td"); td.append(pill(alertsData.muted ? "MUTED" : r.enabled ? "ARMED" : "PAUSED", alertsData.muted ? "warn" : r.enabled ? "ok" : "crit")); return td; })(),
                 (() => { const td = document.createElement("td"); td.append(acts); return td; })()
             );
             rulesBody.append(tr);
@@ -742,7 +742,119 @@ function createModulesHub(invoke, helpers) {
         });
     }
 
+    let batterySleepLoaded = false;
+    async function loadSleepAnalysis() {
+        await withBusy("battery-sleep", byId("battery-sleep-refresh-btn"), async () => {
+            show("battery-status", "Analyzing native Windows sleep/standby Event Logs, wake sources & power requests…");
+            try {
+                const sa = await invoke("battery_sleep_analysis");
+                batterySleepLoaded = true;
+                const kpiEl = byId("battery-sleep-kpi");
+                if (kpiEl) {
+                    kpiEl.replaceChildren(
+                        kpiCard("7-Day Sleep Cycles", String(sa.sleepCount7d ?? 0)),
+                        kpiCard("Last Wake Source", sa.lastWakeSummary || "—"),
+                        kpiCard("Wake-Armed Devices", String(sa.wakeArmedDevices?.length ?? 0)),
+                        kpiCard("Sleep Blockers", String(sa.activePowerRequests?.length ?? 0), (sa.activePowerRequests?.length ?? 0) > 0 ? "warn" : "ok"),
+                        kpiCard("Avg Standby Drain", sa.avgDrainPctPerHr != null ? `${sa.avgDrainPctPerHr}% / hr` : "N/A")
+                    );
+                }
+                const warnEl = byId("battery-sleep-warnings");
+                if (warnEl) {
+                    if (sa.warnings?.length) {
+                        warnEl.hidden = false;
+                        warnEl.textContent = "⚠ " + sa.warnings.join(" · ");
+                    } else {
+                        warnEl.hidden = true;
+                    }
+                }
+                const tbody = byId("battery-sleep-rows");
+                if (tbody) {
+                    tbody.replaceChildren();
+                    if (!sa.sessions?.length) {
+                        const tr = document.createElement("tr");
+                        const td = element("td", "driver-text-node", "No sleep or Modern Standby transitions recorded in the last 7 days.");
+                        td.colSpan = 5;
+                        tr.append(td);
+                        tbody.append(tr);
+                    } else {
+                        for (const s of sa.sessions) {
+                            const tr = document.createElement("tr");
+                            const dur = s.durationMin >= 60 ? `${Math.floor(s.durationMin / 60)}h ${s.durationMin % 60}m` : `${s.durationMin}m`;
+                            const drain = s.drainPercent != null ? `${s.drainPercent}% (${s.drainPctPerHr ?? "—"}%/hr)` : "—";
+                            tr.append(
+                                element("td", "", s.mode || "Sleep"),
+                                element("td", "", fmtTime(s.enteredMs)),
+                                element("td", "", dur),
+                                element("td", "", s.wakeSource || "—"),
+                                element("td", "", drain)
+                            );
+                            tbody.append(tr);
+                        }
+                    }
+                }
+                const reqHost = byId("battery-sleep-requests");
+                if (reqHost) {
+                    if (!sa.isAdmin) {
+                        reqHost.replaceChildren(pill("ADMIN REQUIRED", "crit"), document.createTextNode(" Restart CoreWatch as Administrator to inspect powercfg /requests."));
+                    } else if (!sa.activePowerRequests?.length) {
+                        reqHost.replaceChildren(pill("CLEAR", "ok"), document.createTextNode(" No active processes or drivers are blocking sleep."));
+                    } else {
+                        const list = element("div", "");
+                        list.style.display = "flex";
+                        list.style.flexDirection = "column";
+                        list.style.gap = "5px";
+                        for (const r of sa.activePowerRequests) {
+                            const row = element("div", "mod-card-sub");
+                            row.append(pill(r.category, "warn"), document.createTextNode(` ${r.caller}${r.reason ? " — " + r.reason : ""}`));
+                            list.append(row);
+                        }
+                        reqHost.replaceChildren(list);
+                    }
+                }
+                const wakeHost = byId("battery-wake-devices");
+                if (wakeHost) {
+                    if (!sa.wakeArmedDevices?.length) {
+                        wakeHost.textContent = "No hardware devices are currently armed to wake this PC.";
+                    } else {
+                        const wrap = element("div", "");
+                        wrap.style.display = "flex";
+                        wrap.style.flexWrap = "wrap";
+                        wrap.style.gap = "5px";
+                        for (const d of sa.wakeArmedDevices) {
+                            wrap.append(pill(d, "info"));
+                        }
+                        wakeHost.replaceChildren(wrap);
+                    }
+                }
+                show("battery-status", `Analyzed ${sa.sleepCount7d} sleep session(s) over the last 7 days · Last wake: ${sa.lastWakeSummary}.`);
+            } catch (err) {
+                show("battery-status", String(err));
+                toast(String(err), "crit");
+            }
+        });
+    }
+
+    for (const tabBtn of document.querySelectorAll("#battery-subtabs [data-bat-tab]")) {
+        tabBtn.addEventListener("click", () => {
+            const tab = tabBtn.dataset.batTab;
+            for (const b of document.querySelectorAll("#battery-subtabs [data-bat-tab]")) {
+                b.classList.toggle("active", b === tabBtn);
+            }
+            const ov = byId("battery-pane-overview");
+            const sl = byId("battery-pane-sleep");
+            const repBtn = byId("battery-report-btn");
+            const sleepBtn = byId("battery-sleep-refresh-btn");
+            if (ov) ov.hidden = tab !== "overview";
+            if (sl) sl.hidden = tab !== "sleep";
+            if (repBtn) repBtn.hidden = tab !== "overview";
+            if (sleepBtn) sleepBtn.hidden = tab !== "sleep";
+            if (tab === "sleep" && !batterySleepLoaded) void loadSleepAnalysis();
+        });
+    }
+
     byId("battery-refresh-btn")?.addEventListener("click", () => void loadBattery());
+    byId("battery-sleep-refresh-btn")?.addEventListener("click", () => void loadSleepAnalysis());
     byId("battery-report-btn")?.addEventListener("click", (ev) => void withBusy("battery-action", ev.currentTarget, async () => {
         try {
             const summary = await invoke("battery_action", { action: { kind: "native_battery_report" } });
@@ -769,17 +881,6 @@ function createModulesHub(invoke, helpers) {
             toast(msg, "ok");
         } catch (err) { show("battery-status", String(err)); }
     }));
-    for (const [id, kind] of [
-        ["battery-sleep-btn", "sleep_study"],
-        ["battery-power-btn", "open_power_settings"]
-    ]) {
-        byId(id)?.addEventListener("click", (ev) => void withBusy("battery-action", ev.currentTarget, async () => {
-            try {
-                const msg = await invoke("battery_action", { action: { kind } });
-                show("battery-status", msg);
-            } catch (err) { show("battery-status", String(err)); }
-        }));
-    }
 
     // =========================================================================
     // 5. SYSTEM SNAPSHOTS & DIFF (6 Domains + Visual Diff Cards)
@@ -1406,6 +1507,10 @@ function createModulesHub(invoke, helpers) {
     for (const btn of repairButtons) {
         btn.addEventListener("click", async () => {
             const kind = btn.dataset.repairKind;
+            if (kind === "open_hosts_notepad") {
+                void window.cwApp?.selectView?.("network", "hosts");
+                return;
+            }
             if (busyKeys.has("security-repair")) return;
             if (confirmRepairs[kind]) {
                 const [title, msg] = confirmRepairs[kind];
@@ -1560,7 +1665,7 @@ function createModulesHub(invoke, helpers) {
                         const card = element("div", "mod-card");
                         const head = element("div", "mod-card-head");
                         const running = s.status === "Running";
-                        head.append(element("strong", "", s.displayName), pill(s.status, running ? "ok" : "neutral"));
+                        head.append(element("strong", "", s.displayName), pill(s.status, running ? "ok" : "crit"));
                         const acts = element("div", "panel-actions");
                         const runSvc = (op, btn) => void withBusy("docker-svc", btn, async () => {
                             try {
@@ -1826,7 +1931,7 @@ function createModulesHub(invoke, helpers) {
                             show("apps-status", String(out));
                             selectedAppIds.delete(a.id);
                             await loadInstalledApps();
-                            void scanAndShowLeftovers([a]);
+                            handlePostUninstallLeftovers([a]);
                         } catch (e) {
                             const msg = String(e);
                             appCenterLog.finish(`Uninstall failed: ${a.name}`, msg, false);
@@ -1844,7 +1949,7 @@ function createModulesHub(invoke, helpers) {
                                         show("apps-status", String(rmOut));
                                         selectedAppIds.delete(a.id);
                                         await loadInstalledApps();
-                                        void scanAndShowLeftovers([a]);
+                                        handlePostUninstallLeftovers([a]);
                                     } catch (rmErr) {
                                         appCenterLog.finish(`Remove stale entry failed: ${a.name}`, String(rmErr), false);
                                         show("apps-status", String(rmErr));
@@ -1886,7 +1991,7 @@ function createModulesHub(invoke, helpers) {
                         show("apps-status", String(out));
                         selectedAppIds.delete(a.id);
                         await loadInstalledApps();
-                        void scanAndShowLeftovers([a]);
+                        handlePostUninstallLeftovers([a]);
                     } catch (e) {
                         appCenterLog.finish(`Remove orphaned entry failed: ${a.name}`, String(e), false);
                         show("apps-status", String(e));
@@ -1973,6 +2078,50 @@ function createModulesHub(invoke, helpers) {
         renderInstalledApps();
     });
 
+    function showPendingUninstallBar(stillInstalledApps) {
+        const panel = byId("apps-leftovers-panel");
+        if (!panel || !stillInstalledApps.length) return;
+        panel.hidden = false;
+        const names = stillInstalledApps.map((a) => a.name).join(", ");
+        const head = element("div", "mod-card-head");
+        head.append(
+            element("strong", "", `⏳ Uninstaller Running: ${names}`),
+            actionButton("✕ Dismiss", () => { panel.hidden = true; panel.replaceChildren(); })
+        );
+        const sub = element("p", "mod-card-sub", "Finish the app's uninstall wizard first, then click Scan for Leftovers to safely check for remaining folders.");
+        const acts = element("div", "panel-actions");
+        const scanBtn = actionButton("🔍 Scan for Leftovers", async () => {
+            scanBtn.disabled = true;
+            await loadInstalledApps();
+            const stillPresent = new Set(installedApps.map((x) => x.id));
+            const nowRemoved = stillInstalledApps.filter((x) => !stillPresent.has(x.id));
+            if (!nowRemoved.length) {
+                toast(`${names} still appears installed — finish its uninstall wizard first.`, "info", 3800);
+                scanBtn.disabled = false;
+                return;
+            }
+            panel.hidden = true;
+            panel.replaceChildren();
+            await scanAndShowLeftovers(nowRemoved);
+        });
+        scanBtn.className = "console-clear-btn btn-accent-action";
+        acts.append(scanBtn);
+        panel.replaceChildren(head, sub, acts);
+    }
+
+    function handlePostUninstallLeftovers(attemptedApps) {
+        if (!attemptedApps?.length) return;
+        const stillIds = new Set(installedApps.map((x) => x.id));
+        const stillInstalled = attemptedApps.filter((a) => stillIds.has(a.id));
+        const removed = attemptedApps.filter((a) => !stillIds.has(a.id));
+        if (removed.length) {
+            // Allow NSIS/Inno background temp cleanup helpers to finish deleting install folders first.
+            setTimeout(() => void scanAndShowLeftovers(removed), 1500);
+        } else if (stillInstalled.length) {
+            showPendingUninstallBar(stillInstalled);
+        }
+    }
+
     async function scanAndShowLeftovers(uninstalledApps) {
         const panel = byId("apps-leftovers-panel");
         if (!panel || !uninstalledApps?.length) return;
@@ -1998,15 +2147,24 @@ function createModulesHub(invoke, helpers) {
                 }
             } catch { /* ignore individual scan errors */ }
         }
-        if (!found.length) return;
+        if (!found.length) {
+            panel.hidden = true;
+            panel.replaceChildren();
+            return;
+        }
         const fmtBytes = (b) => b >= 1024 ** 2 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
         const selectedPaths = new Set(found.map((f) => f.path));
         panel.hidden = false;
         panel.replaceChildren();
         const head = element("div", "mod-card-head");
+        const headActs = element("div", "panel-actions");
+        headActs.append(
+            actionButton("↻ Re-check", () => void scanAndShowLeftovers(uninstalledApps)),
+            actionButton("✕ Dismiss", () => { panel.hidden = true; panel.replaceChildren(); })
+        );
         head.append(
             element("strong", "", `🧹 Post-Uninstall Leftover Folders (${found.length})`),
-            actionButton("✕ Dismiss", () => { panel.hidden = true; panel.replaceChildren(); })
+            headActs
         );
         const sub = element("p", "mod-card-sub", "Detected folders in AppData / ProgramData / Program Files matching uninstalled app(s). Selected folders are moved safely to the Windows Recycle Bin.");
         const list = document.createElement("div");
@@ -2100,7 +2258,7 @@ function createModulesHub(invoke, helpers) {
         appCenterLog.finish(summary, "", failed === 0);
         show("apps-status", summary);
         await loadInstalledApps();
-        if (completed.length) void scanAndShowLeftovers(completed);
+        if (completed.length) handlePostUninstallLeftovers(completed);
     });
 
     byId("apps-export-bundle-btn")?.addEventListener("click", async (ev) => {
@@ -3051,7 +3209,7 @@ function createModulesHub(invoke, helpers) {
                             }, 50);
                             toast("Enter the Proxmox server's MAC address once to enable Wake-on-LAN.", "info");
                         } else {
-                            toast(msg, "err");
+                            toast(msg, "crit");
                         }
                     } finally {
                         wakeBtn.disabled = false;
@@ -3433,6 +3591,25 @@ function createModulesHub(invoke, helpers) {
                     const fp = await invoke("pick_file", { initial: null }).catch(() => null);
                     if (fp) await runMeshAction({ kind: "send_file", node_id: p.nodeId, file_path: fp }, b, { startMsg: `Encrypting & sending '${fp.split(/[\\/]/).pop()}' to ${p.name}…` });
                 });
+                addAct("⬆️ Push Update", async (b) => {
+                    const fp = await invoke("pick_file", { initial: null }).catch(() => null);
+                    if (!fp) return;
+                    const fname = fp.split(/[\\/]/).pop() || fp;
+                    if (!fname.toLowerCase().endsWith(".exe") || !fname.toLowerCase().includes("corewatch")) {
+                        toast("Select a RustCoreWatch setup .exe installer (e.g. RustCoreWatch-2.4.0-Setup.exe).", "warn", 5000);
+                        return;
+                    }
+                    if (!(await confirmDashboardAction(
+                        `Push update to ${p.name}?`,
+                        `Encrypt & send '${fname}' to ${p.name} (requires Workspace permission enabled on ${p.name}). The target PC will verify SHA-256, show a 5-second cancellable countdown, automatically close RustCoreWatch, install the update, and relaunch.`,
+                        "Push Update"
+                    ))) return;
+                    await runMeshAction(
+                        { kind: "push_update", node_id: p.nodeId, installer_path: fp },
+                        b,
+                        { startMsg: `Encrypting & pushing '${fname}' to ${p.name}…` }
+                    );
+                });
                 addAct("💬 Message", () => {
                     const sel = byId("mesh-chat-peer");
                     const inp = byId("mesh-chat-input");
@@ -3508,39 +3685,146 @@ function createModulesHub(invoke, helpers) {
                         }, 1000);
                     }
                 }
+                const defaultAtTime = () => {
+                    const d = new Date(Date.now() + 30 * 60_000);
+                    d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5, 0, 0);
+                    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+                };
+                const computeAtTimeDelay = (hhmm) => {
+                    if (!/^\d{2}:\d{2}$/.test(String(hhmm || ""))) return null;
+                    const [hh, mm] = hhmm.split(":").map(Number);
+                    if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+                    const now = new Date();
+                    const target = new Date(now);
+                    target.setHours(hh, mm, 0, 0);
+                    let isTomorrow = false;
+                    if (target.getTime() <= now.getTime()) {
+                        target.setDate(target.getDate() + 1);
+                        isTomorrow = true;
+                    }
+                    const mins = Math.max(1, Math.min(1440, Math.ceil((target.getTime() - now.getTime()) / 60_000)));
+                    const fmtDur = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
+                    const label = target.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+                    return { mins, isTomorrow, fmtDur, label };
+                };
                 const mountTimedBar = () => {
                     if (timedBar) return timedBar;
                     timedBar = element("div", "panel-actions");
                     timedBar.style.marginTop = "6px";
+                    timedBar.style.flexWrap = "wrap";
+
+                    const existing = timedShutdownDrafts.get(p.nodeId);
+                    const draft = (existing && typeof existing === "object")
+                        ? { mode: existing.mode === "at" ? "at" : "mins", mins: String(existing.mins ?? "30"), at: existing.at || defaultAtTime() }
+                        : { mode: "mins", mins: typeof existing === "string" ? existing : "30", at: defaultAtTime() };
+                    timedShutdownDrafts.set(p.nodeId, draft);
+
+                    const modeWrap = element("div", "mesh-timed-mode");
+                    const modeInBtn = document.createElement("button");
+                    modeInBtn.type = "button";
+                    modeInBtn.className = "mesh-timed-mode-btn";
+                    modeInBtn.textContent = "⏱ In";
+                    modeInBtn.title = "Shut down after a set number of minutes";
+                    const modeAtBtn = document.createElement("button");
+                    modeAtBtn.type = "button";
+                    modeAtBtn.className = "mesh-timed-mode-btn";
+                    modeAtBtn.textContent = "🕐 At";
+                    modeAtBtn.title = "Shut down at a specific clock time (rolls to tomorrow if earlier than now)";
+                    modeWrap.append(modeInBtn, modeAtBtn);
+
                     const minsInput = document.createElement("input");
                     minsInput.type = "number";
                     minsInput.min = "1";
                     minsInput.max = "1440";
-                    minsInput.value = timedShutdownDrafts.get(p.nodeId) ?? "30";
+                    minsInput.value = draft.mins;
                     minsInput.dataset.timedShutdownPeer = p.nodeId;
                     minsInput.className = "tab-search-input";
-                    minsInput.style.width = "76px";
+                    minsInput.style.width = "72px";
                     minsInput.title = "Minutes until shutdown (1–1440)";
                     minsInput.addEventListener("input", () => {
-                        timedShutdownDrafts.set(p.nodeId, minsInput.value);
+                        draft.mins = minsInput.value;
+                        timedShutdownDrafts.set(p.nodeId, draft);
                     });
                     const unitLbl = element("span", "mod-card-sub", "min");
+
+                    const timeInput = document.createElement("input");
+                    timeInput.type = "time";
+                    timeInput.value = draft.at;
+                    timeInput.dataset.timedShutdownPeer = p.nodeId;
+                    timeInput.className = "tab-search-input";
+                    timeInput.style.width = "108px";
+                    timeInput.title = "Local clock time for shutdown";
+                    const atPreview = element("span", "mod-card-sub", "");
+
+                    const syncAtPreview = () => {
+                        const info = computeAtTimeDelay(timeInput.value);
+                        atPreview.textContent = info
+                            ? (info.isTomorrow ? `tomorrow · ${info.fmtDur}` : `in ${info.fmtDur}`)
+                            : "pick time";
+                    };
+                    timeInput.addEventListener("input", () => {
+                        draft.at = timeInput.value;
+                        timedShutdownDrafts.set(p.nodeId, draft);
+                        syncAtPreview();
+                    });
+
+                    const syncModeUi = () => {
+                        const isAt = draft.mode === "at";
+                        modeInBtn.classList.toggle("active", !isAt);
+                        modeAtBtn.classList.toggle("active", isAt);
+                        minsInput.hidden = isAt;
+                        unitLbl.hidden = isAt;
+                        timeInput.hidden = !isAt;
+                        atPreview.hidden = !isAt;
+                        if (isAt) syncAtPreview();
+                    };
+                    modeInBtn.addEventListener("click", () => {
+                        draft.mode = "mins";
+                        timedShutdownDrafts.set(p.nodeId, draft);
+                        syncModeUi();
+                        minsInput.focus();
+                    });
+                    modeAtBtn.addEventListener("click", () => {
+                        draft.mode = "at";
+                        timedShutdownDrafts.set(p.nodeId, draft);
+                        syncModeUi();
+                        timeInput.focus();
+                    });
+
                     const goBtn = actionButton("⏻ Schedule", async () => {
-                        const mins = Math.round(Number(minsInput.value));
-                        if (!Number.isFinite(mins) || mins < 1 || mins > 1440) {
-                            toast("Enter a shutdown delay between 1 and 1440 minutes.", "warn");
-                            return;
+                        let mins = 0;
+                        let confirmBody = "";
+                        let startMsg = "";
+                        if (draft.mode === "at") {
+                            const info = computeAtTimeDelay(timeInput.value);
+                            if (!info) {
+                                toast("Pick a valid shutdown clock time.", "warn");
+                                return;
+                            }
+                            mins = info.mins;
+                            const dayNote = info.isTomorrow ? " tomorrow" : "";
+                            confirmBody = `Schedule shutdown on ${p.name} at ${info.label}${dayNote} (in ${info.fmtDur} / ${mins} min)? ${p.name} will NOT be disturbed until then, then it will receive a 10-second shutdown.`;
+                            startMsg = `Scheduling shutdown on ${p.name} at ${info.label}${dayNote}…`;
+                        } else {
+                            mins = Math.round(Number(minsInput.value));
+                            if (!Number.isFinite(mins) || mins < 1 || mins > 1440) {
+                                toast("Enter a shutdown delay between 1 and 1440 minutes.", "warn");
+                                return;
+                            }
+                            const eta = new Date(Date.now() + mins * 60_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+                            confirmBody = `Start a ${mins}-minute host-side timer (≈ ${eta})? ${p.name} will NOT be disturbed until the timer reaches 0, then it will receive a 10-second shutdown.`;
+                            startMsg = `Scheduling ${mins}-minute shutdown on ${p.name}…`;
                         }
                         if (!(await confirmDashboardAction(
                             `Timed Shutdown ${p.name}?`,
-                            `Start a ${mins}-minute host-side timer? ${p.name} will NOT be disturbed until the timer reaches 0, then it will receive a 10-second shutdown.`,
+                            confirmBody,
                             "Schedule Shutdown"
                         ))) return;
                         openTimedShutdownPeers.delete(p.nodeId);
                         timedShutdownDrafts.delete(p.nodeId);
                         timedBar.hidden = true;
                         await runMeshAction({ kind: "shutdown_peer", node_id: p.nodeId, delay_minutes: mins }, goBtn, {
-                            startMsg: `Scheduling ${mins}-minute shutdown on ${p.name}…`
+                            startMsg
                         });
                     });
                     goBtn.className = "console-clear-btn btn-danger";
@@ -3549,7 +3833,8 @@ function createModulesHub(invoke, helpers) {
                         timedBar.hidden = true;
                     });
                     cancelBtn.className = "console-clear-btn";
-                    timedBar.append(minsInput, unitLbl, goBtn, cancelBtn);
+                    timedBar.append(modeWrap, minsInput, unitLbl, timeInput, atPreview, goBtn, cancelBtn);
+                    syncModeUi();
                     card.append(timedBar);
                     return timedBar;
                 };
@@ -3562,7 +3847,7 @@ function createModulesHub(invoke, helpers) {
                     openTimedShutdownPeers.add(p.nodeId);
                     const bar = mountTimedBar();
                     bar.hidden = false;
-                    bar.querySelector("input")?.focus();
+                    bar.querySelector("input:not([hidden])")?.focus();
                 });
                 addAct("🩺 DiagX", async (b) => {
                     const pre = byId("mesh-diagx-pre");
@@ -3581,7 +3866,7 @@ function createModulesHub(invoke, helpers) {
                     const bar = mountTimedBar();
                     bar.hidden = false;
                     if (focusedTimedPeer === p.nodeId) {
-                        bar.querySelector("input")?.focus({ preventScroll: true });
+                        bar.querySelector("input:not([hidden])")?.focus({ preventScroll: true });
                     }
                 }
                 peersGrid.append(card);
@@ -3744,7 +4029,7 @@ function createModulesHub(invoke, helpers) {
         meshConsoleLines.length = 0;
         byId("mesh-console-log")?.replaceChildren();
         const badge = byId("mesh-console-badge");
-        if (badge) { badge.textContent = "READY"; badge.className = "diag-pill diag-neutral"; }
+        if (badge) { badge.textContent = "READY"; badge.className = "diag-pill diag-ok"; }
     });
     byId("mesh-open-appcenter")?.addEventListener("click", () => {
         if (window.cwApp?.selectView) {
@@ -3788,6 +4073,108 @@ function createModulesHub(invoke, helpers) {
         const profile = await askDashboard("Room-Wide Sync", "Enter System Profile ID to apply across paired PCs (e.g. normal, gaming, night), or leave blank:", { label: "Profile ID", value: "night" });
         if (profile == null) return;
         await runMeshAction({ kind: "sync_room", node_id: null, rgb_preset: null, profile_id: profile.trim() || null }, ev.currentTarget);
+    });
+    byId("mesh-push-all-btn")?.addEventListener("click", async (ev) => {
+        const btn = ev.currentTarget;
+        if (!meshData?.enabled) {
+            toast("Enable LAN Mesh before pushing updates to peers.", "warn", 4000);
+            return;
+        }
+        const allPeers = Array.isArray(meshData?.peers) ? meshData.peers : [];
+        if (!allPeers.length) {
+            toast("Pair with at least one LAN PC before pushing updates.", "warn", 4000);
+            return;
+        }
+        const fp = await invoke("pick_file", { initial: null }).catch(() => null);
+        if (!fp) return;
+        const fname = fp.split(/[\\/]/).pop() || fp;
+        if (!fname.toLowerCase().endsWith(".exe") || !fname.toLowerCase().includes("corewatch")) {
+            toast("Select a RustCoreWatch setup .exe installer (e.g. RustCoreWatch-2.4.0-Setup.exe).", "warn", 5000);
+            return;
+        }
+        const errMap = meshData?.peerErrors || {};
+        const onlinePeers = allPeers.filter((p) => !errMap[p.nodeId]);
+        const eligible = onlinePeers.length ? onlinePeers : allPeers;
+        const skippedOffline = onlinePeers.length ? allPeers.length - onlinePeers.length : 0;
+        const nameList = eligible.map((p) => p.name).join(", ");
+        const skipNote = skippedOffline > 0 ? ` (${skippedOffline} offline peer(s) skipped)` : "";
+        if (!(await confirmDashboardAction(
+            `Push '${fname}' to ${eligible.length} peer(s)?`,
+            `Targets: ${nameList}${skipNote}. Each peer must have Workspace permission enabled. Peers will verify SHA-256, show a 5-second cancellable countdown, automatically close RustCoreWatch, install the update, and relaunch.`,
+            "Push to All"
+        ))) return;
+
+        const box = byId("mesh-fleet-update-box");
+        const list = element("div", "mesh-fleet-update-list");
+        const summaryEl = element("strong", "", `⬆️ Fleet Update Rollout — ${fname} (0/${eligible.length})`);
+        const pollBtn = actionButton("↻ Poll Versions", (e) => void runMeshAction({ kind: "refresh_peers" }, e.currentTarget));
+        const closeBtn = actionButton("✕ Close", () => { if (box) box.hidden = true; });
+        const head = element("div", "mod-card-head");
+        const headActs = element("div", "panel-actions");
+        headActs.append(pollBtn, closeBtn);
+        head.append(summaryEl, headActs);
+
+        const rows = new Map();
+        for (const p of eligible) {
+            const row = element("div", "mesh-fleet-update-row");
+            const left = element("div", "");
+            left.append(element("strong", "", p.name));
+            const detail = element("div", "mesh-fleet-update-detail", `${p.host}:${p.port}`);
+            left.append(detail);
+            const badge = pill("Queued", "neutral");
+            row.append(left, badge);
+            list.append(row);
+            rows.set(p.nodeId, { detail, badge });
+        }
+        if (box) {
+            box.replaceChildren(head, list);
+            box.hidden = false;
+        }
+        if (btn) btn.disabled = true;
+        let okCount = 0;
+        let failCount = 0;
+        let latestState = null;
+        try {
+            for (let i = 0; i < eligible.length; i++) {
+                const p = eligible[i];
+                const entry = rows.get(p.nodeId);
+                if (entry) {
+                    entry.badge.className = "diag-pill task-proto-tcp";
+                    entry.badge.textContent = "⏳ Pushing…";
+                }
+                summaryEl.textContent = `⬆️ Fleet Update Rollout — ${fname} (${i + 1}/${eligible.length}: ${p.name})`;
+                try {
+                    const [st, msg] = await invoke("lan_mesh_action", {
+                        action: { kind: "push_update", node_id: p.nodeId, installer_path: fp }
+                    });
+                    latestState = st;
+                    okCount++;
+                    if (entry) {
+                        entry.badge.className = "diag-pill diag-ok";
+                        entry.badge.textContent = "✅ Pushed (5s auto-close)";
+                        entry.detail.textContent = msg || "Verified & countdown started on target PC.";
+                    }
+                    appendMeshConsole("OK", `[Fleet] ${p.name}: ${msg || "Update pushed."}`);
+                    window.cwLog?.(`[LAN Mesh Fleet] ${p.name}: ${msg || "Update pushed."}`, "ok");
+                } catch (err) {
+                    failCount++;
+                    const errText = String(err);
+                    if (entry) {
+                        entry.badge.className = "diag-pill diag-crit";
+                        entry.badge.textContent = "❌ Failed";
+                        entry.detail.textContent = errText;
+                    }
+                    appendMeshConsole("ERR", `[Fleet] ${p.name}: ${errText}`);
+                    window.cwLog?.(`[LAN Mesh Fleet] ${p.name}: ${errText}`, "crit");
+                }
+            }
+            if (latestState) renderLanMesh(latestState);
+            summaryEl.textContent = `⬆️ Fleet Update Rollout — ${okCount} pushed, ${failCount} failed${skipNote}`;
+            const tone = failCount === 0 ? "ok" : okCount === 0 ? "crit" : "warn";
+            toast(`Fleet update complete: ${okCount} pushed, ${failCount} failed${skipNote}.`, tone, 6000);
+        } finally {
+            if (btn) btn.disabled = false;
+        }
     });
     byId("mesh-clear-audit-btn")?.addEventListener("click", (ev) => void runMeshAction({ kind: "clear_audit_log" }, ev.currentTarget));
 
@@ -3935,7 +4322,7 @@ function createModulesHub(invoke, helpers) {
             const head = element("div", "mod-card-head");
             head.append(
                 element("strong", "", `${m.icon || "🧩"} ${m.name} v${m.version}`),
-                pill(p.enabled ? "ENABLED" : "DISABLED", p.enabled ? "ok" : "neutral")
+                pill(p.enabled ? "ENABLED" : "DISABLED", p.enabled ? "ok" : "crit")
             );
             card.append(
                 head,

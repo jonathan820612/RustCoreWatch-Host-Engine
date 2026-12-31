@@ -28,6 +28,36 @@ param(
 $ErrorActionPreference = "Stop"
 $BuildStartedAt = Get-Date
 
+# Auto-locate Windows SDK rc.exe so tauri-winres never fails in plain PowerShell sessions.
+if (-not $env:RC) {
+    $kitsRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
+    if (Test-Path -LiteralPath $kitsRoot) {
+        $rcExe = Get-ChildItem -Path $kitsRoot -Recurse -Filter "rc.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*\x64\*" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+        if ($rcExe) {
+            $env:RC = $rcExe
+            $env:PATH = "$(Split-Path -Parent $rcExe);$env:PATH"
+        }
+    }
+}
+
+$MsixStepPercents = @(5, 65, 85, 96)
+function Show-MsixProgress {
+    param([int]$Step, [string]$Message)
+    $pct = $MsixStepPercents[[Math]::Min($Step - 1, $MsixStepPercents.Count - 1)]
+    $elapsed = ((Get-Date) - $BuildStartedAt).TotalSeconds
+    $ts = [TimeSpan]::FromSeconds([Math]::Max(0, [int][Math]::Round($elapsed)))
+    $elStr = "{0:D2}:{1:D2}" -f [int][Math]::Floor($ts.TotalMinutes), $ts.Seconds
+    $etaStr = if ($pct -gt 5) {
+        $eTs = [TimeSpan]::FromSeconds([Math]::Max(0, [int][Math]::Round(($elapsed * (100 - $pct)) / $pct)))
+        "~{0:D2}:{1:D2} left" -f [int][Math]::Floor($eTs.TotalMinutes), $eTs.Seconds
+    } else { "calculating..." }
+    Write-Progress -Activity "RustCoreWatch MSIX Build" -Status "[$Step/4] $Message ($pct% | Elapsed $elStr | Est. $etaStr)" -PercentComplete $pct
+    Write-Host ("[{0}/4 | {1,2}% | Elapsed {2} | Est. {3}] {4}" -f $Step, $pct, $elStr, $etaStr, $Message) -ForegroundColor Cyan
+}
+
 $StoreDir    = $PSScriptRoot
 $BuildDir    = Split-Path -Parent $StoreDir
 $ProjectRoot = Split-Path -Parent $BuildDir
@@ -50,7 +80,7 @@ if (-not $makeAppx) {
 # 3. Build optimized release binary if needed
 $exePath = Join-Path $ProjectRoot "target\release\RustCoreWatch.exe"
 if (-not $SkipBuild) {
-    Write-Host "[1/4] Building RustCoreWatch v$AppVersion release binary..." -ForegroundColor Cyan
+    Show-MsixProgress -Step 1 -Message "Building RustCoreWatch v$AppVersion release binary..."
     Push-Location $ProjectRoot
     try {
         & cargo build --locked --release --bin RustCoreWatch
@@ -75,7 +105,7 @@ if (Test-Path -LiteralPath $stageDir) {
 }
 New-Item -ItemType Directory -Path $assetsDir -Force | Out-Null
 
-Write-Host "[2/4] Staging binaries, PawnIO modules, and Store tile assets..." -ForegroundColor Cyan
+Show-MsixProgress -Step 2 -Message "Staging binaries, PawnIO modules, and Store tile assets..."
 Copy-Item -LiteralPath $exePath -Destination (Join-Path $stageDir "RustCoreWatch.exe") -Force
 $pawnioSrc = Join-Path $ProjectRoot "assets\pawnio"
 if (Test-Path -LiteralPath $pawnioSrc -PathType Container) {
@@ -155,7 +185,7 @@ $manifestXml = @"
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="RustCoreWatch"
-        Description="Native Windows 10/11 hardware telemetry, thermal &amp; fan lab, standalone RGB studio, Gamepad diagnostics, and developer workbench."
+        Description="Native Windows 10/11 hardware telemetry, thermal &amp; fan lab, standalone RGB studio, Gaming Library, Phone Link (Android Hub), Input/HID Lab, and developer workbench."
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">
@@ -176,7 +206,7 @@ $msixPath = Join-Path $OutputDir "RustCoreWatch-$AppVersion-x64.msix"
 if (Test-Path -LiteralPath $msixPath) {
     Remove-Item -LiteralPath $msixPath -Force
 }
-Write-Host "[3/4] Packing MSIX via $($makeAppx.FullName)..." -ForegroundColor Cyan
+Show-MsixProgress -Step 3 -Message "Packing MSIX via $($makeAppx.FullName)..."
 & $makeAppx.FullName pack /d $stageDir /p $msixPath /o
 if ($LASTEXITCODE -ne 0) {
     throw "MakeAppx pack failed with exit code $LASTEXITCODE"
@@ -184,11 +214,12 @@ if ($LASTEXITCODE -ne 0) {
 
 if ($Sign) {
     $signScript = Join-Path $BuildDir "Sign-ReleaseFile.ps1"
-    Write-Host "[4/4] Signing MSIX via $signScript..." -ForegroundColor Cyan
+    Show-MsixProgress -Step 4 -Message "Signing MSIX via $signScript..."
     & $signScript -Path $msixPath
 } else {
-    Write-Host "[4/4] MSIX packaged unsigned (ready for Microsoft Partner Center Store upload, which re-signs automatically)." -ForegroundColor Green
+    Show-MsixProgress -Step 4 -Message "MSIX packaged unsigned (ready for Microsoft Partner Center Store upload, which re-signs automatically)."
 }
+Write-Progress -Activity "RustCoreWatch MSIX Build" -Completed
 
 $auditScript = Join-Path $BuildDir "Test-DefenderAudit.ps1"
 if (Test-Path -LiteralPath $auditScript) {

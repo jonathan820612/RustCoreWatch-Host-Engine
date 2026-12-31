@@ -10,7 +10,7 @@ function showToast(message, tone = "info", durationMs = 3400, action = null) {
     log(message, tone);
     const stack = byId("cwToastStack");
     if (!stack || document.hidden) return;
-    const normTone = tone === "ok" || tone === "warn" || tone === "crit" ? tone : "info";
+    const normTone = tone === "ok" || tone === "warn" ? tone : (tone === "crit" || tone === "err") ? "crit" : "info";
     const icons = { ok: "✓", warn: "⚠", crit: "✕", info: "ℹ" };
     const card = document.createElement("div");
     card.className = `cw-toast tone-${normTone}`;
@@ -898,7 +898,7 @@ function renderDetails(details, isSmoke = false) {
     networkView?.setGateway(fields.gateway);
     dashboardNetwork?.update(details, isSmoke);
     dashboardControls?.update(details);
-    tint("lblElevation", fields.elevation === "Administrator" ? "diag-ok" : "diag-neutral");
+    tint("lblElevation", fields.elevation === "Administrator" ? "diag-ok" : "diag-purple");
     byId("lblElevation").disabled = fields.elevation === "Administrator";
     const usersEl = byId("lblLoggedInUsers");
     const usersLbl = byId("lblLoggedInUsersLabel");
@@ -915,7 +915,7 @@ function renderDetails(details, isSmoke = false) {
                 nameEl.dataset.sensitive = "true";
                 nameEl.textContent = u.username || unavailable;
                 const rolePill = document.createElement("span");
-                rolePill.className = "diag-pill " + (u.isAdmin ? "diag-ok" : "diag-neutral");
+                rolePill.className = "diag-pill " + (u.isAdmin ? "diag-ok" : "diag-purple");
                 rolePill.textContent = u.role || "User";
                 frag.append(nameEl, rolePill);
                 if (u.sessionType === "RDP") {
@@ -1105,9 +1105,8 @@ function consoleMaxRows() {
     return 250;
 }
 
-function log(message, tone = "") {
-    const box = byId("console-box");
-    if (!box) return;
+const pendingConsoleLogs = [];
+function appendConsoleLine(box, message, tone = "") {
     const text = String(message);
     const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 28;
     const cls = tone === "crit" || tone === "err" ? "log-err"
@@ -1128,6 +1127,27 @@ function log(message, tone = "") {
     const limit = consoleMaxRows();
     while (box.childElementCount > limit) box.firstElementChild.remove();
     if (stick) box.scrollTop = box.scrollHeight;
+}
+function flushPendingConsoleLogs() {
+    const box = byId("console-box");
+    if (!box || !pendingConsoleLogs.length) return;
+    while (pendingConsoleLogs.length) {
+        const { message, tone } = pendingConsoleLogs.shift();
+        appendConsoleLine(box, message, tone);
+    }
+}
+function log(message, tone = "", fromRemote = false) {
+    const text = String(message);
+    if (document.documentElement.dataset.popoutKind && !fromRemote) {
+        window.__TAURI__?.event?.emit?.("cw-console-log", { message: text, tone })?.catch?.(() => {});
+    }
+    const box = byId("console-box");
+    if (!box) {
+        if (pendingConsoleLogs.length < 100) pendingConsoleLogs.push({ message: text, tone });
+        return;
+    }
+    flushPendingConsoleLogs();
+    appendConsoleLine(box, text, tone);
 }
 window.cwLog = log;
 
@@ -1553,10 +1573,28 @@ function openAppContextMenu(event) {
             { id: "refresh", name: "↻ Refresh", run: () => app?.refreshCurrentTab?.() || byId("refresh")?.click() }
         );
     } else if (activeView !== "dashboard") {
+        const activeEntry = views.find(([v]) => v === activeView);
+        const activeMod = activeEntry?.[3];
         items.push(
             { id: "popout-active-ctx", name: "↗ Pop Out This Tab", run: () => app?.popoutTab?.(activeView) },
             { id: "refresh", name: "↻ Refresh Tab", run: () => app?.refreshCurrentTab?.() || byId("refresh")?.click() },
-            { id: "go-dashboard-ctx", name: "🏠 Back to Dashboard", run: () => app?.selectView?.("dashboard") },
+            { id: "go-dashboard-ctx", name: "🏠 Back to Dashboard", run: () => app?.selectView?.("dashboard") }
+        );
+        if (activeMod) {
+            items.push({
+                id: "hide-active-ctx",
+                name: "🙈 Hide This Section",
+                run: () => app?.hideModuleSection?.(activeMod, viewLabel(activeView))
+            });
+        }
+        if (hiddenModules.length > 0) {
+            items.push({
+                id: "restore-hidden-ctx",
+                name: `👁️ Restore Hidden Sections (${hiddenModules.length})…`,
+                run: () => app?.openModuleHub?.()
+            });
+        }
+        items.push(
             { id: "streamer-ctx", name: streamerOn ? "🎥 Streamer Mode: Turn Off" : "🎥 Streamer Mode: Turn On", run: () => byId("btnStreamerMode")?.click() },
             { id: "cmdk-ctx", name: "⌘ Command Palette (Ctrl+K)", run: () => app?.openCommandPalette?.() }
         );
@@ -1863,11 +1901,31 @@ async function start() {
         return gameProfiles;
     });
     const ensureSteamProfile = () => steamProfile ? Promise.resolve(steamProfile) : loadOnce("steamprofile", async () => {
-        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("steam-profile.css"), ensureScript("steam-profile.js")]);
+        await Promise.all([
+            ensureStyle("style-modules.css"),
+            ensureStyle("modules-hub.css"),
+            ensureStyle("steam-profile.css"),
+            ensureStyle("game-stores.css"),
+            ensureScript("steam-profile.js"),
+            ensureScript("game-stores.js")
+        ]);
         withPanelsMounted(["viewSteamProfilePanel"], () => {
-            steamProfile = typeof createSteamProfile === "function"
+            const baseSteam = typeof createSteamProfile === "function"
                 ? createSteamProfile(invoke, { openView: (v) => void selectView(v) })
                 : null;
+            const gameStores = typeof createGameStores === "function"
+                ? createGameStores(invoke)
+                : null;
+            steamProfile = {
+                show() {
+                    gameStores?.show?.();
+                    return baseSteam?.show?.();
+                },
+                leave() {
+                    baseSteam?.leave?.();
+                    gameStores?.leave?.();
+                }
+            };
         });
         return steamProfile;
     });
@@ -1918,10 +1976,11 @@ async function start() {
             : null;
         return moduleHubCtrl;
     });
-    byId("btnHeaderModuleHub")?.addEventListener("click", () => {
+    const openModuleHub = () => {
         closeDropdowns();
         void ensureModuleHub().then((mh) => mh?.open?.());
-    });
+    };
+    byId("btnHeaderModuleHub")?.addEventListener("click", openModuleHub);
 
     let boardMapCtrl = null;
     let boardMapQuickRun = false;
@@ -2072,6 +2131,7 @@ async function start() {
                 }
             }
             await refreshPendingShutdownBanner();
+            await refreshPendingUpdateBanner();
         } catch { /* ignore when command unavailable */ }
     }
 
@@ -2137,8 +2197,111 @@ async function start() {
     window.__TAURI__?.event?.listen("lan-mesh-shutdown-changed", () => {
         void refreshPendingShutdownBanner();
     }).catch(() => {});
+
+    let pendingUpdateInfo = null;
+    let pendingUpdateTick = null;
+    function clearPendingUpdateTick() {
+        if (pendingUpdateTick) {
+            clearInterval(pendingUpdateTick);
+            pendingUpdateTick = null;
+        }
+    }
+    function renderPendingUpdateBanner() {
+        const banner = byId("meshUpdateBanner");
+        const txt = byId("meshUpdateText");
+        if (!banner || !txt) return;
+        if (!pendingUpdateInfo) {
+            clearPendingUpdateTick();
+            banner.hidden = true;
+            return;
+        }
+        const who = pendingUpdateInfo.fromPeer || "LAN Mesh Peer";
+        const fname = pendingUpdateInfo.filename || "RustCoreWatch-Setup.exe";
+        const ver = pendingUpdateInfo.version ? ` (v${pendingUpdateInfo.version})` : "";
+        const mb = Number(pendingUpdateInfo.sizeBytes || 0) / (1024 * 1024);
+        const autoAt = Number(pendingUpdateInfo.autoApplyAtMs || 0);
+        if (autoAt > 0) {
+            const remSec = Math.max(0, Math.ceil((autoAt - Date.now()) / 1000));
+            txt.textContent = remSec > 0
+                ? `Update ready from ${who}: ${fname}${ver} · ${mb.toFixed(1)} MB — closing to install in ${remSec}s…`
+                : `Update ready from ${who}: ${fname}${ver} · ${mb.toFixed(1)} MB — closing to install now…`;
+            if (remSec > 0 && !pendingUpdateTick) {
+                pendingUpdateTick = setInterval(renderPendingUpdateBanner, 1000);
+            } else if (remSec <= 0) {
+                clearPendingUpdateTick();
+            }
+        } else {
+            clearPendingUpdateTick();
+            txt.textContent = `Update ready from ${who}: ${fname}${ver} · ${mb.toFixed(1)} MB (SHA-256 verified)`;
+        }
+        const applyBtn = byId("btnApplyLanUpdate");
+        if (applyBtn) applyBtn.disabled = false;
+        banner.hidden = false;
+    }
+    async function refreshPendingUpdateBanner() {
+        const info = await invoke("lan_mesh_pending_update").catch(() => null);
+        pendingUpdateInfo = info && info.filename ? info : null;
+        renderPendingUpdateBanner();
+    }
+    byId("btnApplyLanUpdate")?.addEventListener("click", async (ev) => {
+        if (!pendingUpdateInfo) return;
+        clearPendingUpdateTick();
+        const btn = ev.currentTarget;
+        if (btn) btn.disabled = true;
+        try {
+            const res = await invoke("lan_mesh_apply_update");
+            pendingUpdateInfo = null;
+            renderPendingUpdateBanner();
+            showToast(`🚀 ${String(res || "Closing to install verified update…")}`, "ok", 5000);
+        } catch (err) {
+            showToast(`Update install failed: ${String(err)}`, "crit", 6000);
+            if (btn) btn.disabled = false;
+        }
+    });
+    byId("btnDismissLanUpdate")?.addEventListener("click", async (ev) => {
+        clearPendingUpdateTick();
+        const btn = ev.currentTarget;
+        if (btn) btn.disabled = true;
+        try {
+            const [, msg] = await invoke("lan_mesh_action", { action: { kind: "dismiss_pending_update" } });
+            pendingUpdateInfo = null;
+            renderPendingUpdateBanner();
+            showToast(`✓ ${msg || "Pending update cancelled."}`, "info", 3500);
+        } catch (err) {
+            showToast(`Cancel update failed: ${String(err)}`, "crit", 5000);
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    });
+    window.__TAURI__?.event?.listen("lan-mesh-update-changed", () => {
+        void refreshPendingUpdateBanner();
+    }).catch(() => {});
     byId("btnHeaderAntiCheatSafe")?.addEventListener("click", () => {
         showToast(lastAntiCheatSummary, "ok");
+    });
+    // Reusable Show/Hide toggle for API token & secret password inputs
+    document.addEventListener("click", (ev) => {
+        const btn = ev.target?.closest?.("button[data-toggle-secret]");
+        if (!btn) return;
+        ev.preventDefault();
+        const wrap = btn.closest(".secret-input-row");
+        const inp = wrap?.querySelector("input");
+        if (!inp) return;
+        const reveal = inp.type === "password";
+        inp.type = reveal ? "text" : "password";
+        btn.textContent = reveal ? "Hide" : "Show";
+        btn.setAttribute("aria-pressed", String(reveal));
+        inp.focus();
+    });
+    document.addEventListener("reset", (ev) => {
+        const form = ev.target;
+        if (!(form instanceof HTMLFormElement)) return;
+        for (const btn of form.querySelectorAll("button[data-toggle-secret]")) {
+            const inp = btn.closest(".secret-input-row")?.querySelector("input");
+            if (inp) inp.type = "password";
+            btn.textContent = "Show";
+            btn.setAttribute("aria-pressed", "false");
+        }
     });
     let currentView = "dashboard";
     const viewHistory = [{ name: "dashboard", subview: undefined, quickRun: false }];
@@ -2181,7 +2344,8 @@ async function start() {
         ["steamprofile", "tabSteamProfile", "viewSteamProfilePanel", "steamprofile", "tabGamingMenu"],
         ["phonelink", "tabPhoneLink", "viewPhoneLinkPanel", "phonelink", "tabOpsMenu"],
         ["thermal", "tabThermalLab", "viewThermalLabPanel", "thermal", "tabSystemMenu"],
-        ["plugins", "tabPlugins", "viewPluginsPanel", "plugins", "tabSystemMenu"]
+        ["plugins", "tabPlugins", "viewPluginsPanel", "plugins", "tabSystemMenu"],
+        ["winsystem", "tabWindowsSystem", "viewWindowsSystemPanel", "winsystem", "tabSystemMenu"]
     ];
 
     const dropdownPairs = [
@@ -2559,7 +2723,7 @@ async function start() {
         if (netAssign) {
             const netHidden = disabled.includes("netmanager");
             netAssign.disabled = netHidden;
-            netAssign.title = netHidden ? "Network Manager module is hidden" : "Open Adapters & IP";
+            netAssign.title = netHidden ? "Network Manager module is hidden" : "Open Network Adapters";
         }
         const rgbDisabled = disabled.includes("rgbstudio");
         const themeSyncRgb = byId("theme-sync-rgb");
@@ -2596,11 +2760,12 @@ async function start() {
         tabSystemMenu: ["lblSystemMenuText", "🧰 System", "🧰 Sys"]
     };
     const shortMenuNames = {
+        diagx: "🩺 Crash & Event Logs",
         github: "🐙 GitHub", jira: "📋 Jira", wsl: "🐧 WSL", docker: "🐳 Docker", sshcerts: "🔐 SSH", homelab: "🌐 Homelab",
-        alerts: "🔔 Alerts", updates: "📦 App Center", snapshots: "📸 Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", phonelink: "📱 Phone Link", security: "🛡️ Security",
-        creatorstudio: "🎙️ Creator Studio", gamepad: "🕹️ Input Lab", gamingdevices: "📡 Bluetooth Devices", rgbstudio: "🌈 RGB Studio", gameblackbox: "📊 Capture & Compare", gameprofiles: "🎮 Game Profiles", steamprofile: "🎲 Steam Profile",
-        profiles: "⚡ Profiles", startup: "🚀 Startup", sharing: "📂 Sharing", apps: "📦 App Center", appstore: "⬇️ Installer",
-        diskmap: "🗺️ Disk Map", writewatch: "✍️ WriteWatch", devices: "🧩 Devices", organizer: "🗂️ Organizer", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
+        alerts: "🔔 Alerts", updates: "📦 App Center", snapshots: "📸 System Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", phonelink: "📱 Phone Link", security: "🛡️ Security",
+        creatorstudio: "🎙️ Creator Studio", gamepad: "🕹️ Input Lab", gamingdevices: "🎧 Bluetooth Devices", rgbstudio: "🌈 RGB Studio", gameblackbox: "📈 Game Capture & Compare", gameprofiles: "🎮 Game Profiles", steamprofile: "🎲 Gaming Library",
+        profiles: "⚡ Profiles & Scenes", startup: "🚀 Startup", sharing: "📂 Sharing", apps: "📦 App Center", appstore: "⬇️ Installer",
+        diskmap: "🗺️ Disk Map & Cleaner", writewatch: "✍️ SSD Write Monitor", devices: "🔧 Devices & Drivers", organizer: "🗂️ Organizer", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins", winsystem: "🪟 Windows System"
     };
 
     function viewLabel(name) {
@@ -2689,6 +2854,7 @@ async function start() {
             if (prevView === "network") networkView?.leave?.();
             if (prevView === "wifianalyzer") wifiAnalyzer?.leave?.();
         if (prevView === "creatorstudio") creatorStudio?.leave?.();
+            if (prevView === "winsystem") windowsSystem?.leave?.();
             if (prevView === "diskmap") diskMap?.leave?.();
             if (prevView === "writewatch") writeWatch?.leave?.();
             if (prevView === "thermal") thermalLab?.leave?.();
@@ -2707,6 +2873,18 @@ async function start() {
             }
         }
         currentView = name;
+        if (!panels.kind && prevView != null) {
+            const netSubBtnMap = {
+                diagnostics: "tabNetDiag",
+                wifiroutes: "tabNetWifiRoutes",
+                traffic: "tabNetTraffic",
+                hosts: "tabNetHosts",
+            };
+            const usageBtnId = (name === "network" && subview && netSubBtnMap[subview]) || targetEntry[1];
+            if (usageBtnId && usageBtnId !== "tabDashboard") {
+                recordSidebarUsage(usageBtnId);
+            }
+        }
         if (!navigatingHistory && !panels.kind) {
             const subKey = subview == null ? "" : typeof subview === "string" ? subview : JSON.stringify(subview);
             const cur = viewHistory[viewHistoryIndex];
@@ -2748,10 +2926,10 @@ async function start() {
         }
         const crumbEl = byId("hdrBreadcrumb");
         if (crumbEl) {
-            const subNames = { adapters: "Adapters & IP", diagnostics: "Active Diagnostics", wifiroutes: "Routes & ARP", traffic: "App Traffic & Firewall" };
+            const subNames = { adapters: "Network Adapters", diagnostics: "Network Diagnostics", wifiroutes: "Network Routes & ARP", traffic: "Network Traffic & Firewall", hosts: "Hosts File" };
             crumbEl.textContent = name === "network" && subview && subNames[subview]
                 ? `📡 Network › ${subNames[subview]}`
-                : (name === "wifianalyzer" ? "📶 Network › Wi-Fi Analyzer" : name === "creatorstudio" ? "🎙️ Gaming & Creator › Creator Studio" : viewLabel(name));
+                : (name === "wifianalyzer" ? "📶 Network › Wi-Fi Analyzer" : name === "creatorstudio" ? "🎙️ Gaming & Creator › Creator Studio" : name === "winsystem" ? "🪟 System › Windows System" : viewLabel(name));
         }
         syncHistoryButtons();
         renderPinnedSidebar();
@@ -2802,6 +2980,10 @@ async function start() {
                 const cs = await ensureCreatorStudio();
                 if (seq !== viewSeq) return;
                 await cs.show();
+            } else if (name === "winsystem") {
+                const ws = await ensureWindowsSystem();
+                if (seq !== viewSeq) return;
+                await ws.show();
             } else if (name === "diskmap") {
                 const dm = await ensureDiskMap();
                 if (seq !== viewSeq) return;
@@ -2895,12 +3077,59 @@ async function start() {
         return creatorStudio;
     });
 
+    // Windows System (Native Reversible Post-Install Preferences & Lockout Safety)
+    let windowsSystem = null;
+    const ensureWindowsSystem = () => windowsSystem ? Promise.resolve(windowsSystem) : loadOnce("winsystem", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("windows-system.css"), ensureScript("windows-system.js")]);
+        withPanelsMounted(["viewWindowsSystemPanel"], () => {
+            windowsSystem = typeof createWindowsSystem === "function"
+                ? createWindowsSystem(invoke, { confirmAction: confirmDashboardAction })
+                : { show: () => {}, leave: () => {} };
+        });
+        return windowsSystem;
+    });
+
     const SB_COLLAPSE_KEY = "cw.sidebar.collapsed.v1";
     const SB_PINNED_KEY = "cw.sidebar.pinned.v1";
     const SB_FOLDED_KEY = "cw.sidebar.folded.v1";
     const SB_LAYOUT_KEY = "cw.sidebar.layout.v1";
+    const SB_SORT_KEY = "cw.sidebar.sort.v1";
+    const SB_USAGE_KEY = "cw.sidebar.usage.v1";
+    const SB_SORT_MODES = ["categories", "alpha", "most_used"];
     const sidebarEl = byId("cwSidebar");
     const sidebarToggleBtn = byId("btnSidebarToggle");
+    const sidebarSortSelect = byId("cwSidebarSortMode");
+    let sidebarSortMode = (() => {
+        try {
+            const raw = localStorage.getItem(SB_SORT_KEY);
+            const saved = raw === "cat_alpha" ? "categories" : raw;
+            return SB_SORT_MODES.includes(saved) ? saved : "categories";
+        } catch {
+            return "categories";
+        }
+    })();
+    const sidebarUsage = (() => {
+        try {
+            const parsed = JSON.parse(localStorage.getItem(SB_USAGE_KEY) || "{}");
+            return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+        } catch {
+            return {};
+        }
+    })();
+    const sidebarSortEntries = [];
+    if (sidebarEl) {
+        let origIdx = 0;
+        for (const grp of sidebarEl.querySelectorAll('.cw-sb-group[data-sb-group]:not([data-sb-group="overview"])')) {
+            const groupKey = grp.dataset.sbGroup;
+            const itemsEl = grp.querySelector(".cw-sb-items");
+            if (!itemsEl) continue;
+            for (const btn of itemsEl.querySelectorAll(".cw-sb-item")) {
+                const label = (btn.querySelector(".cw-sb-lbl")?.textContent || btn.textContent || "").trim();
+                const usageKey = btn.id || label;
+                sidebarSortEntries.push({ btn, groupEl: grp, groupKey, itemsEl, origIdx: origIdx++, usageKey, label });
+            }
+        }
+    }
     let sidebarLayout = (() => {
         try {
             const parsed = JSON.parse(localStorage.getItem(SB_LAYOUT_KEY) || "{}");
@@ -2962,6 +3191,7 @@ async function start() {
                     run: () => {
                         setSidebarCollapsed(false, true);
                         applySidebarLayout({ density: "normal", width: "standard" }, true);
+                        applySidebarSortMode("categories", true);
                     },
                 },
             ];
@@ -3000,13 +3230,83 @@ async function start() {
 
     function syncSidebarGroupVisibility() {
         if (!sidebarEl) return;
+        const sortMode = sidebarEl.dataset.sbSort || "categories";
+        const isFlat = sortMode === "alpha" || sortMode === "most_used";
         for (const grp of sidebarEl.querySelectorAll(".cw-sb-group[data-sb-group]")) {
+            if (grp.dataset.sbGroup === "overview") {
+                const items = [...grp.querySelectorAll(".cw-sb-item")];
+                if (items.length) grp.hidden = !items.some((b) => !b.hidden);
+                continue;
+            }
+            if (isFlat) {
+                grp.hidden = true;
+                continue;
+            }
             const items = [...grp.querySelectorAll(".cw-sb-item")];
             if (!items.length) continue;
             grp.hidden = !items.some((b) => !b.hidden);
         }
+        const flatWrap = byId("cwSidebarFlatWrap");
+        if (flatWrap) {
+            const flatItems = [...flatWrap.querySelectorAll(".cw-sb-item")];
+            flatWrap.hidden = !isFlat || !flatItems.some((b) => !b.hidden);
+        }
         renderPinnedSidebar();
     }
+
+    function applySidebarSortMode(mode, persist = true) {
+        const normalized = mode === "cat_alpha" ? "categories" : mode;
+        const nextMode = SB_SORT_MODES.includes(normalized) ? normalized : "categories";
+        sidebarSortMode = nextMode;
+        if (sidebarEl) sidebarEl.dataset.sbSort = nextMode;
+        if (sidebarSortSelect) sidebarSortSelect.value = nextMode;
+        const flatList = byId("cwSidebarFlatList");
+        if (nextMode === "categories") {
+            const byGroup = new Map();
+            for (const entry of sidebarSortEntries) {
+                if (!byGroup.has(entry.groupKey)) byGroup.set(entry.groupKey, []);
+                byGroup.get(entry.groupKey).push(entry);
+            }
+            for (const entries of byGroup.values()) {
+                entries.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+                const target = entries[0]?.itemsEl;
+                if (target) {
+                    for (const entry of entries) target.appendChild(entry.btn);
+                }
+            }
+        } else if (flatList) {
+            const flatHdrSpan = byId("cwSidebarFlatHdr")?.querySelector("span");
+            if (flatHdrSpan) {
+                flatHdrSpan.textContent = nextMode === "most_used" ? "MOST USED" : "ALL SECTIONS (A–Z)";
+            }
+            const sorted = [...sidebarSortEntries].sort((a, b) => {
+                if (nextMode === "most_used") {
+                    const diff = (Number(sidebarUsage[b.usageKey]) || 0) - (Number(sidebarUsage[a.usageKey]) || 0);
+                    if (diff !== 0) return diff;
+                }
+                return a.label.localeCompare(b.label, undefined, { sensitivity: "base" });
+            });
+            for (const entry of sorted) flatList.appendChild(entry.btn);
+        }
+        syncSidebarGroupVisibility();
+        if (persist) {
+            try { localStorage.setItem(SB_SORT_KEY, nextMode); } catch { /* ignore */ }
+        }
+    }
+
+    function recordSidebarUsage(btnId) {
+        const entry = sidebarSortEntries.find((e) => e.btn.id === btnId);
+        if (!entry) return;
+        sidebarUsage[entry.usageKey] = (Number(sidebarUsage[entry.usageKey]) || 0) + 1;
+        try { localStorage.setItem(SB_USAGE_KEY, JSON.stringify(sidebarUsage)); } catch { /* ignore */ }
+        if (sidebarSortMode === "most_used") {
+            applySidebarSortMode("most_used", false);
+        }
+    }
+
+    sidebarSortSelect?.addEventListener("change", (ev) => {
+        applySidebarSortMode(ev.target.value, true);
+    });
 
     function renderPinnedSidebar() {
         const wrap = byId("cwSidebarPinnedWrap");
@@ -3062,6 +3362,7 @@ async function start() {
         subBtn.addEventListener("click", () => void selectView("network", subBtn.dataset.netSub));
     }
     renderPinnedSidebar();
+    applySidebarSortMode(sidebarSortMode, false);
 
     async function navigateViewHistory(delta) {
         if (panels.kind || document.querySelector("dialog[open]")) return false;
@@ -3293,6 +3594,8 @@ async function start() {
         isPopout: () => Boolean(panels.kind),
         refreshCurrentTab: () => refreshTabView(currentView),
         openCommandPalette: () => byId("cmd-palette-toggle")?.click(),
+        hideModuleSection,
+        openModuleHub,
         openSlowdownCheck: (recheck = false) => openSlowdownCheck(recheck),
         applyLayoutPreset: (name) => Boolean(document.querySelector(`[data-layout-preset="${String(name || "").toLowerCase()}"]`)?.click(), document.querySelector(`[data-layout-preset="${String(name || "").toLowerCase()}"]`)),
         showToast,
@@ -3317,6 +3620,17 @@ async function start() {
         }
     };
 
+    async function hideModuleSection(modId, label) {
+        if (!modId || hiddenModules.includes(modId)) return;
+        const nextDisabled = [...new Set([...hiddenModules, modId])];
+        await preferences.setDisabledModules(nextDisabled);
+        const activeEntry = views.find(([v]) => v === currentView);
+        if (activeEntry && activeEntry[3] === modId) {
+            await selectView("dashboard");
+        }
+        showToast(`Hidden "${label}" — restore anytime in 🧩 Modules.`, "info", 4200);
+    }
+
     const boundTabButtons = new Set();
     for (const [view, button, , module] of views) {
         const tab = byId(button);
@@ -3337,9 +3651,20 @@ async function start() {
                     { id: "streamer-toggle", name: streamerOn ? "🎥 Streamer Mode: Turn Off" : "🎥 Streamer Mode: Turn On", run: () => byId("btnStreamerMode")?.click() },
                     { id: "hud-toggle", name: "🖥️ Toggle Micro-HUD", run: () => byId("btnHeaderHud")?.click() }
                 );
+                if (hiddenModules.length > 0) {
+                    items.push(
+                        { separator: true },
+                        {
+                            id: "restore-hidden",
+                            name: `👁️ Restore Hidden Sections (${hiddenModules.length})…`,
+                            run: openModuleHub
+                        }
+                    );
+                }
                 return items;
             }
             const popped = panels.targets.has("tab-" + view);
+            const lbl = viewLabel(view);
             const items = [];
             if (popped) {
                 items.push(
@@ -3365,16 +3690,21 @@ async function start() {
             }
             items.push(
                 { id: "pin-fav", name: pinnedViews.includes(view) ? "✕ Unpin from Favorites" : "📌 Pin to Favorites", run: () => togglePinnedView(view) },
-                { kind: "separator" },
-                {
-                    id: "manage-modules",
-                    name: "⚙️ Manage Modules in Settings…",
-                    run: () => {
-                        byId("preferences-toggle")?.click();
-                        setTimeout(() => document.querySelector('[data-settings-tab="modules"]')?.click(), 30);
-                    }
-                }
+                { id: "hide-section", name: `🙈 Hide "${lbl}"`, run: () => void hideModuleSection(module, lbl) },
+                { separator: true }
             );
+            if (hiddenModules.length > 0) {
+                items.push({
+                    id: "restore-hidden",
+                    name: `👁️ Restore Hidden Sections (${hiddenModules.length})…`,
+                    run: openModuleHub
+                });
+            }
+            items.push({
+                id: "manage-modules",
+                name: "🧩 Manage Modules…",
+                run: openModuleHub
+            });
             return items;
         });
     }
@@ -3674,99 +4004,150 @@ async function start() {
             showToast(String(err), "crit");
         }
     };
+    const cmdkViewCats = {
+        dashboard: "Overview",
+        network: "Network", wifianalyzer: "Network", homelab: "Network", sharing: "Network",
+        diagx: "Diagnostics", tasks: "Diagnostics", alerts: "Diagnostics", snapshots: "Diagnostics", security: "Diagnostics",
+        diskmap: "Storage", writewatch: "Storage", organizer: "Storage", backupsync: "Storage",
+        creatorstudio: "Gaming", gameprofiles: "Gaming", gameblackbox: "Gaming", steamprofile: "Gaming", gamepad: "Gaming", rgbstudio: "Gaming",
+        thermal: "System", apps: "System", startup: "System", devices: "System", gamingdevices: "System", battery: "System", phonelink: "System", profiles: "System", winsystem: "System",
+        github: "Dev & Infra", jira: "Dev & Infra", wsl: "Dev & Infra", docker: "Dev & Infra", sshcerts: "Dev & Infra", plugins: "Dev & Infra"
+    };
+    const cmdkViewKeywords = {
+        dashboard: "home overview metrics cpu gpu ram storage network",
+        network: "adapters ip dns dhcp ipv4 ethernet",
+        wifianalyzer: "wifi spectrum channel signal survey wlan",
+        homelab: "proxmox truenas opnsense home assistant lan mesh fleet",
+        sharing: "smb share folder permissions lan",
+        diagx: "ultimadiagx event log bsod crash reliability",
+        tasks: "processes services ports sockets pid kill",
+        alerts: "watchdog rules threshold notifications",
+        snapshots: "diff what changed restore point",
+        security: "defender anticheat vanguard sfc dism repair posture",
+        diskmap: "treemap cleaner cache partitioner space offenders",
+        writewatch: "ssd wear tbw burn rate writes hot file",
+        organizer: "duplicates sort files cleanup",
+        backupsync: "robocopy mirror sync backup",
+        creatorstudio: "obs audio guard mic usb key light deck cache premiere resolve",
+        gameprofiles: "x3d ccd p-core e-core ecoqos routing",
+        gameblackbox: "fps frametime stutter capture compare etw",
+        steamprofile: "steam epic gog ea ubisoft roulette games library",
+        gamepad: "controller keyboard mouse hid dpi polling latency",
+        rgbstudio: "lighting led aura mystic icue nvapi smbus",
+        thermal: "temps cooling fans aio pump curve rpm",
+        apps: "installed winget choco scoop updates uninstall bundles",
+        startup: "boot autostart run keys",
+        devices: "drivers pnp hardware tree",
+        gamingdevices: "bluetooth headset earbuds wireless audio",
+        battery: "power wear laptop peripheral",
+        phonelink: "android adb scrcpy sms rcs mirror clipboard",
+        profiles: "modes normal work gaming streaming night scenes",
+        winsystem: "tweaks privacy telemetry lockout pin classic menu explorer hags usb suspend",
+        github: "git repo clone releases vscode",
+        jira: "issues tickets sprint worklog",
+        wsl: "linux distro vhdx wslconfig",
+        docker: "containers compose stacks dev services",
+        sshcerts: "ssh config terminal certificates tls",
+        plugins: "extensions sdk rust powershell"
+    };
     const commandCatalog = [
-        ...views.map(([view, btnId, , modId]) => ({
-            cat: "View",
-            label: byId(btnId)?.querySelector("strong")?.textContent || byId(btnId)?.textContent?.trim() || view,
-            hint: "Switch View",
-            hidden: () => modId && hiddenModules.includes(modId),
-            run: () => void selectView(view)
-        })),
-        // Sub-view deep links
-        { cat: "View", label: "🔌 Network: Adapters & IP", hint: "IPv4, DNS presets & link status", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "adapters") },
-        { cat: "View", label: "🧪 Network: Active Diagnostics", hint: "Ordered 4-stage check, Dropout Recorder, Ping & DNS", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics") },
-        { cat: "View", label: "📊 Network: App Traffic & Connections", hint: "Monitor per-app incoming/outgoing traffic, process watch & firewall blocks", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "traffic") },
-        { cat: "Check", label: "🐢 Why is my PC slow? (Slowdown Check)", hint: "Live telemetry, 24h Historian spikes, tasks, startup & throttling + Before/After diff", run: () => void openSlowdownCheck(false) },
-        { cat: "Check", label: "⚙️ Run Config Doctor (XMP / 60 Hz / ReBAR / PCIe)", hint: "On-demand silent misconfiguration check", run: () => void openConfigDoctor() },
-        { cat: "Action", label: "📋 Copy Redacted Diagnostic Summary", hint: "Copy anonymized version, privilege, backend & alert brief", run: () => void copyRedactedDiagnosticSummary() },
-        { cat: "Check", label: "🌐 Connection Health Check (4-Stage Pipeline)", hint: "Adapter → Gateway → DNS → Internet", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics").then(() => byId("btnNetOrderedCheck")?.click()) },
-        { cat: "Check", label: "💾 Storage Health & Recoverable Space (Disk Map)", hint: "Largest local offenders, OneDrive cloud stubs & SMART status", hidden: () => hiddenModules.includes("diskmap"), run: () => void selectView("diskmap") },
-        { cat: "Action", label: "✍️ WriteWatch: Monitor Live SSD Writes", hint: "Find apps wearing SSDs, GB/day projections & hot files", hidden: () => hiddenModules.includes("writewatch"), run: () => void selectView("writewatch") },
-        { cat: "Layout", label: "🩺 Layout Preset: Quick Health (Compact)", hint: "Optional compact view: CPU, GPU, RAM, Storage, Network & Needs Attention", run: () => { void selectView("dashboard").then(() => document.querySelector('[data-layout-preset="quickhealth"]')?.click()); } },
-        { cat: "View", label: "📶 Network: Wi-Fi, Routes & ARP", hint: "Radio telemetry, routing table & neighbors", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "wifiroutes") },
-        { cat: "View", label: "⚙️ Tasks: Windows Services", hint: "Inspect & control Windows services", hidden: () => hiddenModules.includes("tasksports"), run: () => void selectView("tasks", { pane: "service" }) },
-        { cat: "View", label: "🔌 Tasks: Active Sockets & Ports", hint: "TCP/UDP listeners & connections", hidden: () => hiddenModules.includes("tasksports"), run: () => void selectView("tasks", { pane: "socket" }) },
-        // System Modes
-        { cat: "Mode", label: "🖥️ Mode: Normal", hint: "Balanced power & default apps", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("normal", "Normal") },
-        { cat: "Mode", label: "💼 Mode: Work / Focus", hint: "Balanced power + stay awake", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("work", "Work") },
-        { cat: "Mode", label: "🎮 Mode: Gaming", hint: "High performance + RGB sync", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("gaming", "Gaming") },
-        { cat: "Mode", label: "🎥 Mode: Streaming", hint: "High performance + stay awake", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("streaming", "Streaming") },
-        { cat: "Mode", label: "🌙 Mode: Night / Quiet", hint: "Power saver + Night Light", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("night", "Night") },
-        { cat: "Mode", label: "↩ Revert System Mode Baseline", hint: "Restore previous power & display state", hidden: () => hiddenModules.includes("profiles"), run: () => void invoke("profiles_action", { action: { kind: "revert_baseline" } }).then(() => { showToast("Reverted to baseline", "ok"); void refreshHeaderModePill(); }).catch((e) => showToast(String(e), "crit")) },
-        // RGB Actions
-        { cat: "Gaming", label: "🎮 Per-Game Performance Profiles (Game Profiles)", hint: "Hybrid P/E-Core & CCD0 routing, EcoQoS, cooling & Proof Mode", hidden: () => hiddenModules.includes("gameprofiles"), run: () => void selectView("gameprofiles") },
-        { cat: "Gaming", label: "🎲 Steam Profile & Game Roulette", hint: "Account metrics, owned vs. installed library, 1-click install & Game Roulette", hidden: () => hiddenModules.includes("steamprofile"), run: () => void selectView("steamprofile") },
-        { cat: "Ops", label: "📱 Phone Link (Android Hub)", hint: "Screen mirror (scrcpy), wireless ADB, battery, screenshots & file send", hidden: () => hiddenModules.includes("phonelink"), run: () => void selectView("phonelink") },
-        { cat: "Gaming", label: "📊 Gaming Capture & Compare", hint: "90s frame-time capture, stutter causes & A/B compare", hidden: () => hiddenModules.includes("gameblackbox"), run: () => void selectView("gameblackbox") },
-        { cat: "Gaming", label: "📌 Gaming Capture & Compare: Save Last 90s Snapshot (Ctrl+Shift+F9)", hint: "Freeze rolling telemetry & rank stutter causes immediately", hidden: () => hiddenModules.includes("gameblackbox"), run: () => void ensureGameBlackbox().then((bb) => bb?.stampHotkey?.()) },
-        { cat: "Gaming", label: "🕹️ Input & HID Diagnostics Lab", hint: "Test gamepads, ANSI keyboards, mice, generic HID, DPI, polling Hz & reaction time", hidden: () => hiddenModules.includes("gamepad"), run: () => void selectView("gamepad") },
-        { cat: "Gaming", label: "📡 Bluetooth Devices", hint: "Paired Bluetooth devices, nearby pairing, radio adapters & audio switch", hidden: () => hiddenModules.includes("gamingdevices"), run: () => void selectView("gamingdevices") },
-        { cat: "RGB", label: "⬛ RGB Stealth Blackout", hint: "Turn off all connected RGB LEDs", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.blackout()).then((ok) => showToast(ok ? "RGB Stealth Blackout active" : "RGB blackout failed", ok ? "info" : "crit")) },
-        { cat: "RGB", label: "🎨 Sync RGB to Theme Accent", hint: "Match all RGB hardware to current UI accent", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void window.cwApp.syncRgbAccent(getComputedStyle(document.documentElement).getPropertyValue("--cw-accent").trim() || "#3182ce") },
-        { cat: "RGB", label: "💙 RGB Preset: CoreWatch Cyber", hint: "Apply CoreWatch Cyber dual pulse", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.applyPreset?.("corewatch-cyber")).then((ok) => showToast(ok ? "RGB: CoreWatch Cyber" : "RGB preset failed", ok ? "ok" : "crit")) },
-        { cat: "RGB", label: "💚 RGB Preset: Emerald Breathe", hint: "Apply Emerald Breathe lighting", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.applyPreset?.("emerald-pulse")).then((ok) => showToast(ok ? "RGB: Emerald Breathe" : "RGB preset failed", ok ? "ok" : "crit")) },
-        { cat: "RGB", label: "🌡️ RGB Preset: Thermal GPU Guard", hint: "Color hardware by live GPU temperature", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.applyPreset?.("thermal-gpu")).then((ok) => showToast(ok ? "RGB: Thermal GPU Guard" : "RGB preset failed", ok ? "ok" : "crit")) },
-        { cat: "RGB", label: "🌈 RGB Preset: Rainbow Wave", hint: "Smooth 15 Hz spectrum wave", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.applyPreset?.("rainbow-wave")).then((ok) => showToast(ok ? "RGB: Rainbow Wave" : "RGB preset failed", ok ? "ok" : "crit")) },
-        // Actions & Tools
-        { cat: "Scene", label: "🎮 Scene: Gaming Overdrive", hint: "High Power + Performance Cooling + Crimson RGB + Micro-HUD ON", run: () => void invoke("scenes_action", { action: { kind: "activate", id: "gaming-overdrive" } }).then(([, m]) => showToast(m, "ok")).catch((e) => showToast(String(e), "crit")) },
-        { cat: "Scene", label: "🌙 Scene: Silent Night / Stealth", hint: "Quiet Power + Silent Cooling + RGB Blackout + Micro-HUD OFF", run: () => void invoke("scenes_action", { action: { kind: "activate", id: "silent-night" } }).then(([, m]) => showToast(m, "ok")).catch((e) => showToast(String(e), "crit")) },
-        { cat: "Scene", label: "💼 Scene: Focus Workstation", hint: "Balanced Power + Balanced Cooling + Theme-Sync RGB", run: () => void invoke("scenes_action", { action: { kind: "activate", id: "focus-workstation" } }).then(([, m]) => showToast(m, "ok")).catch((e) => showToast(String(e), "crit")) },
-        { cat: "Window", label: "🖥️ Toggle Transparent Micro-HUD", hint: "Always-on-top compact gaming/sensor overlay", run: () => byId("btnHeaderHud")?.click() },
-        { cat: "Window", label: "⚙️ Configure Micro-HUD (FPS, Metrics & Layout)", hint: "Customize HUD tiles, FPS counter, layout, scale & opacity", run: () => void openHudSetup() },
-        { cat: "Window", label: "🔓 Unlock Micro-HUD Click-Through", hint: "Restore mouse interaction on Micro-HUD", run: () => void invoke("hud_action", { action: { kind: "set_click_through", enabled: false } }).then(() => showToast("Micro-HUD click-through unlocked", "info")).catch(() => {}) },
-        { cat: "Action", label: "🧩 Open Plugins & Extension SDK", hint: "Manage community plugins & starter generator", hidden: () => hiddenModules.includes("plugins"), run: () => void selectView("plugins") },
-        { cat: "Action", label: "🌡️ Thermal & Cooling Lab", hint: "All temps, AIO/pump, PWM curves & fan health", hidden: () => hiddenModules.includes("thermal"), run: () => void selectView("thermal") },
-        { cat: "Action", label: "🗺️ Interactive Motherboard Blueprint", hint: "Visual PCB map of fan headers, AIO pump, M.2 slots & live sensors", hidden: () => hiddenModules.includes("boardmap"), run: () => void window.openBoardMap?.(false) },
-        { cat: "Action", label: "🩺 Run Fan & Pump Health Check", hint: "Verify PWM response & detect worn fan bearings", hidden: () => hiddenModules.includes("thermal"), run: () => { void selectView("thermal").then(() => byId("thermal-run-check")?.click()); } },
-        { cat: "Action", label: "↩ Reset All Fans to Hardware Auto", hint: "Restore BIOS/firmware fan curves immediately", hidden: () => hiddenModules.includes("thermal"), run: () => void invoke("thermal_action", { action: { kind: "reset_all_auto" } }).then(() => showToast("All fans restored to Auto", "ok")).catch((e) => showToast(String(e), "crit")) },
-        { cat: "Action", label: "📑 Toggle Live System Console Mode", hint: "Stream live Windows Event Logs, processes & services", run: () => { void selectView("dashboard").then(() => void setLiveSystemConsole(!liveConsoleActive, true)); } },
-        { cat: "Action", label: "💿 Disk Partitioner (Floating)", hint: "Pauses live telemetry while open", run: () => void diskPartitioner.open() },
-        { cat: "Action", label: "🧹 Flush Windows DNS Cache", hint: "Native DnsFlushResolverCache", run: () => void dashboardCommand("check_dns", { flush: true }, "Windows DNS cache flushed.") },
-        { cat: "Action", label: "↻ Refresh Telemetry Now", hint: "Force immediate sensor & metric poll", run: () => byId("refresh").click() },
-        { cat: "Action", label: "🌐 Test Network Mesh", hint: "Cloudflare Latency, Jitter & Speed test", run: () => { void selectView("dashboard").then(() => byId("test-network").click()); } },
-        { cat: "Action", label: "📋 Copy System Logs", hint: "Copy console output to clipboard", run: () => byId("copy-logs").click() },
-        { cat: "Action", label: "🔄 Scan All Updates (WinGet + PS)", hint: "Open App Center Updates and scan", hidden: () => hiddenModules.includes("apps"), run: () => void selectView("updates") },
-        { cat: "Action", label: "🌐 Probe All Homelab Nodes", hint: "Check reachability across all hosts", hidden: () => hiddenModules.includes("homelab"), run: () => void selectView("homelab").then(() => byId("homelab-probe-all")?.click()) },
-        // Window & Layout
-        { cat: "Window", label: "🧩 Open Module Hub (Bundles, Quick Run & Stack Codes)", hint: "Hardware recommendations, role presets & shareable stack codes", run: () => void ensureModuleHub().then((mh) => mh?.open?.()) },
-        { cat: "Window", label: "✨ First-Launch Setup Wizard", hint: "Theme, Layout, Telemetry, Privilege Mode & Tabs", run: () => preferences.openSetupWizard(0) },
-        { cat: "Window", label: "⚙️ Application Settings (Ctrl+,)", hint: "General, Font Size, Directories, Modules", run: () => preferences.openPanel("preferences") },
-        { cat: "Window", label: "🎨 Theme & Appearance Studio", hint: "Presets, Colors, Wallpaper", run: () => preferences.openPanel("appearance") },
-        { cat: "Window", label: "✏️ Customize Dashboard Layout", hint: "Cards, Dock, Opacity", run: () => { void selectView("dashboard").then(() => preferences.openPanel("layout")); } },
-        { cat: "Window", label: "🔒 Cycle Window Lock Mode", hint: "Unlocked → Position → Position & Size", run: () => void preferences.cycleLockMode() },
-        { cat: "Window", label: "📌 Toggle Always on Top", hint: "Pin or unpin CoreWatch above other windows", run: () => void preferences.togglePin() },
-        { cat: "Window", label: "⛶ Toggle Full Screen (F11)", hint: "Borderless fullscreen mode (F11 · Esc to exit)", run: () => void toggleWindowFullscreen() },
-        { cat: "Window", label: "◫ Toggle Telemetry Dock", hint: "Open/close right-edge docked frames drawer", run: () => preferences.toggleDock() },
-        // Font Sizes
-        { cat: "Font", label: "Aa Font Size: Small (88%)", hint: "Compact high-density typography", run: () => preferences.setFontSize("small") },
-        { cat: "Font", label: "Aa Font Size: Normal (100%)", hint: "Default balanced typography", run: () => preferences.setFontSize("normal") },
-        { cat: "Font", label: "Aa Font Size: Large (112%)", hint: "Easier reading on high-DPI displays", run: () => preferences.setFontSize("large") },
-        { cat: "Font", label: "Aa Font Size: Extra Large (124%)", hint: "Maximum legibility typography", run: () => preferences.setFontSize("xlarge") },
-        // Theme Presets
-        { cat: "Theme", label: "🎨 Theme: CoreWatch Classic", hint: "Default dark slate blue", run: () => preferences.applyThemePreset("classic") },
-        { cat: "Theme", label: "🎨 Theme: Midnight OLED", hint: "Deep true-black contrast", run: () => preferences.applyThemePreset("midnight") },
-        { cat: "Theme", label: "🎨 Theme: Cyberpunk Neon", hint: "Magenta & cyan neon accents", run: () => preferences.applyThemePreset("cyberpunk") },
-        { cat: "Theme", label: "🎨 Theme: Emerald Matrix", hint: "Deep forest green palette", run: () => preferences.applyThemePreset("emerald") },
-        { cat: "Theme", label: "🎨 Theme: Aurora Borealis", hint: "Teal & northern lights purple", run: () => preferences.applyThemePreset("aurora") },
-        { cat: "Theme", label: "🎨 Theme: Blossom Pulse", hint: "Obsidian black, soft sakura pink & #009dff electric blue", run: () => preferences.applyThemePreset("blossom") },
-        { cat: "Theme", label: "🎨 Theme: Gilded Plum", hint: "Royal plum velvet, champagne gold & sage mint", run: () => preferences.applyThemePreset("gildedplum") },
-        { cat: "Theme", label: "☀️ Theme: Daylight Slate", hint: "Crisp light mode theme", run: () => preferences.applyThemePreset("daylight") }
+        ...views
+            .filter(([view]) => view !== "updates" && view !== "appstore")
+            .map(([view, btnId, , modId]) => {
+                const btn = byId(btnId);
+                const ico = btn?.querySelector(".cw-sb-ico")?.textContent?.trim() || "";
+                const lbl = btn?.querySelector(".cw-sb-lbl")?.textContent?.trim() || viewLabel(view);
+                return {
+                    cat: cmdkViewCats[view] || "System",
+                    label: ico ? `${ico} ${lbl}` : lbl,
+                    desc: btn?.title || `Open ${lbl}`,
+                    keywords: cmdkViewKeywords[view] || view,
+                    hidden: () => modId && hiddenModules.includes(modId),
+                    run: () => void selectView(view)
+                };
+            }),
+        // Sub-view deep links (not top-level views)
+        { cat: "Network", label: "🧪 Network Diagnostics", desc: "Ordered 4-stage check, Dropout Recorder, Ping & DNS", keywords: "ping trace dns dropout 4-stage", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics") },
+        { cat: "Network", label: "🌐 Network Routes & ARP", desc: "Wi-Fi interfaces, routing table & ARP neighbors", keywords: "route table arp gateway neighbor", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "wifiroutes") },
+        { cat: "Network", label: "📊 Network Traffic & Firewall", desc: "Per-app active connections & firewall rules", keywords: "app traffic bandwidth firewall block", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "traffic") },
+        { cat: "Network", label: "📝 Hosts File", desc: "Edit Windows hosts entries safely with backup", keywords: "hosts dns override", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "hosts") },
+        { cat: "Diagnostics", label: "⚙️ Windows Services", desc: "Inspect & control Windows services", keywords: "tasks services start stop restart", hidden: () => hiddenModules.includes("tasksports"), run: () => void selectView("tasks", { pane: "service" }) },
+        { cat: "Diagnostics", label: "🔌 Active Sockets & Ports", desc: "TCP/UDP listeners & connections", keywords: "tasks tcp udp ports sockets netstat", hidden: () => hiddenModules.includes("tasksports"), run: () => void selectView("tasks", { pane: "socket" }) },
+        // Quick Checks & Actions
+        { cat: "Diagnostics", label: "🐢 Why is my PC slow?", desc: "Slowdown check with live spikes, startup & throttling diff", keywords: "slowdown lag cpu ram throttling", run: () => void openSlowdownCheck(false) },
+        { cat: "Diagnostics", label: "⚙️ Run Config Doctor", desc: "Check RAM XMP/EXPO, 60 Hz reset, ReBAR & PCIe width", keywords: "xmp expo 60hz rebar pcie power plan", run: () => void openConfigDoctor() },
+        { cat: "Diagnostics", label: "📋 Copy Redacted Diagnostic Summary", desc: "Copy anonymized bug-report brief", keywords: "bug report redacted copy summary", run: () => void copyRedactedDiagnosticSummary() },
+        { cat: "Diagnostics", label: "📑 Toggle Live System Console", desc: "Stream live Windows Event Logs, processes & services", keywords: "console logs live stream", run: () => { void selectView("dashboard").then(() => void setLiveSystemConsole(!liveConsoleActive, true)); } },
+        { cat: "Diagnostics", label: "📋 Copy System Logs", desc: "Copy console output to clipboard", keywords: "logs copy clipboard", run: () => byId("copy-logs").click() },
+        { cat: "Network", label: "🌐 Connection Health Check", desc: "Run ordered Adapter → Gateway → DNS → Internet check", keywords: "4-stage pipeline internet check", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics").then(() => byId("btnNetOrderedCheck")?.click()) },
+        { cat: "Network", label: "🧹 Flush Windows DNS Cache", desc: "Native DnsFlushResolverCache", keywords: "dns flush cache clear", run: () => void dashboardCommand("check_dns", { flush: true }, "Windows DNS cache flushed.") },
+        { cat: "Network", label: "🌐 Test Network Mesh Speed", desc: "Cloudflare latency, jitter & speed test", keywords: "speed test cloudflare latency jitter", run: () => { void selectView("dashboard").then(() => byId("test-network").click()); } },
+        { cat: "Dev & Infra", label: "🌐 Probe All Homelab Nodes", desc: "Check reachability across all configured hosts", keywords: "homelab proxmox opnsense truenas ping probe", hidden: () => hiddenModules.includes("homelab"), run: () => void selectView("homelab").then(() => byId("homelab-probe-all")?.click()) },
+        { cat: "Storage", label: "💿 Disk Partitioner (Floating)", desc: "Inspect & manage partitions (pauses live telemetry)", keywords: "disk partition format resize", run: () => void diskPartitioner.open() },
+        { cat: "System", label: "🔄 Scan All Updates (WinGet + PS)", desc: "Open App Center Updates and scan", keywords: "winget powershell updates upgrade", hidden: () => hiddenModules.includes("apps"), run: () => void selectView("updates") },
+        { cat: "System", label: "🗺️ Motherboard Blueprint", desc: "Interactive PCB map of headers, AIO pump & sensors", keywords: "board map pcb diagram headers", hidden: () => hiddenModules.includes("boardmap"), run: () => void window.openBoardMap?.(false) },
+        { cat: "System", label: "🩺 Run Fan & Pump Health Check", desc: "Verify PWM response & fan bearings", keywords: "thermal fan pump health rpm", hidden: () => hiddenModules.includes("thermal"), run: () => { void selectView("thermal").then(() => byId("thermal-run-check")?.click()); } },
+        { cat: "System", label: "↩ Reset All Fans to Auto", desc: "Restore BIOS/firmware fan curves immediately", keywords: "thermal fan auto bios reset", hidden: () => hiddenModules.includes("thermal"), run: () => void invoke("thermal_action", { action: { kind: "reset_all_auto" } }).then(() => showToast("All fans restored to Auto", "ok")).catch((e) => showToast(String(e), "crit")) },
+        { cat: "System", label: "↻ Refresh Telemetry Now", desc: "Force immediate sensor & metric poll", keywords: "refresh poll update metrics", run: () => byId("refresh").click() },
+        // Gaming & RGB Quick Actions
+        { cat: "Gaming", label: "📌 Save Last 90s Game Snapshot", desc: "Freeze rolling telemetry & rank stutter causes", shortcut: "Ctrl+Shift+F9", keywords: "capture blackbox stutter fps snapshot", hidden: () => hiddenModules.includes("gameblackbox"), run: () => void ensureGameBlackbox().then((bb) => bb?.stampHotkey?.()) },
+        { cat: "Gaming", label: "⬛ RGB Stealth Blackout", desc: "Turn off all connected RGB LEDs", keywords: "rgb blackout off dark stealth", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.blackout()).then((ok) => showToast(ok ? "RGB Stealth Blackout active" : "RGB blackout failed", ok ? "info" : "crit")) },
+        { cat: "Gaming", label: "🎨 Sync RGB to Theme Accent", desc: "Match RGB hardware to current UI accent", keywords: "rgb theme accent color sync", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void window.cwApp.syncRgbAccent(getComputedStyle(document.documentElement).getPropertyValue("--cw-accent").trim() || "#3182ce") },
+        { cat: "Gaming", label: "💙 RGB Preset: CoreWatch Cyber", desc: "Apply CoreWatch Cyber dual pulse", keywords: "rgb preset cyber blue", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.applyPreset?.("corewatch-cyber")).then((ok) => showToast(ok ? "RGB: CoreWatch Cyber" : "RGB preset failed", ok ? "ok" : "crit")) },
+        { cat: "Gaming", label: "💚 RGB Preset: Emerald Breathe", desc: "Apply Emerald Breathe lighting", keywords: "rgb preset emerald green", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.applyPreset?.("emerald-pulse")).then((ok) => showToast(ok ? "RGB: Emerald Breathe" : "RGB preset failed", ok ? "ok" : "crit")) },
+        { cat: "Gaming", label: "🌡️ RGB Preset: Thermal GPU Guard", desc: "Color hardware by live GPU temperature", keywords: "rgb preset thermal gpu temp", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.applyPreset?.("thermal-gpu")).then((ok) => showToast(ok ? "RGB: Thermal GPU Guard" : "RGB preset failed", ok ? "ok" : "crit")) },
+        { cat: "Gaming", label: "🌈 RGB Preset: Rainbow Wave", desc: "Smooth 15 Hz spectrum wave", keywords: "rgb preset rainbow wave", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.applyPreset?.("rainbow-wave")).then((ok) => showToast(ok ? "RGB: Rainbow Wave" : "RGB preset failed", ok ? "ok" : "crit")) },
+        // Modes & Scenes
+        { cat: "Modes", label: "🖥️ Mode: Normal", desc: "Balanced power & default apps", keywords: "profile mode normal balanced", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("normal", "Normal") },
+        { cat: "Modes", label: "💼 Mode: Work / Focus", desc: "Balanced power + stay awake", keywords: "profile mode work focus", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("work", "Work") },
+        { cat: "Modes", label: "🎮 Mode: Gaming", desc: "High performance + RGB sync", keywords: "profile mode gaming", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("gaming", "Gaming") },
+        { cat: "Modes", label: "🎥 Mode: Streaming", desc: "High performance + stay awake", keywords: "profile mode streaming", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("streaming", "Streaming") },
+        { cat: "Modes", label: "🌙 Mode: Night / Quiet", desc: "Power saver + Night Light", keywords: "profile mode night quiet", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("night", "Night") },
+        { cat: "Modes", label: "↩ Revert System Mode Baseline", desc: "Restore previous power & display state", keywords: "profile mode revert baseline", hidden: () => hiddenModules.includes("profiles"), run: () => void invoke("profiles_action", { action: { kind: "revert_baseline" } }).then(() => { showToast("Reverted to baseline", "ok"); void refreshHeaderModePill(); }).catch((e) => showToast(String(e), "crit")) },
+        { cat: "Modes", label: "🎮 Scene: Gaming Overdrive", desc: "High Power + Performance Cooling + Crimson RGB + HUD ON", keywords: "scene gaming overdrive", run: () => void invoke("scenes_action", { action: { kind: "activate", id: "gaming-overdrive" } }).then(([, m]) => showToast(m, "ok")).catch((e) => showToast(String(e), "crit")) },
+        { cat: "Modes", label: "🌙 Scene: Silent Night / Stealth", desc: "Quiet Power + Silent Cooling + RGB Blackout + HUD OFF", keywords: "scene silent night stealth", run: () => void invoke("scenes_action", { action: { kind: "activate", id: "silent-night" } }).then(([, m]) => showToast(m, "ok")).catch((e) => showToast(String(e), "crit")) },
+        { cat: "Modes", label: "💼 Scene: Focus Workstation", desc: "Balanced Power + Balanced Cooling + Theme-Sync RGB", keywords: "scene focus workstation", run: () => void invoke("scenes_action", { action: { kind: "activate", id: "focus-workstation" } }).then(([, m]) => showToast(m, "ok")).catch((e) => showToast(String(e), "crit")) },
+        // Window & Controls
+        { cat: "Window", label: "☰ Toggle Navigation Sidebar", desc: "Expand or collapse the left sidebar", shortcut: "Ctrl+B", keywords: "sidebar collapse expand toggle", run: () => byId("btnSidebarToggle")?.click() },
+        { cat: "Window", label: "🖥️ Toggle Micro-HUD Overlay", desc: "Always-on-top compact sensor overlay", keywords: "hud overlay fps toggle", run: () => byId("btnHeaderHud")?.click() },
+        { cat: "Window", label: "⚙️ Configure Micro-HUD", desc: "Customize HUD tiles, FPS counter, layout & opacity", keywords: "hud config fps tiles opacity", run: () => void openHudSetup() },
+        { cat: "Window", label: "🔓 Unlock Micro-HUD Click-Through", desc: "Restore mouse interaction on Micro-HUD", keywords: "hud click through unlock", run: () => void invoke("hud_action", { action: { kind: "set_click_through", enabled: false } }).then(() => showToast("Micro-HUD click-through unlocked", "info")).catch(() => {}) },
+        { cat: "Window", label: "🧩 Open Module Hub", desc: "Role presets, quick run & shareable stack codes", keywords: "modules hub enable hide bundles stack", run: () => void ensureModuleHub().then((mh) => mh?.open?.()) },
+        { cat: "Window", label: "✨ First-Launch Setup Wizard", desc: "Theme, Layout, Telemetry, Privilege Mode & Tabs", keywords: "wizard setup onboarding", run: () => preferences.openSetupWizard(0) },
+        { cat: "Window", label: "⚙️ Application Settings", desc: "General, Font Size, Directories, Modules", shortcut: "Ctrl+,", keywords: "settings preferences config", run: () => preferences.openPanel("preferences") },
+        { cat: "Window", label: "✏️ Customize Dashboard Layout", desc: "Cards, Dock, Opacity & Quick Health preset", keywords: "layout cards reorder size", run: () => { void selectView("dashboard").then(() => preferences.openPanel("layout")); } },
+        { cat: "Window", label: "🩺 Layout Preset: Quick Health", desc: "Compact view of CPU, GPU, RAM, Storage & Network", keywords: "layout quick health compact", run: () => { void selectView("dashboard").then(() => document.querySelector('[data-layout-preset="quickhealth"]')?.click()); } },
+        { cat: "Window", label: "🔒 Cycle Window Lock Mode", desc: "Unlocked → Position → Position & Size", keywords: "window lock position size", run: () => void preferences.cycleLockMode() },
+        { cat: "Window", label: "📌 Toggle Always on Top", desc: "Pin or unpin CoreWatch above other windows", keywords: "pin top window always", run: () => void preferences.togglePin() },
+        { cat: "Window", label: "⛶ Toggle Full Screen", desc: "Borderless fullscreen mode", shortcut: "F11", keywords: "fullscreen borderless", run: () => void toggleWindowFullscreen() },
+        { cat: "Window", label: "◫ Toggle Telemetry Dock", desc: "Open/close right-edge docked frames drawer", keywords: "dock drawer sidebar frames", run: () => preferences.toggleDock() },
+        // Appearance (Themes & Fonts)
+        { cat: "Appearance", label: "🎨 Theme & Appearance Studio", desc: "Presets, Colors, Wallpaper & Opacity", keywords: "appearance theme wallpaper color studio", run: () => preferences.openPanel("appearance") },
+        { cat: "Appearance", label: "Aa Font Size: Small (88%)", desc: "Compact high-density typography", keywords: "font size small compact", run: () => preferences.setFontSize("small") },
+        { cat: "Appearance", label: "Aa Font Size: Normal (100%)", desc: "Default balanced typography", keywords: "font size normal default", run: () => preferences.setFontSize("normal") },
+        { cat: "Appearance", label: "Aa Font Size: Large (112%)", desc: "Easier reading on high-DPI displays", keywords: "font size large big", run: () => preferences.setFontSize("large") },
+        { cat: "Appearance", label: "Aa Font Size: Extra Large (124%)", desc: "Maximum legibility typography", keywords: "font size xlarge extra large", run: () => preferences.setFontSize("xlarge") },
+        { cat: "Appearance", label: "🎨 Theme: CoreWatch Classic", desc: "Default dark slate blue", keywords: "theme preset classic dark", run: () => preferences.applyThemePreset("classic") },
+        { cat: "Appearance", label: "🎨 Theme: Midnight OLED", desc: "Deep true-black contrast", keywords: "theme preset midnight oled black", run: () => preferences.applyThemePreset("midnight") },
+        { cat: "Appearance", label: "🎨 Theme: Cyberpunk Neon", desc: "Magenta & cyan neon accents", keywords: "theme preset cyberpunk neon", run: () => preferences.applyThemePreset("cyberpunk") },
+        { cat: "Appearance", label: "🎨 Theme: Emerald Matrix", desc: "Deep forest green palette", keywords: "theme preset emerald green matrix", run: () => preferences.applyThemePreset("emerald") },
+        { cat: "Appearance", label: "🎨 Theme: Aurora Borealis", desc: "Teal & northern lights purple", keywords: "theme preset aurora teal purple", run: () => preferences.applyThemePreset("aurora") },
+        { cat: "Appearance", label: "🎨 Theme: Blossom Pulse", desc: "Obsidian black, soft sakura pink & electric blue", keywords: "theme preset blossom pink blue", run: () => preferences.applyThemePreset("blossom") },
+        { cat: "Appearance", label: "🎨 Theme: Gilded Plum", desc: "Royal plum velvet, champagne gold & sage mint", keywords: "theme preset gilded plum gold", run: () => preferences.applyThemePreset("gildedplum") },
+        { cat: "Appearance", label: "☀️ Theme: Daylight Slate", desc: "Crisp light mode theme", keywords: "theme preset daylight light", run: () => preferences.applyThemePreset("daylight") }
     ];
     let cmdVisible = [];
     let cmdIndex = 0;
     function renderCommandPalette() {
         const q = cmdInput.value.trim().toLowerCase();
-        cmdVisible = commandCatalog.filter((c) => (!c.hidden || !c.hidden()) && (!q || c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q) || (c.cat || "").toLowerCase().includes(q)));
+        cmdVisible = commandCatalog.filter((c) => {
+            if (c.hidden && c.hidden()) return false;
+            if (!q) return true;
+            return c.label.toLowerCase().includes(q)
+                || (c.cat || "").toLowerCase().includes(q)
+                || (c.keywords || "").toLowerCase().includes(q)
+                || (c.shortcut || "").toLowerCase().includes(q);
+        });
         cmdIndex = Math.min(cmdIndex, Math.max(0, cmdVisible.length - 1));
         const countEl = byId("cmdkCount");
         if (countEl) countEl.textContent = `${cmdVisible.length} command${cmdVisible.length === 1 ? "" : "s"}`;
@@ -3779,10 +4160,15 @@ async function start() {
             const btn = document.createElement("button");
             btn.type = "button";
             btn.className = "cmdk-item" + (idx === cmdIndex ? " is-active" : "");
-            const left = element("span", "", item.label);
-            const right = element("span", "metric-meta-right");
-            right.append(element("small", "", item.hint));
-            if (item.cat) right.append(element("span", "cmdk-cat", item.cat));
+            btn.title = item.desc || item.label;
+            const left = element("span", "cmdk-item-label", item.label);
+            const right = element("span", "cmdk-item-meta");
+            if (item.shortcut) right.append(element("kbd", "cmdk-shortcut", item.shortcut));
+            if (item.cat) {
+                const catPill = element("span", "cmdk-cat", item.cat);
+                catPill.dataset.cat = item.cat.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+                right.append(catPill);
+            }
             btn.append(left, right);
             btn.addEventListener("click", () => { cmdModal.close(); item.run(); });
             cmdResults.append(btn);
@@ -4752,10 +5138,22 @@ async function start() {
         }, 120);
     });
     let exitInProgress = false;
+    let exitClickedAt = 0;
     const exitBtn = byId("exit");
+    function resetExitButton() {
+        exitInProgress = false;
+        if (exitBtn) exitBtn.disabled = false;
+    }
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && exitInProgress) resetExitButton();
+    });
+    window.addEventListener("focus", () => {
+        if (exitInProgress && Date.now() - exitClickedAt > 1500) resetExitButton();
+    });
     exitBtn?.addEventListener("click", async () => {
         if (exitInProgress) return;
         exitInProgress = true;
+        exitClickedAt = Date.now();
         exitBtn.disabled = true;
         try {
             // Flush any pending settings/theme saves, but never let a slow save block exiting.
@@ -4763,10 +5161,13 @@ async function start() {
                 Promise.resolve().then(() => preferences.flush()).catch((error) => log(String(error))),
                 new Promise((resolve) => setTimeout(resolve, 800))
             ]);
-            const outcome = await invoke("request_app_exit");
+            const outcome = await Promise.race([
+                invoke("request_app_exit"),
+                new Promise((_, reject) => setTimeout(() => reject(new Error("Exit IPC timeout")), 2000))
+            ]);
             if (outcome === "exiting") {
                 show("status", "Exiting RustCoreWatch…");
-                setTimeout(() => { exitInProgress = false; exitBtn.disabled = false; }, 4000);
+                setTimeout(resetExitButton, 3000);
                 return;
             }
         } catch (error) {
@@ -4778,8 +5179,7 @@ async function start() {
             }
         }
         // Restored/minimized to tray or fallback recovered — keep EXIT clickable.
-        exitInProgress = false;
-        exitBtn.disabled = false;
+        resetExitButton();
     });
     for (const [id, action] of [
         ["minimize", "minimize"],
@@ -5217,6 +5617,10 @@ async function start() {
         await invoke("dashboard_popout_ready");
         await activation;
     } else {
+        flushPendingConsoleLogs();
+        await tauri.event.listen("cw-console-log", ({ payload }) => {
+            if (payload?.message) log(payload.message, payload.tone || "", true);
+        });
         updatePopouts(await invoke("dashboard_popouts"));
     }
     if ((!panels.kind || panels.card === "console") && preferences.isLiveSystemConsoleEnabled?.()) {
@@ -5661,11 +6065,16 @@ async function start() {
                     await invoke("set_window_lock_mode", { mode: "none" });
                     // Verify newly translated native Rust module views (lazy templates + dynamic JS/CSS)
                     const viewPanels = new Map(views.map(([v, , p]) => [v, p]));
-                    for (const viewName of ["wifianalyzer", "creatorstudio", "profiles", "startup", "alerts", "snapshots", "backupsync", "battery", "security", "docker", "wsl", "sshcerts", "homelab", "apps", "appstore", "devices", "organizer", "writewatch", "github", "jira", "sharing", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"]) {
+                    for (const viewName of ["wifianalyzer", "creatorstudio", "profiles", "startup", "alerts", "snapshots", "backupsync", "battery", "security", "docker", "wsl", "sshcerts", "homelab", "apps", "appstore", "devices", "organizer", "writewatch", "github", "jira", "sharing", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins", "winsystem"]) {
                         await selectView(viewName);
                         const panelEl = byId(viewPanels.get(viewName));
                         if (!panelEl || !panelEl.getClientRects().length) {
                             throw new Error(`Module view '${viewName}' panel did not become visible.`);
+                        }
+                        if (viewName === "winsystem") {
+                            if (!byId("ws-grid")?.children.length) {
+                                throw new Error("Windows System did not render preference cards.");
+                            }
                         }
                         if (viewName === "creatorstudio") {
                             if (!byId("cs-readiness-grid")?.children.length || !byId("cs-deck-grid")?.children.length) {

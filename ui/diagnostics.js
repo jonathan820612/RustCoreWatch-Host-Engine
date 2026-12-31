@@ -1152,8 +1152,6 @@ function createDiagnosticsView(invoke) {
     });
     search.addEventListener("input", renderEvents);
     refresh.addEventListener("click", scan);
-    byId("diag-open-ev")?.addEventListener("click", () => void invoke("diagnostics_launch_tool", { kind: "eventvwr" }).catch((e) => { status.textContent = String(e); }));
-    byId("diag-open-rel")?.addEventListener("click", () => void invoke("diagnostics_launch_tool", { kind: "reliability" }).catch((e) => { status.textContent = String(e); }));
     nearbyChip?.addEventListener("click", () => { nearbyCenterMs = null; bucketFilter = null; renderHistogram(); renderEvents(); });
     subsysChip?.addEventListener("click", () => { subsystemFilter = ""; renderMatrix(); renderEvents(); });
     byId("diag-detail-nearby")?.addEventListener("click", () => {

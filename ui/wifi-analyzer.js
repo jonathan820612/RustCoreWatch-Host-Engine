@@ -10,6 +10,8 @@ function createWifiAnalyzer(invoke) {
     let liveTimer = null;
     let scanning = false;
     let redrawRaf = 0;
+    let trackedBssid = "";
+    let trackedSsid = "";
     const surveyHistory = []; // { ts, rssi, ssid }
 
     const COLORS = [
@@ -218,7 +220,13 @@ function createWifiAnalyzer(invoke) {
             ctx.fillStyle = theme.textMuted;
             ctx.textAlign = "center";
             ctx.font = "11.5px 'Segoe UI', system-ui, sans-serif";
-            ctx.fillText("Turn on Live Survey or click Scan Wi-Fi to plot RSSI over time", padL + plotW / 2, padT + plotH / 2);
+            if (!report?.active) {
+                ctx.fillText("Wi-Fi adapter is not connected to an AP", padL + plotW / 2, padT + plotH / 2 - 8);
+                ctx.font = "10.5px 'Segoe UI', system-ui, sans-serif";
+                ctx.fillText("Click any AP below or turn Live Survey ON to track a nearby signal", padL + plotW / 2, padT + plotH / 2 + 10);
+            } else {
+                ctx.fillText("Turn on Live Survey or click Scan Wi-Fi to plot connected AP RSSI over time", padL + plotW / 2, padT + plotH / 2);
+            }
             return;
         }
 
@@ -375,8 +383,31 @@ function createWifiAnalyzer(invoke) {
                 element("td", "mod-card-sub", n.phy),
                 secTd
             );
+            tr.style.cursor = "pointer";
+            tr.title = "Click to track this AP in Live Signal Survey";
+            tr.addEventListener("click", (ev) => {
+                if (ev.target.closest("button, a, input")) return;
+                trackedBssid = n.bssid;
+                trackedSsid = n.ssid;
+                surveyHistory.length = 0;
+                surveyHistory.push({ ts: Date.now(), rssi: n.rssiDbm, ssid: n.ssid });
+                drawSurvey();
+                window.showToast?.(`Tracking ${n.ssid} in Live Signal Survey`, "ok");
+            });
             if (typeof bindContextMenu === "function") {
                 bindContextMenu(tr, `${n.ssid} actions`, () => [
+                    {
+                        id: "track-ap",
+                        name: "📡 Track in Live Survey",
+                        run: () => {
+                            trackedBssid = n.bssid;
+                            trackedSsid = n.ssid;
+                            surveyHistory.length = 0;
+                            surveyHistory.push({ ts: Date.now(), rssi: n.rssiDbm, ssid: n.ssid });
+                            drawSurvey();
+                            window.showToast?.(`Tracking ${n.ssid} in Live Signal Survey`, "ok");
+                        }
+                    },
                     { id: "copy-bssid", name: "📋 Copy BSSID", run: () => navigator.clipboard?.writeText(n.bssid).then(() => window.showToast?.(`Copied ${n.bssid}`, "ok")) },
                     { id: "filter-ch", name: `🔎 Filter by Channel ${n.channel}`, run: () => { const s = byId("wifi-search"); if (s) { s.value = String(n.channel); renderTable(); } } },
                     { separator: true },
@@ -450,7 +481,9 @@ function createWifiAnalyzer(invoke) {
         if (activeScan) show("wifi-status", "Scanning nearby 2.4 / 5 / 6 GHz Wi-Fi networks via native wlanapi.dll…");
         try {
             report = await invoke("wifi_analyzer_scan", { activeScan });
-            if (report?.active) {
+            if (report?.active && (!trackedBssid || trackedBssid === report.active.bssid)) {
+                trackedBssid = "";
+                trackedSsid = "";
                 surveyHistory.push({ ts: Date.now(), rssi: report.active.rssiDbm, ssid: report.active.ssid });
                 if (surveyHistory.length > 60) surveyHistory.shift();
                 if (activeScan && ["2.4", "5", "6"].includes(report.active.band) && spectrumBand === "2.4" && report.active.band !== "2.4") {
@@ -458,6 +491,21 @@ function createWifiAnalyzer(invoke) {
                     for (const b of document.querySelectorAll("[data-wifi-band]")) {
                         b.classList.toggle("active", b.dataset.wifiBand === spectrumBand);
                     }
+                }
+            } else if (report?.networks?.length) {
+                let target = trackedBssid
+                    ? report.networks.find((n) => n.bssid === trackedBssid)
+                    : null;
+                if (!target && liveOn && !report?.active) {
+                    target = report.networks.reduce((best, n) => (!best || n.rssiDbm > best.rssiDbm ? n : best), null);
+                    if (target) {
+                        trackedBssid = target.bssid;
+                        trackedSsid = target.ssid;
+                    }
+                }
+                if (target) {
+                    surveyHistory.push({ ts: Date.now(), rssi: target.rssiDbm, ssid: target.ssid || trackedSsid });
+                    if (surveyHistory.length > 60) surveyHistory.shift();
                 }
             }
             renderAll();
@@ -482,6 +530,8 @@ function createWifiAnalyzer(invoke) {
     });
     byId("wifi-survey-clear")?.addEventListener("click", () => {
         surveyHistory.length = 0;
+        trackedBssid = "";
+        trackedSsid = "";
         const sub = byId("wifi-survey-sub");
         if (sub) sub.textContent = "Connected AP RSSI (dBm) over time";
         drawSurvey();

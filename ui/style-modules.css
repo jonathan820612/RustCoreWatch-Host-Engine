@@ -76,6 +76,8 @@
     margin-bottom: 10px;
     flex: 0 0 auto;
 }
+#netSubViewPills { display: none; }
+html[data-popout-kind="tab"] #netSubViewPills { display: flex; }
 .filter-pill {
     background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
     border: 1px solid var(--cw-border-strong);
@@ -406,7 +408,7 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    max-height: 210px;
+    max-height: min(38vh, 380px);
     overflow-y: auto;
 }
 .device-fix-banner-title {
@@ -491,7 +493,7 @@
     border: 1px solid var(--cw-accent-light);
     padding: 8px 10px;
     margin-bottom: 8px;
-    max-height: 200px;
+    max-height: min(38vh, 380px);
     overflow-y: auto;
 }
 .appstore-grid {
@@ -1433,7 +1435,7 @@
     font-family: 'Consolas', monospace;
     font-size: calc(11px * var(--cw-font-scale, 1));
     line-height: 1.45;
-    max-height: 220px;
+    max-height: min(46vh, 520px);
     overflow: auto;
     white-space: pre-wrap;
     word-break: break-word;

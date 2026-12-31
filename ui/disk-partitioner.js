@@ -39,7 +39,7 @@ function createDiskPartitioner(invoke) {
         }
         if (message) statusEl.textContent = message;
         if (!next) {
-            for (const id of ["dpCloseBtn", "dpRescanBtn", "dpDiskMgmtBtn", "dpQueueModeBtn", "dpVhdBtn", "dpBackupBtn", "dpCompareBtn"]) {
+            for (const id of ["dpCloseBtn", "dpRescanBtn", "dpQueueModeBtn", "dpVhdBtn", "dpBackupBtn", "dpCompareBtn"]) {
                 const btn = byId(id);
                 if (btn) btn.disabled = false;
             }
@@ -846,7 +846,6 @@ function createDiskPartitioner(invoke) {
 
     byId("dpCloseBtn")?.addEventListener("click", close);
     byId("dpRescanBtn")?.addEventListener("click", () => loadDisks(true));
-    byId("dpDiskMgmtBtn")?.addEventListener("click", () => runAction({ kind: "open_disk_mgmt" }));
     queueModeBtn?.addEventListener("click", () => {
         queueMode = !queueMode;
         localStorage.setItem("cw.dp.queueMode", String(queueMode));

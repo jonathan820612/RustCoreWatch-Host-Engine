@@ -6,7 +6,8 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{Condvar, Mutex, OnceLock},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use winreg::{
     RegKey,
@@ -110,6 +111,56 @@ pub fn load_auto_config(base: Option<&Path>) -> AutoSnapshotConfig {
         .unwrap_or_default()
 }
 
+static AUTO_SNAP_WAKE: OnceLock<(Mutex<u64>, Condvar)> = OnceLock::new();
+
+fn auto_snap_wake() -> &'static (Mutex<u64>, Condvar) {
+    AUTO_SNAP_WAKE.get_or_init(|| (Mutex::new(0), Condvar::new()))
+}
+
+pub fn notify_auto_snapshot_config_changed() {
+    let (lock, cvar) = auto_snap_wake();
+    let mut seq = lock.lock().unwrap_or_else(|e| e.into_inner());
+    *seq = seq.wrapping_add(1);
+    cvar.notify_all();
+}
+
+/// Returns `None` when auto-snapshots are disabled (strict zero-idle park),
+/// or `Some(wait_secs)` indicating how long to sleep until the next due snapshot.
+pub fn next_auto_snapshot_wait_secs(cfg: &AutoSnapshotConfig, now_ms: u64) -> Option<u64> {
+    if !cfg.enabled {
+        return None;
+    }
+    let interval_ms = u64::from(cfg.interval_hours.clamp(1, 720)) * 3_600_000;
+    let remaining_ms = match cfg.last_auto_ms {
+        Some(last) => interval_ms.saturating_sub(now_ms.saturating_sub(last)),
+        None => 60_000,
+    };
+    Some((remaining_ms / 1000).clamp(1, 3600))
+}
+
+/// Parks indefinitely (0 wakeups/sec) when auto-snapshots are disabled; otherwise
+/// waits until the next scheduled snapshot or until config changes.
+pub fn wait_for_auto_snapshot_turn(base: Option<&Path>) {
+    let (lock, cvar) = auto_snap_wake();
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let start_gen = *guard;
+    let cfg = load_auto_config(base);
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    match next_auto_snapshot_wait_secs(&cfg, now_ms) {
+        None => {
+            while *guard == start_gen {
+                guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+            }
+        }
+        Some(secs) => {
+            let _ = cvar.wait_timeout(guard, Duration::from_secs(secs));
+        }
+    }
+}
+
 pub fn save_auto_config(
     base: Option<&Path>,
     mut cfg: AutoSnapshotConfig,
@@ -122,6 +173,7 @@ pub fn save_auto_config(
     let dir = snapshots_dir(base);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     secrets::write_json_atomic(&auto_config_path(base), &cfg);
+    notify_auto_snapshot_config_changed();
     Ok(cfg)
 }
 
@@ -1059,5 +1111,31 @@ mod tests {
         assert_eq!(loaded.interval_hours, 1);
         assert_eq!(loaded.max_keep, 50);
         assert_eq!(loaded.last_auto_ms, Some(1_700_000_000_000));
+    }
+
+    #[test]
+    fn auto_snapshot_wait_parks_indefinitely_when_disabled() {
+        let disabled = AutoSnapshotConfig {
+            enabled: false,
+            interval_hours: 24,
+            max_keep: 5,
+            last_auto_ms: None,
+        };
+        assert_eq!(next_auto_snapshot_wait_secs(&disabled, 1_000_000), None);
+
+        let enabled_recent = AutoSnapshotConfig {
+            enabled: true,
+            interval_hours: 1,
+            max_keep: 5,
+            last_auto_ms: Some(1_000_000),
+        };
+        assert_eq!(
+            next_auto_snapshot_wait_secs(&enabled_recent, 1_000_000 + 600_000),
+            Some(3000)
+        );
+        assert_eq!(
+            next_auto_snapshot_wait_secs(&enabled_recent, 1_000_000 + 7_200_000),
+            Some(1)
+        );
     }
 }

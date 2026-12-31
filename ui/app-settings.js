@@ -64,7 +64,7 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
             privSessionEl.textContent = catalog
                 ? (elevated ? "Current session: Administrator" : "Current session: Standard User")
                 : "Current session: Checking…";
-            privSessionEl.className = "diag-pill " + (elevated ? "diag-ok" : "diag-neutral");
+            privSessionEl.className = "diag-pill " + (elevated ? "diag-ok" : "diag-purple");
         }
         if (privRestartBtn) {
             const mismatch = Boolean(catalog && !catalog.smoke && wantAdmin !== elevated);
@@ -165,8 +165,9 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
         const item = generalInputs.get("startWithWindows");
         if (!item.input.disabled) item.input.checked = startupStatus.enabled;
         item.badge.textContent = startupStatus.detail;
+        item.badge.classList.remove("diag-neutral");
         item.badge.classList.toggle("diag-ok", startupStatus.enabled);
-        item.badge.classList.toggle("diag-neutral", !startupStatus.enabled);
+        item.badge.classList.toggle("diag-crit", !startupStatus.enabled);
     }
 
     function change(patch) {

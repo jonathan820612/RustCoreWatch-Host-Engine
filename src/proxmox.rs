@@ -129,6 +129,97 @@ pub enum ProxmoxAction {
         id: String,
         pve_node: String,
     },
+    DiskSmart {
+        id: String,
+        pve_node: String,
+        disk: String,
+    },
+    NodeServiceAction {
+        id: String,
+        pve_node: String,
+        service: String,
+        command: String,
+    },
+    NodeAptRefresh {
+        id: String,
+        pve_node: String,
+    },
+    NodeSyslog {
+        id: String,
+        pve_node: String,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    OpenNodeShell {
+        id: String,
+        pve_node: String,
+    },
+    StopTask {
+        id: String,
+        pve_node: String,
+        upid: String,
+    },
+    UnlockGuest {
+        id: String,
+        pve_node: String,
+        guest_type: String,
+        vmid: u32,
+    },
+    ResizeGuestDisk {
+        id: String,
+        pve_node: String,
+        guest_type: String,
+        vmid: u32,
+        disk: String,
+        size: String,
+    },
+    ConvertToTemplate {
+        id: String,
+        pve_node: String,
+        guest_type: String,
+        vmid: u32,
+    },
+    DeleteGuest {
+        id: String,
+        pve_node: String,
+        guest_type: String,
+        vmid: u32,
+        #[serde(default)]
+        purge: bool,
+        #[serde(default)]
+        destroy_unreferenced_disks: bool,
+    },
+    SetGuestFirewall {
+        id: String,
+        pve_node: String,
+        guest_type: String,
+        vmid: u32,
+        enable: bool,
+    },
+    DownloadUrlToStorage {
+        id: String,
+        pve_node: String,
+        storage: String,
+        content: String,
+        filename: String,
+        url: String,
+    },
+    DeleteStorageContent {
+        id: String,
+        pve_node: String,
+        storage: String,
+        volid: String,
+    },
+    RestoreBackup {
+        id: String,
+        pve_node: String,
+        storage: Option<String>,
+        archive: String,
+        vmid: u32,
+        guest_type: String,
+        #[serde(default)]
+        force: bool,
+    },
     OpenConsole {
         id: String,
         pve_node: String,
@@ -190,6 +281,20 @@ impl ProxmoxAction {
             | Self::NodeStatus { id, .. }
             | Self::NodePower { id, .. }
             | Self::NodeWake { id, .. }
+            | Self::DiskSmart { id, .. }
+            | Self::NodeServiceAction { id, .. }
+            | Self::NodeAptRefresh { id, .. }
+            | Self::NodeSyslog { id, .. }
+            | Self::OpenNodeShell { id, .. }
+            | Self::StopTask { id, .. }
+            | Self::UnlockGuest { id, .. }
+            | Self::ResizeGuestDisk { id, .. }
+            | Self::ConvertToTemplate { id, .. }
+            | Self::DeleteGuest { id, .. }
+            | Self::SetGuestFirewall { id, .. }
+            | Self::DownloadUrlToStorage { id, .. }
+            | Self::DeleteStorageContent { id, .. }
+            | Self::RestoreBackup { id, .. }
             | Self::OpenConsole { id, .. } => Some(id.as_str()),
             Self::LaunchGuestSsh { .. } | Self::LaunchGuestRdp { .. } => None,
         }
@@ -264,7 +369,73 @@ fn execute_api(c: &ProxmoxConnection, action: ProxmoxAction) -> Result<ProxmoxRe
             let mut parsed = parse_overview_resources(items);
 
             let version = pve_get(c, "/version", 3500, 32 * 1024).ok();
+            let cluster_status = pve_get(c, "/cluster/status", 3500, 64 * 1024).ok();
+            let ha_status = pve_get(c, "/cluster/ha/status/current", 3500, 64 * 1024).ok();
             let tasks_val = pve_get(c, "/cluster/tasks", 5000, 512 * 1024).ok();
+
+            // Best-effort hardware & MAC enrichment for up to 4 online nodes
+            let mut discovered_mac: Option<String> = None;
+            if let Some(nodes_arr) = parsed.get_mut("nodes").and_then(|v| v.as_array_mut()) {
+                for node_obj in nodes_arr.iter_mut().take(4) {
+                    if node_obj.get("status").and_then(|v| v.as_str()) != Some("online") {
+                        continue;
+                    }
+                    let node_name = node_obj
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_owned();
+                    if node_name.is_empty() {
+                        continue;
+                    }
+                    if let Ok(st) = pve_get(c, &format!("/nodes/{node_name}/status"), 3500, 128 * 1024)
+                        && let Some(m) = node_obj.as_object_mut()
+                    {
+                        if let Some(cpu) = st.get("cpuinfo") {
+                            m.insert("cpuModel".into(), cpu.get("model").cloned().unwrap_or_default());
+                            m.insert("sockets".into(), cpu.get("sockets").cloned().unwrap_or(serde_json::json!(1)));
+                            m.insert("cpus".into(), cpu.get("cpus").cloned().unwrap_or(serde_json::json!(0)));
+                            m.insert("mhz".into(), cpu.get("mhz").cloned().unwrap_or_default());
+                        }
+                        if let Some(kv) = st.get("kversion") {
+                            m.insert("kversion".into(), kv.clone());
+                        }
+                        if let Some(pv) = st.get("pveversion") {
+                            m.insert("pveversion".into(), pv.clone());
+                        }
+                        if let Some(bi) = st.get("boot-info") {
+                            m.insert("bootMode".into(), bi.get("mode").cloned().unwrap_or_default());
+                            m.insert("secureBoot".into(), bi.get("secureboot").cloned().unwrap_or(serde_json::json!(0)));
+                        }
+                        if let Some(la) = st.get("loadavg") {
+                            m.insert("loadavg".into(), la.clone());
+                        }
+                        if let Some(w) = st.get("wait").and_then(|v| v.as_f64()) {
+                            m.insert("ioWaitPct".into(), serde_json::json!(round1(w * 100.0)));
+                        }
+                        if let Some(ksm) = st.get("ksm").and_then(|v| v.get("shared")) {
+                            m.insert("ksmSharedBytes".into(), ksm.clone());
+                        }
+                        if let Some(sw) = st.get("swap") {
+                            m.insert("swapUsed".into(), sw.get("used").cloned().unwrap_or(serde_json::json!(0)));
+                            m.insert("swapTotal".into(), sw.get("total").cloned().unwrap_or(serde_json::json!(0)));
+                        }
+                    }
+                    if let Ok(cfg) =
+                        pve_get(c, &format!("/nodes/{node_name}/config"), 2500, 32 * 1024)
+                        && let Some(wol) = cfg.get("wakeonlan").and_then(|v| v.as_str())
+                        && !wol.trim().is_empty()
+                    {
+                        let mac = wol.trim().to_owned();
+                        if discovered_mac.is_none() {
+                            discovered_mac = Some(mac.clone());
+                        }
+                        if let Some(m) = node_obj.as_object_mut() {
+                            m.insert("wakeonlanMac".into(), serde_json::json!(mac));
+                        }
+                    }
+                }
+            }
             let mut tasks: Vec<serde_json::Value> = tasks_val
                 .as_ref()
                 .and_then(|v| v.as_array())
@@ -309,6 +480,15 @@ fn execute_api(c: &ProxmoxConnection, action: ProxmoxAction) -> Result<ProxmoxRe
                     "version".into(),
                     version.unwrap_or_else(|| serde_json::json!({})),
                 );
+                if let Some(cs) = cluster_status {
+                    obj.insert("clusterStatus".into(), cs);
+                }
+                if let Some(ha) = ha_status {
+                    obj.insert("haStatus".into(), ha);
+                }
+                if let Some(mac) = discovered_mac {
+                    obj.insert("discoveredMac".into(), serde_json::json!(mac));
+                }
                 obj.insert("tasks".into(), serde_json::Value::Array(tasks));
                 obj.insert("serverName".into(), serde_json::json!(c.name));
                 obj.insert("host".into(), serde_json::json!(c.host));
@@ -361,6 +541,7 @@ fn execute_api(c: &ProxmoxConnection, action: ProxmoxAction) -> Result<ProxmoxRe
             let is_running = current.get("status").and_then(|v| v.as_str()) == Some("running");
             let mut ips: Vec<serde_json::Value> = Vec::new();
             let mut os_info: Option<serde_json::Value> = None;
+            let mut fs_info: Vec<serde_json::Value> = Vec::new();
 
             if gtype == "qemu" && is_running {
                 let net_path = format!("/nodes/{node}/qemu/{vmid}/agent/network-get-interfaces");
@@ -371,12 +552,51 @@ fn execute_api(c: &ProxmoxConnection, action: ProxmoxAction) -> Result<ProxmoxRe
                 if let Ok(os_val) = pve_get(c, &os_path, 2500, 64 * 1024) {
                     os_info = os_val.get("result").cloned().or(Some(os_val));
                 }
+                let fs_path = format!("/nodes/{node}/qemu/{vmid}/agent/get-fsinfo");
+                if let Ok(fs_val) = pve_get(c, &fs_path, 2500, 128 * 1024) {
+                    fs_info = extract_agent_fsinfo(&fs_val);
+                }
             } else if gtype == "lxc" && is_running {
                 let net_path = format!("/nodes/{node}/lxc/{vmid}/interfaces");
                 if let Ok(net_val) = pve_get(c, &net_path, 2500, 128 * 1024) {
                     ips = extract_lxc_ips(&net_val);
                 }
             }
+
+            let rrd = pve_get(
+                c,
+                &format!("/nodes/{node}/{gtype}/{vmid}/rrddata?timeframe=hour"),
+                3500,
+                256 * 1024,
+            )
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .map(|mut arr| {
+                if arr.len() > 60 {
+                    let start = arr.len() - 60;
+                    arr.drain(0..start);
+                }
+                arr
+            })
+            .unwrap_or_default();
+
+            let fw_options = pve_get(
+                c,
+                &format!("/nodes/{node}/{gtype}/{vmid}/firewall/options"),
+                2500,
+                32 * 1024,
+            )
+            .ok()
+            .unwrap_or_else(|| serde_json::json!({}));
+            let fw_rules = pve_get(
+                c,
+                &format!("/nodes/{node}/{gtype}/{vmid}/firewall/rules"),
+                2500,
+                128 * 1024,
+            )
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
 
             let parsed_cfg = parse_guest_config(&config);
             let snapshots: Vec<serde_json::Value> = snaps_raw
@@ -405,6 +625,12 @@ fn execute_api(c: &ProxmoxConnection, action: ProxmoxAction) -> Result<ProxmoxRe
                     "rawConfig": config,
                     "ips": ips,
                     "osInfo": os_info,
+                    "fsInfo": fs_info,
+                    "rrd": rrd,
+                    "firewall": {
+                        "options": fw_options,
+                        "rules": fw_rules,
+                    },
                     "snapshots": snapshots,
                 }),
             })
@@ -855,16 +1081,79 @@ fn execute_api(c: &ProxmoxConnection, action: ProxmoxAction) -> Result<ProxmoxRe
         ProxmoxAction::NodeStatus { pve_node, .. } => {
             let node = validate_ident(&pve_node, "node")?;
             let st = pve_get(c, &format!("/nodes/{node}/status"), 5000, 128 * 1024)?;
-            let updates = pve_get(c, &format!("/nodes/{node}/apt/update"), 4000, 256 * 1024)
+            let config = pve_get(c, &format!("/nodes/{node}/config"), 3500, 64 * 1024)
                 .ok()
-                .and_then(|v| v.as_array().map(Vec::len));
+                .unwrap_or_else(|| serde_json::json!({}));
+            let apt_updates = pve_get(c, &format!("/nodes/{node}/apt/update"), 4500, 512 * 1024)
+                .ok()
+                .and_then(|v| v.as_array().cloned());
+            let pending_updates = apt_updates.as_ref().map(Vec::len);
+            let disks = pve_get(c, &format!("/nodes/{node}/disks/list"), 4500, 256 * 1024)
+                .ok()
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default();
+            let zfs_pools = pve_get(c, &format!("/nodes/{node}/disks/zfs"), 4000, 128 * 1024)
+                .ok()
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default();
+            let pci_devices = pve_get(c, &format!("/nodes/{node}/hardware/pci"), 4500, 512 * 1024)
+                .ok()
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default();
+            let usb_devices = pve_get(c, &format!("/nodes/{node}/hardware/usb"), 3500, 128 * 1024)
+                .ok()
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default();
+            let network = pve_get(c, &format!("/nodes/{node}/network"), 4000, 256 * 1024)
+                .ok()
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default();
+            let services = pve_get(c, &format!("/nodes/{node}/services"), 4000, 128 * 1024)
+                .ok()
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default();
+            let certificates = pve_get(
+                c,
+                &format!("/nodes/{node}/certificates/info"),
+                3500,
+                128 * 1024,
+            )
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+            let rrd = pve_get(
+                c,
+                &format!("/nodes/{node}/rrddata?timeframe=hour"),
+                3500,
+                256 * 1024,
+            )
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .map(|mut arr| {
+                if arr.len() > 60 {
+                    let start = arr.len() - 60;
+                    arr.drain(0..start);
+                }
+                arr
+            })
+            .unwrap_or_default();
             Ok(ProxmoxResponse {
                 ok: true,
-                message: format!("Loaded host status for node '{node}'."),
+                message: format!("Loaded full host diagnostics for node '{node}'."),
                 data: serde_json::json!({
                     "node": node,
                     "status": st,
-                    "pendingUpdates": updates,
+                    "config": config,
+                    "pendingUpdates": pending_updates,
+                    "aptUpdates": apt_updates.unwrap_or_default(),
+                    "disks": disks,
+                    "zfsPools": zfs_pools,
+                    "pciDevices": pci_devices,
+                    "usbDevices": usb_devices,
+                    "network": network,
+                    "services": services,
+                    "certificates": certificates,
+                    "rrd": rrd,
                 }),
             })
         }
@@ -893,6 +1182,316 @@ fn execute_api(c: &ProxmoxConnection, action: ProxmoxAction) -> Result<ProxmoxRe
                 ok: true,
                 message: format!("Sent Proxmox cluster Wake-on-LAN to node '{node}'."),
                 data: res,
+            })
+        }
+        ProxmoxAction::DiskSmart { pve_node, disk, .. } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let dev = validate_disk_path(&disk)?;
+            let path = format!("/nodes/{node}/disks/smart?disk={}", url_encode(dev));
+            let res = pve_get(c, &path, 6000, 128 * 1024)?;
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!("Loaded SMART health for {dev} on {node}."),
+                data: serde_json::json!({ "node": node, "disk": dev, "smart": res }),
+            })
+        }
+        ProxmoxAction::NodeServiceAction {
+            pve_node,
+            service,
+            command,
+            ..
+        } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let svc = validate_ident(&service, "service")?;
+            let cmd = match command.trim().to_ascii_lowercase().as_str() {
+                "start" => "start",
+                "stop" => "stop",
+                "restart" => "restart",
+                "reload" => "reload",
+                _ => {
+                    return Err(
+                        "Service command must be 'start', 'stop', 'restart', or 'reload'.".into(),
+                    );
+                }
+            };
+            let path = format!("/nodes/{node}/services/{svc}/{cmd}");
+            let upid = pve_post_form(c, &path, &[], 10000)?;
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!("Sent '{cmd}' to service '{svc}' on {node}."),
+                data: serde_json::json!({ "upid": upid }),
+            })
+        }
+        ProxmoxAction::NodeAptRefresh { pve_node, .. } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let upid = pve_post_form(c, &format!("/nodes/{node}/apt/update"), &[], 12000)?;
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!("Started APT package list refresh on node '{node}'."),
+                data: serde_json::json!({ "upid": upid }),
+            })
+        }
+        ProxmoxAction::NodeSyslog {
+            pve_node, limit, ..
+        } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let lim = limit.unwrap_or(150).clamp(20, 500);
+            let arr = pve_get(
+                c,
+                &format!("/nodes/{node}/syslog?limit={lim}"),
+                6000,
+                512 * 1024,
+            )?;
+            let lines: Vec<String> = arr
+                .as_array()
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(|r| r.get("t").and_then(|v| v.as_str()).map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!("Loaded {} syslog line(s) from {node}.", lines.len()),
+                data: serde_json::json!({ "node": node, "lines": lines }),
+            })
+        }
+        ProxmoxAction::OpenNodeShell { pve_node, .. } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let url = format!(
+                "https://{}:{}/?console=shell&xtermjs=1&node={node}&resize=off",
+                c.host, c.port
+            );
+            dashboard_actions::shell_open(&url, None, false)?;
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!("Opened xterm.js host shell for node '{node}' in browser."),
+                data: serde_json::json!({ "url": url }),
+            })
+        }
+        ProxmoxAction::StopTask { pve_node, upid, .. } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let clean_upid = upid.trim();
+            if clean_upid.is_empty() || clean_upid.len() > 200 || clean_upid.contains('/') {
+                return Err("Invalid Proxmox UPID.".into());
+            }
+            let path = format!("/nodes/{node}/tasks/{}", url_encode(clean_upid));
+            let res = pve_delete(c, &path, 8000)?;
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!("Requested stop for task on {node}."),
+                data: res,
+            })
+        }
+        ProxmoxAction::UnlockGuest {
+            pve_node,
+            guest_type,
+            vmid,
+            ..
+        } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let gtype = validate_guest_type(&guest_type)?;
+            let path = format!("/nodes/{node}/{gtype}/{vmid}/config");
+            let res = pve_put_form(
+                c,
+                &path,
+                &[("delete", "lock".into()), ("skiplock", "1".into())],
+                8000,
+            )?;
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!("Unlocked {gtype}/{vmid} on {node}."),
+                data: res,
+            })
+        }
+        ProxmoxAction::ResizeGuestDisk {
+            pve_node,
+            guest_type,
+            vmid,
+            disk,
+            size,
+            ..
+        } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let gtype = validate_guest_type(&guest_type)?;
+            let (d_clean, s_clean) = validate_disk_resize_args(&disk, &size)?;
+            let path = format!("/nodes/{node}/{gtype}/{vmid}/resize");
+            let res = pve_put_form(
+                c,
+                &path,
+                &[("disk", d_clean.to_owned()), ("size", s_clean.to_owned())],
+                12000,
+            )?;
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!("Resized {d_clean} on {gtype}/{vmid} by {s_clean}."),
+                data: res,
+            })
+        }
+        ProxmoxAction::ConvertToTemplate {
+            pve_node,
+            guest_type,
+            vmid,
+            ..
+        } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let gtype = validate_guest_type(&guest_type)?;
+            let path = format!("/nodes/{node}/{gtype}/{vmid}/template");
+            let res = pve_post_form(c, &path, &[], 15000)?;
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!("Converted {gtype}/{vmid} on {node} to a template."),
+                data: res,
+            })
+        }
+        ProxmoxAction::DeleteGuest {
+            pve_node,
+            guest_type,
+            vmid,
+            purge,
+            destroy_unreferenced_disks,
+            ..
+        } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let gtype = validate_guest_type(&guest_type)?;
+            let mut qs = vec![format!("purge={}", if purge { 1 } else { 0 })];
+            if gtype == "qemu" {
+                qs.push(format!(
+                    "destroy-unreferenced-disks={}",
+                    if destroy_unreferenced_disks { 1 } else { 0 }
+                ));
+            }
+            let path = format!("/nodes/{node}/{gtype}/{vmid}?{}", qs.join("&"));
+            let upid = pve_delete(c, &path, 15000)?;
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!("Started deletion of {gtype}/{vmid} on {node}."),
+                data: serde_json::json!({ "upid": upid }),
+            })
+        }
+        ProxmoxAction::SetGuestFirewall {
+            pve_node,
+            guest_type,
+            vmid,
+            enable,
+            ..
+        } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let gtype = validate_guest_type(&guest_type)?;
+            let path = format!("/nodes/{node}/{gtype}/{vmid}/firewall/options");
+            let res = pve_put_form(
+                c,
+                &path,
+                &[("enable", if enable { "1" } else { "0" }.into())],
+                8000,
+            )?;
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!(
+                    "{} guest firewall on {gtype}/{vmid}.",
+                    if enable { "Enabled" } else { "Disabled" }
+                ),
+                data: res,
+            })
+        }
+        ProxmoxAction::DownloadUrlToStorage {
+            pve_node,
+            storage,
+            content,
+            filename,
+            url,
+            ..
+        } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let stor = validate_ident(&storage, "storage")?;
+            let (cnt, fname, dl_url) = validate_download_url_args(&content, &filename, &url)?;
+            let path = format!("/nodes/{node}/storage/{stor}/download-url");
+            let upid = pve_post_form(
+                c,
+                &path,
+                &[
+                    ("content", cnt.to_owned()),
+                    ("filename", fname.to_owned()),
+                    ("url", dl_url.to_owned()),
+                ],
+                15000,
+            )?;
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!("Started download of '{fname}' into '{stor}' on {node}."),
+                data: serde_json::json!({ "upid": upid }),
+            })
+        }
+        ProxmoxAction::DeleteStorageContent {
+            pve_node,
+            storage,
+            volid,
+            ..
+        } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let stor = validate_ident(&storage, "storage")?;
+            let clean_vol = volid.trim();
+            if clean_vol.is_empty() || clean_vol.len() > 260 || clean_vol.contains("..") {
+                return Err("Invalid Proxmox storage volume ID.".into());
+            }
+            let path = format!(
+                "/nodes/{node}/storage/{stor}/content/{}",
+                url_encode(clean_vol)
+            );
+            let upid = pve_delete(c, &path, 12000)?;
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!("Deleting '{clean_vol}' from storage '{stor}'."),
+                data: serde_json::json!({ "upid": upid }),
+            })
+        }
+        ProxmoxAction::RestoreBackup {
+            pve_node,
+            storage,
+            archive,
+            vmid,
+            guest_type,
+            force,
+            ..
+        } => {
+            let node = validate_ident(&pve_node, "node")?;
+            let gtype = validate_guest_type(&guest_type)?;
+            if !(100..=999_999_999).contains(&vmid) {
+                return Err("Target VMID must be >= 100.".into());
+            }
+            let clean_arc = archive.trim();
+            if clean_arc.is_empty() || clean_arc.contains("..") {
+                return Err("Invalid backup archive volume ID.".into());
+            }
+            let (path, mut params) = if gtype == "lxc" {
+                (
+                    format!("/nodes/{node}/lxc"),
+                    vec![
+                        ("vmid", vmid.to_string()),
+                        ("ostemplate", clean_arc.to_owned()),
+                        ("restore", "1".into()),
+                    ],
+                )
+            } else {
+                (
+                    format!("/nodes/{node}/qemu"),
+                    vec![
+                        ("vmid", vmid.to_string()),
+                        ("archive", clean_arc.to_owned()),
+                    ],
+                )
+            };
+            if let Some(st) = storage.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                params.push(("storage", validate_ident(st, "storage")?.to_owned()));
+            }
+            if force {
+                params.push(("force", "1".into()));
+            }
+            let upid = pve_post_form(c, &path, &params, 15000)?;
+            Ok(ProxmoxResponse {
+                ok: true,
+                message: format!("Started restore of {gtype}/{vmid} from '{clean_arc}'."),
+                data: serde_json::json!({ "upid": upid }),
             })
         }
         ProxmoxAction::OpenConsole {
@@ -1173,6 +1772,149 @@ fn validate_safe_token(tok: &str, field: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_disk_path(disk: &str) -> Result<&str, String> {
+    let clean = disk.trim();
+    if !clean.starts_with("/dev/")
+        || clean.len() > 64
+        || clean.contains("..")
+        || !clean
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-'))
+    {
+        return Err("Invalid disk device path (expected e.g. /dev/nvme0n1 or /dev/sda).".into());
+    }
+    Ok(clean)
+}
+
+fn validate_disk_resize_args<'a>(disk: &'a str, size: &'a str) -> Result<(&'a str, &'a str), String> {
+    let d = disk.trim();
+    let valid_disk = d == "rootfs"
+        || ["scsi", "virtio", "sata", "ide", "mp"].iter().any(|p| {
+            d.strip_prefix(p)
+                .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+        });
+    if !valid_disk {
+        return Err("Invalid guest disk name (expected scsi0, virtio0, sata0, ide0, rootfs, or mp0).".into());
+    }
+    let s = size.trim();
+    let body = s.strip_prefix('+').unwrap_or(s);
+    if body.is_empty() {
+        return Err("Resize size is required (e.g. +10G).".into());
+    }
+    let (digits, unit) = if body
+        .as_bytes()
+        .last()
+        .is_some_and(|b| matches!(b.to_ascii_uppercase(), b'K' | b'M' | b'G' | b'T'))
+    {
+        (&body[..body.len() - 1], Some(body.as_bytes()[body.len() - 1]))
+    } else {
+        (body, None)
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Size must be e.g. +10G, +500M, or +1T.".into());
+    }
+    let _ = unit;
+    Ok((d, s))
+}
+
+fn validate_download_url_args<'a>(
+    content: &'a str,
+    filename: &'a str,
+    url: &'a str,
+) -> Result<(&'static str, &'a str, &'a str), String> {
+    let cnt = match content.trim().to_ascii_lowercase().as_str() {
+        "iso" => "iso",
+        "vztmpl" => "vztmpl",
+        _ => return Err("Content type must be 'iso' or 'vztmpl'.".into()),
+    };
+    let fname = filename.trim();
+    if fname.is_empty()
+        || fname.len() > 180
+        || fname.contains('/')
+        || fname.contains('\\')
+        || fname.contains("..")
+    {
+        return Err("Invalid target filename.".into());
+    }
+    let u = url.trim();
+    if !(u.starts_with("http://") || u.starts_with("https://"))
+        || u.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err("Download URL must start with http:// or https://.".into());
+    }
+    Ok((cnt, fname, u))
+}
+
+fn parse_nic_spec(spec: &str) -> serde_json::Value {
+    let mut model = String::new();
+    let mut mac = String::new();
+    let mut bridge = String::new();
+    let mut tag = String::new();
+    let mut firewall = false;
+    let mut link_down = false;
+    for part in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some((k, v)) = part.split_once('=') {
+            match k {
+                "virtio" | "e1000" | "e1000e" | "rtl8139" | "vmxnet3" | "model" => {
+                    model = k.to_owned();
+                    if k == "model" {
+                        model = v.to_owned();
+                    } else {
+                        mac = v.to_owned();
+                    }
+                }
+                "hwaddr" => mac = v.to_owned(),
+                "bridge" => bridge = v.to_owned(),
+                "tag" => tag = v.to_owned(),
+                "firewall" => firewall = v == "1",
+                "link_down" => link_down = v == "1",
+                _ => {}
+            }
+        }
+    }
+    serde_json::json!({
+        "model": model,
+        "mac": mac,
+        "bridge": bridge,
+        "tag": tag,
+        "firewall": firewall,
+        "linkDown": link_down,
+    })
+}
+
+fn extract_agent_fsinfo(val: &serde_json::Value) -> Vec<serde_json::Value> {
+    let list = val
+        .get("result")
+        .and_then(|v| v.as_array())
+        .or_else(|| val.as_array());
+    let Some(arr) = list else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|item| {
+            let total = item.get("total-bytes").and_then(|v| v.as_u64()).unwrap_or(0);
+            if total == 0 {
+                return None;
+            }
+            let used = item.get("used-bytes").and_then(|v| v.as_u64()).unwrap_or(0);
+            let mount = item
+                .get("mountpoint")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let fstype = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            Some(serde_json::json!({
+                "name": name,
+                "mountpoint": mount,
+                "type": fstype,
+                "usedBytes": used,
+                "totalBytes": total,
+                "usedPct": round1(pct(used as f64, total as f64)),
+            }))
+        })
+        .collect()
+}
+
 fn parse_overview_resources(items: &[serde_json::Value]) -> serde_json::Value {
     let mut nodes: Vec<serde_json::Value> = Vec::new();
     let mut guests: Vec<serde_json::Value> = Vec::new();
@@ -1389,7 +2131,12 @@ fn parse_guest_config(cfg: &serde_json::Value) -> serde_json::Value {
                     disks.push(serde_json::json!({ "device": k, "spec": val }));
                 }
             } else if k.starts_with("net") {
-                nics.push(serde_json::json!({ "device": k, "spec": val }));
+                let mut nic = parse_nic_spec(val);
+                if let Some(m) = nic.as_object_mut() {
+                    m.insert("device".into(), serde_json::json!(k));
+                    m.insert("spec".into(), serde_json::json!(val));
+                }
+                nics.push(nic);
             }
         }
     }
@@ -1571,5 +2318,40 @@ mod tests {
         assert_eq!(guests[1]["vmid"], 102);
         assert_eq!(guests[2]["vmid"], 9000);
         assert_eq!(guests[2]["isTemplate"], true);
+    }
+
+    #[test]
+    fn parses_nic_specs_validates_resize_download_and_fsinfo() {
+        let nic = parse_nic_spec("virtio=AA:BB:CC:DD:EE:FF,bridge=vmbr0,tag=20,firewall=1");
+        assert_eq!(nic["model"], "virtio");
+        assert_eq!(nic["mac"], "AA:BB:CC:DD:EE:FF");
+        assert_eq!(nic["bridge"], "vmbr0");
+        assert_eq!(nic["tag"], "20");
+        assert_eq!(nic["firewall"], true);
+
+        let lxc_nic = parse_nic_spec("name=eth0,bridge=vmbr0,hwaddr=11:22:33:44:55:66");
+        assert_eq!(lxc_nic["mac"], "11:22:33:44:55:66");
+        assert_eq!(lxc_nic["bridge"], "vmbr0");
+
+        assert!(validate_disk_resize_args("scsi0", "+10G").is_ok());
+        assert!(validate_disk_resize_args("rootfs", "+512M").is_ok());
+        assert!(validate_disk_resize_args("bad0", "+10G").is_err());
+        assert!(validate_disk_resize_args("scsi0", "abc").is_err());
+
+        assert!(validate_download_url_args("iso", "ubuntu.iso", "https://example.com/u.iso").is_ok());
+        assert!(validate_download_url_args("backup", "u.iso", "https://example.com/u.iso").is_err());
+        assert!(validate_download_url_args("iso", "../evil.iso", "https://example.com/u.iso").is_err());
+        assert!(validate_download_url_args("iso", "u.iso", "ftp://example.com/u.iso").is_err());
+
+        let fs = serde_json::json!({
+            "result": [
+                { "name": "/dev/sda1", "mountpoint": "/", "type": "ext4", "used-bytes": 10_000, "total-bytes": 40_000 },
+                { "name": "tmp", "mountpoint": "/tmp", "type": "tmpfs", "used-bytes": 0, "total-bytes": 0 }
+            ]
+        });
+        let parsed = extract_agent_fsinfo(&fs);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0]["mountpoint"], "/");
+        assert_eq!(parsed[0]["usedPct"], 25.0);
     }
 }

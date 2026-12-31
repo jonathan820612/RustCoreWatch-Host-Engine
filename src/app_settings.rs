@@ -36,7 +36,17 @@ const STARTUP_NAME: &str = "RustCoreWatch";
 const STARTUP_TASK_NAME: &str = "RustCoreWatch_AutoStart";
 const TASK_CACHE_TREE: &str =
     r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\RustCoreWatch_AutoStart";
-const RELEASES: &str = "https://github.com/jonathan820612/CoreWatch-Host-Engine/releases";
+const RELEASES: &str = "https://github.com/jonathan820612/RustCoreWatch-Host-Engine/releases";
+const OFFICIAL_RELEASE_PREFIXES: &[&str] = &[
+    "https://github.com/jonathan820612/RustCoreWatch-Host-Engine/releases/download/",
+    "https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/",
+];
+
+fn is_official_release_download_url(url: &str) -> bool {
+    OFFICIAL_RELEASE_PREFIXES
+        .iter()
+        .any(|prefix| url.starts_with(prefix))
+}
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Serialize)]
@@ -675,7 +685,7 @@ pub fn release_status() -> Result<ReleaseStatus, String> {
         assets: Vec<Asset>,
     }
     let url =
-        "https://api.github.com/repos/jonathan820612/CoreWatch-Host-Engine/releases?per_page=20";
+        "https://api.github.com/repos/jonathan820612/RustCoreWatch-Host-Engine/releases?per_page=20";
     let result = dashboard_runtimes::curl(url, "2097152")?
         .args(["--max-time", "15"])
         .output()
@@ -772,9 +782,7 @@ pub fn download_and_install_update() -> Result<String, String> {
     let installer_name = rel
         .installer_name
         .ok_or("Installer filename missing from release metadata.")?;
-    if !installer_url
-        .starts_with("https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/")
-    {
+    if !is_official_release_download_url(&installer_url) {
         return Err("Refused update URL outside official GitHub repository.".into());
     }
     let update_root = std::env::temp_dir().join("RustCoreWatch-Update");
@@ -822,9 +830,7 @@ pub fn download_and_install_update() -> Result<String, String> {
 
     // Cryptographic SHA-256 verification when SHA256SUMS.txt is published
     if let Some(sums_url) = rel.checksums_url
-        && sums_url.starts_with(
-            "https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/",
-        )
+        && is_official_release_download_url(&sums_url)
     {
         let sums_out = dashboard_runtimes::curl(&sums_url, "65536")?
             .args(["--max-time", "20"])
@@ -960,5 +966,21 @@ ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789 *RustCoreWatch-
             Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
         );
         assert_eq!(parse_sha256_manifest(manifest, "missing.exe"), None);
+    }
+
+    #[test]
+    fn validates_official_release_download_urls() {
+        assert!(is_official_release_download_url(
+            "https://github.com/jonathan820612/RustCoreWatch-Host-Engine/releases/download/v2.4.5/RustCoreWatch-2.4.5-Setup.exe"
+        ));
+        assert!(is_official_release_download_url(
+            "https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/v2.4.0-beta.7/RustCoreWatch-2.4.0-beta.7-Setup.exe"
+        ));
+        assert!(!is_official_release_download_url(
+            "https://evil.example/jonathan820612/RustCoreWatch-Host-Engine/releases/download/v2.4.5/Setup.exe"
+        ));
+        assert!(!is_official_release_download_url(
+            "https://github.com/otheruser/RustCoreWatch-Host-Engine/releases/download/v2.4.5/Setup.exe"
+        ));
     }
 }

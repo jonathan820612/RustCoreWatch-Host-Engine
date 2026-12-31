@@ -24,6 +24,7 @@ const CONFIG_FILE: &str = "steam_profile.json";
 const MAX_HTTP_BYTES: usize = 4 * 1024 * 1024;
 const HTTP_TIMEOUT_MS: i32 = 8000;
 const STALE_DAYS_SECS: u64 = 180 * 86_400;
+const STEAM_ID64_BASE: u64 = 76_561_197_960_265_728;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -168,30 +169,61 @@ fn save_config(dir: Option<&Path>, cfg: &SteamConfig) -> Result<(), String> {
 // =========================================================================
 
 pub fn detect_steam_path() -> Option<PathBuf> {
-    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+    use winreg::{
+        RegKey,
+        enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE},
+    };
+    let mut cands: Vec<PathBuf> = Vec::new();
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     if let Ok(key) = hkcu.open_subkey(r"Software\Valve\Steam") {
         for val_name in ["SteamPath", "InstallPath"] {
             if let Ok(raw) = key.get_value::<String, _>(val_name) {
                 let trimmed = raw.trim().replace('/', "\\");
-                let p = PathBuf::from(&trimmed);
-                if p.is_dir() {
-                    return Some(p);
+                if !trimmed.is_empty() {
+                    cands.push(PathBuf::from(trimmed));
                 }
             }
         }
     }
-    for cand in [
-        r"C:\Program Files (x86)\Steam",
-        r"C:\Program Files\Steam",
-        r"D:\Steam",
-    ] {
-        let p = PathBuf::from(cand);
-        if p.is_dir() {
-            return Some(p);
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    for sub in [r"SOFTWARE\WOW6432Node\Valve\Steam", r"SOFTWARE\Valve\Steam"] {
+        if let Ok(key) = hklm.open_subkey(sub)
+            && let Ok(raw) = key.get_value::<String, _>("InstallPath")
+        {
+            let trimmed = raw.trim().replace('/', "\\");
+            if !trimmed.is_empty() {
+                cands.push(PathBuf::from(trimmed));
+            }
         }
     }
-    None
+    for drive in ["C:", "D:", "E:", "F:"] {
+        for rel in [
+            r"Program Files (x86)\Steam",
+            r"Program Files\Steam",
+            r"Steam",
+            r"Programs\Steam",
+            r"Games\Steam",
+        ] {
+            cands.push(PathBuf::from(format!(r"{drive}\{rel}")));
+        }
+    }
+    let mut first_dir: Option<PathBuf> = None;
+    let mut seen = HashSet::new();
+    for p in cands {
+        let key = p.to_string_lossy().to_ascii_lowercase();
+        if !seen.insert(key) || !p.is_dir() {
+            continue;
+        }
+        if p.join("config").join("loginusers.vdf").is_file()
+            || p.join("steamapps").join("libraryfolders.vdf").is_file()
+        {
+            return Some(p);
+        }
+        if first_dir.is_none() {
+            first_dir = Some(p);
+        }
+    }
+    first_dir
 }
 
 /// Parses quoted VDF key-value tokens on a single line (handles `"key"  "value"` or `"section"`).
@@ -226,6 +258,77 @@ fn parse_vdf_line_tokens(line: &str) -> Vec<String> {
 
 fn is_steam_id64(s: &str) -> bool {
     s.len() == 17 && s.bytes().all(|b| b.is_ascii_digit()) && s.starts_with("7656")
+}
+
+fn is_likely_api_key(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn steam_id64_from_account_id(account_id: u32) -> Option<String> {
+    if account_id == 0 {
+        None
+    } else {
+        Some((STEAM_ID64_BASE + u64::from(account_id)).to_string())
+    }
+}
+
+fn sanitize_saved_query(last_query: &str, api_key: &str) -> Option<String> {
+    let trimmed = last_query.trim();
+    if trimmed.is_empty() || is_likely_api_key(trimmed) {
+        return None;
+    }
+    let key = api_key.trim();
+    if !key.is_empty() && trimmed.eq_ignore_ascii_case(key) {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn detect_registry_accounts() -> Vec<SteamLocalAccount> {
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let auto_login = hkcu
+        .open_subkey(r"Software\Valve\Steam")
+        .ok()
+        .and_then(|k| k.get_value::<String, _>("AutoLoginUser").ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+
+    if let Ok(active_key) = hkcu.open_subkey(r"Software\Valve\Steam\ActiveProcess")
+        && let Ok(active_user) = active_key.get_value::<u32, _>("ActiveUser")
+        && let Some(sid) = steam_id64_from_account_id(active_user)
+        && seen.insert(sid.clone())
+    {
+        let label = auto_login.clone().unwrap_or_else(|| "Steam User".into());
+        out.push(SteamLocalAccount {
+            steam_id: sid,
+            account_name: label.clone(),
+            persona_name: label,
+            most_recent: true,
+        });
+    }
+
+    if let Ok(users_key) = hkcu.open_subkey(r"Software\Valve\Steam\Users") {
+        for sub_name in users_key.enum_keys().flatten() {
+            if let Ok(account_id) = sub_name.parse::<u32>()
+                && let Some(sid) = steam_id64_from_account_id(account_id)
+                && seen.insert(sid.clone())
+            {
+                let label = format!("Steam User ({account_id})");
+                out.push(SteamLocalAccount {
+                    steam_id: sid,
+                    account_name: label.clone(),
+                    persona_name: label,
+                    most_recent: false,
+                });
+            }
+        }
+    }
+
+    out
 }
 
 pub fn parse_login_users(steam_path: &Path) -> Vec<SteamLocalAccount> {
@@ -307,7 +410,7 @@ struct LocalInstalledGame {
     install_path: Option<String>,
 }
 
-fn collect_library_roots(steam_path: &Path) -> Vec<PathBuf> {
+fn collect_library_roots(steam_path: Option<&Path>) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     let mut seen = HashSet::new();
     let push_root = |p: PathBuf, roots: &mut Vec<PathBuf>, seen: &mut HashSet<String>| {
@@ -316,14 +419,28 @@ fn collect_library_roots(steam_path: &Path) -> Vec<PathBuf> {
             roots.push(p);
         }
     };
-    push_root(steam_path.to_path_buf(), &mut roots, &mut seen);
+    if let Some(sp) = steam_path {
+        push_root(sp.to_path_buf(), &mut roots, &mut seen);
 
-    let vdf_path = steam_path.join("steamapps").join("libraryfolders.vdf");
-    if let Ok(raw) = fs::read_to_string(vdf_path) {
-        for line in raw.lines() {
-            let tokens = parse_vdf_line_tokens(line.trim());
-            if tokens.len() >= 2 && tokens[0].eq_ignore_ascii_case("path") {
-                let p = PathBuf::from(tokens[1].replace("\\\\", "\\").replace('/', "\\"));
+        let vdf_path = sp.join("steamapps").join("libraryfolders.vdf");
+        if let Ok(raw) = fs::read_to_string(vdf_path) {
+            for line in raw.lines() {
+                let tokens = parse_vdf_line_tokens(line.trim());
+                if tokens.len() >= 2 && tokens[0].eq_ignore_ascii_case("path") {
+                    let p = PathBuf::from(tokens[1].replace("\\\\", "\\").replace('/', "\\"));
+                    push_root(p, &mut roots, &mut seen);
+                }
+            }
+        }
+    }
+    for drive in ["C:", "D:", "E:", "F:", "G:", "H:", "I:"] {
+        for rel in [
+            "SteamLibrary",
+            r"Games\SteamLibrary",
+            r"Programs\SteamLibrary",
+        ] {
+            let p = PathBuf::from(format!(r"{drive}\{rel}"));
+            if p.join("steamapps").is_dir() {
                 push_root(p, &mut roots, &mut seen);
             }
         }
@@ -341,7 +458,7 @@ fn drive_label(path: &Path) -> Option<String> {
     }
 }
 
-fn scan_local_installed_games(steam_path: &Path) -> HashMap<u64, LocalInstalledGame> {
+fn scan_local_installed_games(steam_path: Option<&Path>) -> HashMap<u64, LocalInstalledGame> {
     let mut map = HashMap::new();
     for root in collect_library_roots(steam_path) {
         let steamapps = root.join("steamapps");
@@ -504,6 +621,52 @@ struct RemoteGame {
     last_played: u64,
 }
 
+fn is_steam_cdn_avatar_url(url: &str) -> bool {
+    let low = url.trim().to_ascii_lowercase();
+    let Some(rest) = low.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest.split('/').next().unwrap_or("");
+    host.ends_with(".steamstatic.com")
+        || host == "steamstatic.com"
+        || host.ends_with(".akamaihd.net")
+        || host.ends_with(".steamcommunity.com")
+        || host.ends_with(".steamusercontent.com")
+}
+
+fn detect_image_mime(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "image/png"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        "image/jpeg"
+    }
+}
+
+fn fetch_avatar_data_url(raw_url: &str) -> Option<String> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let https_url = if let Some(rest) = trimmed.strip_prefix("http://") {
+        format!("https://{rest}")
+    } else {
+        trimmed.to_owned()
+    };
+    if !is_steam_cdn_avatar_url(&https_url) {
+        return None;
+    }
+    match secrets::http_request("GET", &https_url, &[], None, 5000, false, 512 * 1024) {
+        Ok(resp) if (200..300).contains(&resp.status) && resp.body.len() >= 32 => {
+            let mime = detect_image_mime(&resp.body);
+            let b64 = secrets::base64_encode(&resp.body);
+            Some(format!("data:{mime};base64,{b64}"))
+        }
+        _ => Some(https_url),
+    }
+}
+
 fn fetch_via_api_key(
     api_key: &str,
     steam_id_opt: Option<&str>,
@@ -547,7 +710,15 @@ fn fetch_via_api_key(
         .as_str()
         .map(str::to_owned)
         .unwrap_or_else(|| format!("https://steamcommunity.com/profiles/{steam_id}/"));
-    let avatar_url = player["avatarfull"].as_str().map(str::to_owned);
+    let avatar_url = ["avatarfull", "avatarmedium", "avatar"]
+        .iter()
+        .find_map(|k| {
+            player[*k]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .and_then(fetch_avatar_data_url);
     let current_game = player["gameextrainfo"].as_str().map(str::to_owned);
     let persona_state = player["personastate"].as_u64().unwrap_or(0);
     let online_state = if let Some(ref g) = current_game {
@@ -662,7 +833,10 @@ fn fetch_via_public_xml(
         .filter(|s| is_steam_id64(s))
         .ok_or("Steam profile not found or unavailable.")?;
     let persona_name = xml_tag(&profile_xml, "steamID").unwrap_or_else(|| steam_id.clone());
-    let avatar_url = xml_tag(&profile_xml, "avatarFull").filter(|s| !s.is_empty());
+    let avatar_url = ["avatarFull", "avatarMedium", "avatarIcon"]
+        .iter()
+        .find_map(|tag| xml_tag(&profile_xml, tag).filter(|s| !s.is_empty()))
+        .and_then(|u| fetch_avatar_data_url(&u));
     let online_state = xml_tag(&profile_xml, "stateMessage")
         .or_else(|| xml_tag(&profile_xml, "onlineState"))
         .unwrap_or_else(|| "Unknown".into());
@@ -696,7 +870,6 @@ fn fetch_via_public_xml(
 }
 
 fn scan_local_playtime(steam_path: &Path, steam_id64: &str) -> HashMap<u64, (u64, u64)> {
-    const STEAM_ID64_BASE: u64 = 76_561_197_960_265_728;
     let mut map = HashMap::new();
     let Ok(id64) = steam_id64.trim().parse::<u64>() else {
         return map;
@@ -776,32 +949,52 @@ pub fn load_snapshot(dir: Option<&Path>, query: Option<&str>) -> SteamSnapshot {
     let mut cfg = load_config(dir);
     let has_api_key = !cfg.api_key.trim().is_empty();
     let steam_path = detect_steam_path();
-    let local_accounts = steam_path
+
+    let mut local_accounts = steam_path
         .as_deref()
         .map(parse_login_users)
         .unwrap_or_default();
-    let local_ids: HashSet<String> = local_accounts.iter().map(|a| a.steam_id.clone()).collect();
-    let local_installed = steam_path
-        .as_deref()
-        .map(scan_local_installed_games)
-        .unwrap_or_default();
+    let mut local_ids: HashSet<String> =
+        local_accounts.iter().map(|a| a.steam_id.clone()).collect();
+    for reg_acc in detect_registry_accounts() {
+        if local_ids.insert(reg_acc.steam_id.clone()) {
+            local_accounts.push(reg_acc);
+        }
+    }
 
-    let effective_query = query
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .or_else(|| (!cfg.last_query.trim().is_empty()).then(|| cfg.last_query.clone()))
-        .or_else(|| local_accounts.first().map(|a| a.steam_id.clone()));
+    let local_installed = scan_local_installed_games(steam_path.as_deref());
 
-    if let Some(q) = query
-        && !q.trim().is_empty()
-        && cfg.last_query != q.trim()
+    // Self-heal poisoned saved queries (e.g. a 32-char API key saved as last_query).
+    if !cfg.last_query.is_empty() && sanitize_saved_query(&cfg.last_query, &cfg.api_key).is_none()
     {
-        cfg.last_query = q.trim().to_owned();
+        cfg.last_query.clear();
         let _ = save_config(dir, &cfg);
     }
 
-    let mut warning: Option<String> = None;
+    let explicit_raw = query.map(str::trim).filter(|s| !s.is_empty());
+    let mut api_key_hint: Option<String> = None;
+    let explicit_query = match explicit_raw {
+        Some(q)
+            if is_likely_api_key(q)
+                || (has_api_key && q.eq_ignore_ascii_case(cfg.api_key.trim())) =>
+        {
+            api_key_hint = Some(
+                "That looks like a 32-character Steam Web API key. Click '🔑 API Key' to save it there — Lookup expects a SteamID64, vanity name, or profile URL."
+                    .into(),
+            );
+            None
+        }
+        other => other.map(str::to_owned),
+    };
+
+    let saved_query = sanitize_saved_query(&cfg.last_query, &cfg.api_key);
+    let used_saved_query = explicit_query.is_none() && saved_query.is_some();
+    let effective_query = explicit_query
+        .clone()
+        .or(saved_query)
+        .or_else(|| local_accounts.first().map(|a| a.steam_id.clone()));
+
+    let mut warning: Option<String> = api_key_hint.clone();
     let mut data_source = "Local Steam Library Only".to_owned();
     let mut profile: Option<SteamProfileInfo> = None;
     let mut remote_games: Vec<RemoteGame> = Vec::new();
@@ -809,21 +1002,43 @@ pub fn load_snapshot(dir: Option<&Path>, query: Option<&str>) -> SteamSnapshot {
     if let Some(ref q) = effective_query {
         let (sid, vanity) = normalize_steam_query(q);
         if sid.is_some() || vanity.is_some() {
-            let remote_res = if has_api_key {
-                data_source = "Steam Web API + Local Manifests".into();
-                fetch_via_api_key(
-                    cfg.api_key.trim(),
-                    sid.as_deref(),
-                    vanity.as_deref(),
-                    &local_ids,
-                )
-            } else {
-                data_source = "Public Steam Community + Local Manifests".into();
-                fetch_via_public_xml(sid.as_deref(), vanity.as_deref(), &local_ids)
+            let run_lookup = |sid_opt: Option<&str>, vanity_opt: Option<&str>| {
+                if has_api_key {
+                    fetch_via_api_key(cfg.api_key.trim(), sid_opt, vanity_opt, &local_ids)
+                } else {
+                    fetch_via_public_xml(sid_opt, vanity_opt, &local_ids)
+                }
             };
+            data_source = if has_api_key {
+                "Steam Web API + Local Manifests".into()
+            } else {
+                "Public Steam Community + Local Manifests".into()
+            };
+
+            let mut remote_res = run_lookup(sid.as_deref(), vanity.as_deref());
+            if remote_res.is_err()
+                && used_saved_query
+                && let Some(first_local) = local_accounts.first()
+                && first_local.steam_id != *q
+            {
+                cfg.last_query.clear();
+                let _ = save_config(dir, &cfg);
+                remote_res = run_lookup(Some(first_local.steam_id.as_str()), None);
+            }
 
             match remote_res {
                 Ok((p, rg)) => {
+                    if let Some(ref eq) = explicit_query {
+                        let persisted = if is_steam_id64(eq) {
+                            p.steam_id.clone()
+                        } else {
+                            eq.clone()
+                        };
+                        if cfg.last_query != persisted {
+                            cfg.last_query = persisted;
+                            let _ = save_config(dir, &cfg);
+                        }
+                    }
                     if !has_api_key {
                         warning = Some(
                             "Steam requires a free Steam Web API key to load your complete owned library (uninstalled games & full playtime). Click '🔑 API Key' above to connect yours — currently showing locally installed games only.".into()
@@ -833,6 +1048,8 @@ pub fn load_snapshot(dir: Option<&Path>, query: Option<&str>) -> SteamSnapshot {
                             "Steam Web API returned 0 owned games for {} ({}) — verify 'Game details' is set to Public in Steam Privacy Settings.",
                             p.persona_name, p.visibility
                         ));
+                    } else {
+                        warning = api_key_hint;
                     }
                     profile = Some(p);
                     remote_games = rg;
@@ -843,6 +1060,17 @@ pub fn load_snapshot(dir: Option<&Path>, query: Option<&str>) -> SteamSnapshot {
                 }
             }
         }
+    } else if has_api_key && warning.is_none() {
+        data_source = "Steam Web API (Waiting for SteamID / Vanity Name)".into();
+        warning = Some(
+            "Steam Web API key is saved! Enter your SteamID64, custom Steam vanity name, or Steam profile URL in Lookup above (or sign into Steam on this PC once so CoreWatch auto-detects your account)."
+                .into(),
+        );
+    } else if local_accounts.is_empty() && warning.is_none() {
+        warning = Some(
+            "No signed-in local Steam account was detected in loginusers.vdf. Enter your SteamID64, vanity name, or profile URL in Lookup above, or sign into Steam on this PC."
+                .into(),
+        );
     }
 
     let local_playtime = match (&steam_path, &profile, &effective_query) {
@@ -1075,5 +1303,55 @@ pub fn execute(dir: Option<&Path>, action: SteamAction) -> Result<String, String
                 Ok(format!("Bookmarked Steam account {}.", label.trim()))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_steam_cdn_avatar_urls_and_image_mime() {
+        assert!(is_steam_cdn_avatar_url(
+            "https://avatars.steamstatic.com/abc_full.jpg"
+        ));
+        assert!(is_steam_cdn_avatar_url(
+            "https://avatars.fastly.steamstatic.com/abc_full.jpg"
+        ));
+        assert!(is_steam_cdn_avatar_url(
+            "https://steamcdn-a.akamaihd.net/steamcommunity/public/images/avatars/ab/abc.jpg"
+        ));
+        assert!(!is_steam_cdn_avatar_url("http://avatars.steamstatic.com/abc.jpg"));
+        assert!(!is_steam_cdn_avatar_url("https://evil.example.com/abc.jpg"));
+
+        assert_eq!(detect_image_mime(&[0x89, b'P', b'N', b'G', 0x0d]), "image/png");
+        assert_eq!(detect_image_mime(b"RIFF\x00\x00\x00\x00WEBPVP8 "), "image/webp");
+        assert_eq!(detect_image_mime(&[0xff, 0xd8, 0xff, 0xe0]), "image/jpeg");
+    }
+
+    #[test]
+    fn detects_api_keys_and_sanitizes_saved_queries() {
+        assert!(is_likely_api_key("91BE974C5B5566AD43632D5586057EED"));
+        assert!(is_likely_api_key("91be974c5b5566ad43632d5586057eed"));
+        assert!(!is_likely_api_key("76561197972443239"));
+        assert!(!is_likely_api_key("mikuroyuki"));
+
+        assert_eq!(
+            sanitize_saved_query("91BE974C5B5566AD43632D5586057EED", ""),
+            None
+        );
+        assert_eq!(
+            sanitize_saved_query("76561197972443239", "91BE974C5B5566AD43632D5586057EED"),
+            Some("76561197972443239".into())
+        );
+        assert_eq!(
+            sanitize_saved_query("mikuroyuki", "91BE974C5B5566AD43632D5586057EED"),
+            Some("mikuroyuki".into())
+        );
+        assert_eq!(
+            steam_id64_from_account_id(12_177_511),
+            Some("76561197972443239".into())
+        );
+        assert_eq!(steam_id64_from_account_id(0), None);
     }
 }
