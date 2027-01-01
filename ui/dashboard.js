@@ -16,7 +16,10 @@ function showToast(message, tone = "info", durationMs = 3400, action = null) {
     card.className = `cw-toast tone-${normTone}`;
     card.setAttribute("role", "status");
     const ico = element("span", "cw-toast-ico", icons[normTone]);
-    const text = element("span", "cw-toast-msg", String(message));
+    const displayMsg = (document.documentElement.dataset.streamerMode === "on" && typeof window.cwCensor === "function")
+        ? window.cwCensor(String(message))
+        : String(message);
+    const text = element("span", "cw-toast-msg", displayMsg);
     card.append(ico, text);
     const dismiss = () => {
         if (card.dataset.dismissed) return;
@@ -904,6 +907,10 @@ function renderDetails(details, isSmoke = false) {
     const usersLbl = byId("lblLoggedInUsersLabel");
     if (usersEl) {
         const users = Array.isArray(details.logged_in_users) ? details.logged_in_users : [];
+        window.cwRegisterStreamerIdentity?.({
+            hostname: fields.host,
+            usernames: users.map((u) => u.username).filter(Boolean),
+        });
         if (usersLbl) usersLbl.textContent = users.length > 1 ? "Users:" : "User:";
         if (!users.length) {
             usersEl.textContent = unavailable;
@@ -1137,7 +1144,10 @@ function flushPendingConsoleLogs() {
     }
 }
 function log(message, tone = "", fromRemote = false) {
-    const text = String(message);
+    const rawText = String(message);
+    const text = (document.documentElement.dataset.streamerMode === "on" && typeof window.cwCensor === "function")
+        ? window.cwCensor(rawText)
+        : rawText;
     if (document.documentElement.dataset.popoutKind && !fromRemote) {
         window.__TAURI__?.event?.emit?.("cw-console-log", { message: text, tone })?.catch?.(() => {});
     }
@@ -2288,6 +2298,10 @@ async function start() {
         const inp = wrap?.querySelector("input");
         if (!inp) return;
         const reveal = inp.type === "password";
+        if (reveal && document.documentElement.dataset.streamerMode === "on") {
+            showToast("Secret reveal blocked in Streamer Mode", "warn", 1800);
+            return;
+        }
         inp.type = reveal ? "text" : "password";
         btn.textContent = reveal ? "Hide" : "Show";
         btn.setAttribute("aria-pressed", String(reveal));
@@ -5080,6 +5094,14 @@ async function start() {
         }
         window.cwApplyStreamerRedaction?.(on);
         window.cwSyncMoreActiveDot?.();
+        if (on) {
+            for (const sbtn of document.querySelectorAll("button[data-toggle-secret]")) {
+                const sinp = sbtn.closest(".secret-input-row")?.querySelector("input");
+                if (sinp && sinp.type !== "password") sinp.type = "password";
+                sbtn.textContent = "Show";
+                sbtn.setAttribute("aria-pressed", "false");
+            }
+        }
         if (persist) {
             try { localStorage.setItem(STREAMER_KEY, on ? "1" : "0"); } catch {}
         }
@@ -5103,7 +5125,10 @@ async function start() {
         void window.__TAURI__?.event?.listen?.("lan-mesh-chat", (ev) => {
             const p = ev?.payload;
             if (!p?.from || !p?.text) return;
-            showToast(`💬 ${p.from}: ${p.text}`, "info", 8000, {
+            const toastMsg = document.documentElement.dataset.streamerMode === "on"
+                ? "💬 New encrypted LAN Mesh message"
+                : `💬 ${p.from}: ${p.text}`;
+            showToast(toastMsg, "info", 8000, {
                 label: "Reply",
                 onClick: () => {
                     void selectView("homelab").then(() => {

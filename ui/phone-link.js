@@ -118,10 +118,15 @@ function createPhoneLink(invoke) {
                         await loadThreadMessages(activeThread, true);
                     }
                     const newest = threads[0];
-                    if (newest && Date.now() - justSentAt > 6000 && newest.key !== prevTop) {
-                        toast(`💬 New message from ${newest.title}`, "info", 3800);
-                    } else if (newest && Date.now() - justSentAt > 6000) {
-                        toast(`💬 New message in ${newest.title}`, "info", 3200);
+                    const streamerOn = document.documentElement.dataset.streamerMode === "on";
+                    if (newest && Date.now() - justSentAt > 6000) {
+                        if (streamerOn) {
+                            toast("💬 New Phone Link message", "info", 3400);
+                        } else if (newest.key !== prevTop) {
+                            toast(`💬 New message from ${newest.title}`, "info", 3800);
+                        } else {
+                            toast(`💬 New message in ${newest.title}`, "info", 3200);
+                        }
                     }
                 }
             } catch {

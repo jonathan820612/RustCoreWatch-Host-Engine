@@ -796,7 +796,7 @@
                                         <option value="wled">WLED Strip / Accent (:80)</option>
                                     </select>
                                 </label>
-                                <label>LAN IP<input name="host" class="tab-search-input" placeholder="192.168.1.45" required></label>
+                                <label>LAN IP<input name="host" class="tab-search-input cw-sensitive" placeholder="192.168.1.45" required></label>
                                 <label>Port<input name="port" type="number" class="tab-search-input" placeholder="9123 or 80"></label>
                                 <button type="submit" class="console-clear-btn btn-accent-action">Save Light</button>
                             </form>
@@ -1913,7 +1913,7 @@
                     <form id="ssh-host-form" class="mod-form">
                         <label>Alias<input name="alias" class="tab-search-input" placeholder="proxmox" required></label>
                         <label>HostName / IP<input name="hostName" class="tab-search-input" placeholder="192.168.1.50" required></label>
-                        <label>User<input name="user" class="tab-search-input" placeholder="root"></label>
+                        <label>User<input name="user" class="tab-search-input cw-sensitive" placeholder="root"></label>
                         <label>Port<input name="port" type="number" class="tab-search-input" value="22"></label>
                         <label>IdentityFile<input name="identityFile" class="tab-search-input" placeholder="~/.ssh/id_ed25519"></label>
                         <label>ProxyJump<input name="proxyJump" class="tab-search-input" placeholder="bastion (optional)"></label>
@@ -1951,7 +1951,7 @@
                 <summary>+ Create Backup Job</summary>
                 <form id="backup-add-form" class="mod-form">
                     <label>Job Name<input name="name" class="tab-search-input" placeholder="Documents to NAS" required></label>
-                    <label>Source Folder<span class="panel-actions"><input name="source" id="backup-src-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Documents" required><button id="backup-browse-src" class="console-clear-btn" type="button" aria-label="Browse source folder">…</button></span></label>
+                    <label>Source Folder<span class="panel-actions"><input name="source" id="backup-src-input" class="tab-search-input flex-fill cw-sensitive" placeholder="C:\Users\Me\Documents" required><button id="backup-browse-src" class="console-clear-btn" type="button" aria-label="Browse source folder">…</button></span></label>
                     <label>Destination Folder<span class="panel-actions"><input name="destination" id="backup-dst-input" class="tab-search-input flex-fill" placeholder="E:\Backups\Documents" required><button id="backup-browse-dst" class="console-clear-btn" type="button" aria-label="Browse destination folder">…</button></span></label>
                     <label>Mode<select name="mode" class="tab-sort-select"><option value="incremental">Incremental (/E)</option><option value="mirror">Mirror (/MIR)</option></select></label>
                     <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" name="versioning" id="backup-versioning-input" checked><span>Keep deleted/overwritten Mirror files in <code>_CoreWatch_Previous</code></span></label>
@@ -2208,7 +2208,7 @@
                         </div>
                         <div id="mesh-chat-log" class="mesh-chat-log" role="log" aria-live="polite"></div>
                         <div class="panel-actions">
-                            <input id="mesh-chat-input" class="tab-search-input flex-fill" type="text" maxlength="2000" placeholder="Send an encrypted message to the selected paired PC…">
+                            <input id="mesh-chat-input" class="tab-search-input flex-fill cw-sensitive" type="text" maxlength="2000" placeholder="Send an encrypted message to the selected paired PC…">
                             <button id="mesh-chat-send" class="console-clear-btn btn-accent-action" type="button">Send</button>
                         </div>
                     </div>
@@ -2315,7 +2315,7 @@
                     <form id="pve-quick-add-form" class="mod-form">
                         <input type="hidden" name="id" value="">
                         <label>Server Name<input name="name" class="tab-search-input" placeholder="Proxmox-Main" required></label>
-                        <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.10" required></label>
+                        <label>Host / IP<input name="host" class="tab-search-input cw-sensitive" placeholder="192.168.1.10" required></label>
                         <label>Port<input name="port" type="number" class="tab-search-input" value="8006"></label>
                         <label>MAC Address (WoL)<input name="macAddress" class="tab-search-input" placeholder="AA:BB:CC:DD:EE:FF (optional, auto-detected)"></label>
                         <label class="mod-form-span-2">API Token
@@ -2642,7 +2642,7 @@
                     <form id="tn-quick-add-form" class="mod-form">
                         <input type="hidden" name="id" value="">
                         <label>Server Name<input name="name" class="tab-search-input" placeholder="TrueNAS-Main" required></label>
-                        <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.20" required></label>
+                        <label>Host / IP<input name="host" class="tab-search-input cw-sensitive" placeholder="192.168.1.20" required></label>
                         <label>Port<input name="port" type="number" class="tab-search-input" value="443"></label>
                         <label class="mod-form-span-2">API Key
                             <span class="secret-input-row">
@@ -2796,7 +2796,7 @@
                     <form id="ha-quick-add-form" class="mod-form">
                         <input type="hidden" name="id" value="">
                         <label>Instance Name<input name="name" class="tab-search-input" placeholder="Home Assistant" required></label>
-                        <label>Host / IP<input name="host" class="tab-search-input" placeholder="homeassistant.local or 192.168.1.30" required></label>
+                        <label>Host / IP<input name="host" class="tab-search-input cw-sensitive" placeholder="homeassistant.local or 192.168.1.30" required></label>
                         <label>Port<input name="port" type="number" class="tab-search-input" value="8123"></label>
                         <label class="mod-form-span-2">Long-Lived Access Token
                             <span class="secret-input-row">
@@ -3034,7 +3034,7 @@
                     <summary>+ Add Homelab / Fleet Agent Node</summary>
                     <form id="homelab-add-form" class="mod-form">
                         <label>Name<input name="name" class="tab-search-input" placeholder="TrueNAS / RenderNode" required></label>
-                        <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.20" required></label>
+                        <label>Host / IP<input name="host" class="tab-search-input cw-sensitive" placeholder="192.168.1.20" required></label>
                         <label>Protocol<select name="protocol" id="homelab-proto-select" class="tab-sort-select"><option value="agent">🛰️ CoreWatch Agent (9177)</option><option value="proxmox">🟠 Proxmox VE (8006)</option><option value="truenas">💾 TrueNAS (443)</option><option value="homeassistant">🏠 Home Assistant (8123)</option><option value="opnsense">🧱 OPNsense (443)</option><option value="ssh">SSH (22)</option><option value="http">HTTP (80)</option><option value="https">HTTPS (443)</option><option value="rdp">RDP (3389)</option><option value="icmp">ICMP Ping</option><option value="winrm">WinRM (5985)</option><option value="tcp">TCP</option></select></label>
                         <label>Port<input name="port" id="homelab-port-input" type="number" class="tab-search-input" value="9177"></label>
                         <label>Role<input name="role" class="tab-search-input" placeholder="Proxmox / NAS / Server / Fleet"></label>
@@ -3111,7 +3111,7 @@
                 <summary>+ Create SMB Share</summary>
                 <form id="sharing-add-form" class="mod-form">
                     <label>Share Name<input name="name" class="tab-search-input" placeholder="MediaShare" required></label>
-                    <label>Local Folder Path<span class="panel-actions"><input name="path" id="sharing-path-input" class="tab-search-input flex-fill" placeholder="D:\Shared" required><button id="sharing-browse-path" class="console-clear-btn" type="button" aria-label="Browse share folder">…</button></span></label>
+                    <label>Local Folder Path<span class="panel-actions"><input name="path" id="sharing-path-input" class="tab-search-input flex-fill cw-sensitive" placeholder="D:\Shared" required><button id="sharing-browse-path" class="console-clear-btn" type="button" aria-label="Browse share folder">…</button></span></label>
                     <label>Description<input name="description" class="tab-search-input" placeholder="Optional note"></label>
                     <label>Initial Principal<input name="account" class="tab-search-input" value="Everyone" placeholder="Everyone or DOMAIN\User"></label>
                     <label>Access Level
@@ -4403,12 +4403,12 @@
             </div>
             <div class="pl-wireless-forms">
                 <form id="pl-pair-form" class="mod-toolbar">
-                    <input id="pl-pair-addr" class="tab-search-input" placeholder="Pair IP:Port (e.g. 192.168.1.50:37123)" required>
-                    <input id="pl-pair-code" class="tab-search-input" style="max-width:130px;" placeholder="6-digit code" required>
+                    <input id="pl-pair-addr" class="tab-search-input cw-sensitive" placeholder="Pair IP:Port (e.g. 192.168.1.50:37123)" required>
+                    <input id="pl-pair-code" class="tab-search-input cw-sensitive" style="max-width:130px;" placeholder="6-digit code" required>
                     <button class="console-clear-btn btn-accent-action" type="submit">🔗 Pair</button>
                 </form>
                 <form id="pl-connect-form" class="mod-toolbar">
-                    <input id="pl-connect-addr" class="tab-search-input" placeholder="Connect IP:Port (e.g. 192.168.1.50:5555)" required>
+                    <input id="pl-connect-addr" class="tab-search-input cw-sensitive" placeholder="Connect IP:Port (e.g. 192.168.1.50:5555)" required>
                     <button class="console-clear-btn btn-accent-action" type="submit">⚡ Connect</button>
                 </form>
             </div>
@@ -4479,27 +4479,27 @@
                             </div>
                             <div id="pl-sms-contacts" class="pl-sms-conv-list"></div>
                             <form id="pl-contact-form" class="pl-contact-form">
-                                <input id="pl-contact-name" class="tab-search-input" placeholder="Contact name" required>
-                                <input id="pl-contact-phone" class="tab-search-input" placeholder="Recipient's #" required>
+                                <input id="pl-contact-name" class="tab-search-input cw-sensitive" placeholder="Contact name" required>
+                                <input id="pl-contact-phone" class="tab-search-input cw-sensitive" placeholder="Recipient's #" required>
                                 <button class="console-clear-btn" type="submit">+ Save</button>
                             </form>
                         </aside>
 
                         <div class="pl-sms-main">
                             <div class="pl-sms-thread-head">
-                                <strong id="pl-sms-thread-title">New Message</strong>
+                                <strong id="pl-sms-thread-title" class="cw-sensitive">New Message</strong>
                                 <span id="pl-sms-thread-badge" class="diag-pill diag-neutral">Draft</span>
                             </div>
                             <div id="pl-sms-thread" class="pl-sms-thread"></div>
                             <form id="pl-sms-form" class="pl-sms-composer">
                                 <label class="pl-sms-field">
                                     <span>To</span>
-                                    <input id="pl-sms-phone" class="tab-search-input" placeholder="Recipient phone number (e.g. +1 555-123-4567)" required>
+                                    <input id="pl-sms-phone" class="tab-search-input cw-sensitive" placeholder="Recipient phone number (e.g. +1 555-123-4567)" required>
                                 </label>
                                 <label class="pl-sms-field">
                                     <span>Message</span>
                                     <div class="pl-sms-send-row">
-                                        <input id="pl-sms-body" class="tab-search-input flex-fill" placeholder="Type a message… (Enter to send)" required>
+                                        <input id="pl-sms-body" class="tab-search-input flex-fill cw-sensitive" placeholder="Type a message… (Enter to send)" required>
                                         <button id="pl-sms-send-btn" class="console-clear-btn btn-accent-action" type="submit">➤ Send</button>
                                     </div>
                                 </label>
@@ -4514,7 +4514,7 @@
                         <button id="pl-clip-pull-phone" class="console-clear-btn" type="button">📥 Phone Clipboard → PC</button>
                     </div>
                     <form id="pl-clip-form" class="mod-toolbar" style="flex-wrap:wrap;">
-                        <input id="pl-clip-input" class="tab-search-input flex-fill" placeholder="Optional custom text to push directly to your Android clipboard…">
+                        <input id="pl-clip-input" class="tab-search-input flex-fill cw-sensitive" placeholder="Optional custom text to push directly to your Android clipboard…">
                         <button class="console-clear-btn" type="submit">📤 Push Custom Text</button>
                     </form>
                     <pre id="pl-clip-preview" class="mod-card-sub mod-mono" style="white-space:pre-wrap;margin-top:8px;"></pre>
