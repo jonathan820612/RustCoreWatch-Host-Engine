@@ -1890,7 +1890,7 @@ fn scoop_executable() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("scoop.cmd"))
 }
 
-fn winget_executable() -> PathBuf {
+pub(crate) fn winget_executable() -> PathBuf {
     if let Ok(path_var) = env::var("PATH") {
         for dir in env::split_paths(&path_var) {
             let cand = dir.join("winget.exe");
@@ -1949,7 +1949,18 @@ pub fn package_managers() -> Vec<PackageManagerInfo> {
     let choco = probe_manager_version(&choco_path, "--version")
         .or_else(|| choco_path.is_file().then(|| "Installed".into()));
     let scoop_path = scoop_executable();
-    let scoop = probe_manager_version(&scoop_path, "--version")
+    let scoop = installed_apps::run_scoop_via_win_powershell(&["--version"])
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| {
+            let text = strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout));
+            text.lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("")
+                .to_owned()
+        })
+        .filter(|s| !s.is_empty())
         .or_else(|| scoop_path.is_file().then(|| "Installed".into()));
     vec![
         PackageManagerInfo {
@@ -2151,10 +2162,7 @@ fn search_single_manager(q: &str, mgr: &str) -> Result<Vec<SearchResult>, String
             Ok(results)
         }
         "scoop" => {
-            let out = Command::new(scoop_executable())
-                .args(["search", q])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
+            let out = installed_apps::run_scoop_via_win_powershell(&["search", q])
                 .map_err(|e| format!("Scoop search failed: {e}"))?;
             let cleaned = strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout));
             let mut results = Vec::new();
@@ -2441,10 +2449,7 @@ fn run_single_manager_install(mgr: &str, pkg_id: &str) -> std::io::Result<std::p
             .args(["install", pkg_id, "-y", "--no-progress"])
             .creation_flags(CREATE_NO_WINDOW)
             .output(),
-        "scoop" => Command::new(scoop_executable())
-            .args(["install", pkg_id])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output(),
+        "scoop" => installed_apps::run_scoop_via_win_powershell(&["install", pkg_id]),
         _ => Command::new(winget_executable())
             .args([
                 "install",

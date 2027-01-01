@@ -24,6 +24,9 @@ function createWifiAnalyzer(invoke) {
         return COLORS[Math.abs(h) % COLORS.length];
     };
     const pill = (text, tone = "neutral") => element("span", `diag-pill diag-${tone}`, text);
+    const isStreamer = () => document.documentElement.dataset.streamerMode === "on";
+    const safeSsid = (n, idx = 0) => (isStreamer() ? (n?.connected ? "Connected Wi-Fi" : `Wi-Fi #${idx + 1}`) : (n?.ssid || "(Hidden SSID)"));
+    const safeBssid = (bssid) => (isStreamer() ? "••:••:••:••:••:••" : (bssid || "—"));
     const kpiChip = (label, val, tone = "") => {
         const chip = element("span", "mod-kpi-chip" + (tone ? ` tone-${tone}` : ""));
         chip.append(document.createTextNode(label + ": "), element("strong", "", String(val)));
@@ -162,7 +165,8 @@ function createWifiAnalyzer(invoke) {
                     ctx.fillStyle = n.connected ? "#4ade80" : color;
                     ctx.font = (n.connected ? "bold " : "") + "10px Consolas, monospace";
                     ctx.textAlign = "center";
-                    const lbl = n.ssid.length > 16 ? n.ssid.slice(0, 15) + "…" : n.ssid;
+                    const shownName = safeSsid(n, ordered.indexOf(n));
+                    const lbl = shownName.length > 16 ? shownName.slice(0, 15) + "…" : shownName;
                     ctx.fillText(lbl, cx, Math.max(padT + 10, topY - 5));
                 }
             }
@@ -345,19 +349,22 @@ function createWifiAnalyzer(invoke) {
             tbody.append(tr);
             return;
         }
-        for (const n of rows) {
+        for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+            const n = rows[rIdx];
             const tr = document.createElement("tr");
             if (n.connected) tr.className = "wifi-row-connected";
 
+            const dispSsid = safeSsid(n, rIdx);
+            const dispBssid = safeBssid(n.bssid);
             const ssidTd = document.createElement("td");
             const ssidWrap = element("div", "wifi-ssid-cell");
-            ssidWrap.append(element("strong", "", n.ssid));
+            ssidWrap.append(element("strong", "", dispSsid));
             if (n.connected) ssidWrap.append(pill("CONNECTED", "ok"));
             ssidTd.append(ssidWrap);
 
             const bssidTd = document.createElement("td");
             bssidTd.append(
-                element("div", "mod-mono", n.bssid),
+                element("div", "mod-mono", dispBssid),
                 element("div", "mod-card-sub", n.vendor || "Unknown")
             );
 
@@ -392,10 +399,10 @@ function createWifiAnalyzer(invoke) {
                 surveyHistory.length = 0;
                 surveyHistory.push({ ts: Date.now(), rssi: n.rssiDbm, ssid: n.ssid });
                 drawSurvey();
-                window.showToast?.(`Tracking ${n.ssid} in Live Signal Survey`, "ok");
+                window.showToast?.(`Tracking ${dispSsid} in Live Signal Survey`, "ok");
             });
             if (typeof bindContextMenu === "function") {
-                bindContextMenu(tr, `${n.ssid} actions`, () => [
+                bindContextMenu(tr, `${dispSsid} actions`, () => [
                     {
                         id: "track-ap",
                         name: "📡 Track in Live Survey",
@@ -405,13 +412,13 @@ function createWifiAnalyzer(invoke) {
                             surveyHistory.length = 0;
                             surveyHistory.push({ ts: Date.now(), rssi: n.rssiDbm, ssid: n.ssid });
                             drawSurvey();
-                            window.showToast?.(`Tracking ${n.ssid} in Live Signal Survey`, "ok");
+                            window.showToast?.(`Tracking ${dispSsid} in Live Signal Survey`, "ok");
                         }
                     },
-                    { id: "copy-bssid", name: "📋 Copy BSSID", run: () => navigator.clipboard?.writeText(n.bssid).then(() => window.showToast?.(`Copied ${n.bssid}`, "ok")) },
+                    { id: "copy-bssid", name: "📋 Copy BSSID", run: () => { if (isStreamer()) { window.showToast?.("Censored in Streamer Mode", "warn"); return; } navigator.clipboard?.writeText(n.bssid).then(() => window.showToast?.(`Copied ${n.bssid}`, "ok")); } },
                     { id: "filter-ch", name: `🔎 Filter by Channel ${n.channel}`, run: () => { const s = byId("wifi-search"); if (s) { s.value = String(n.channel); renderTable(); } } },
                     { separator: true },
-                    { id: "copy-sum", name: "📋 Copy AP Summary", run: () => navigator.clipboard?.writeText(`${n.ssid} | ${n.bssid} (${n.vendor}) | ${n.band} GHz Ch ${n.channel} (${n.widthMhz} MHz) | ${n.rssiDbm} dBm | ${n.security}`).then(() => window.showToast?.("Copied AP summary", "ok")) }
+                    { id: "copy-sum", name: "📋 Copy AP Summary", run: () => { if (isStreamer()) { window.showToast?.("Censored in Streamer Mode", "warn"); return; } navigator.clipboard?.writeText(`${n.ssid} | ${n.bssid} (${n.vendor}) | ${n.band} GHz Ch ${n.channel} (${n.widthMhz} MHz) | ${n.rssiDbm} dBm | ${n.security}`).then(() => window.showToast?.("Copied AP summary", "ok")); } }
                 ]);
             }
             tbody.append(tr);
@@ -449,15 +456,17 @@ function createWifiAnalyzer(invoke) {
             } else {
                 const head = element("div", "mod-card-head");
                 const left = element("div", "wifi-ssid-cell");
+                const activeName = element("strong", "", `📶 Connected: ${safeSsid(a, 0)}`);
+                if (isStreamer()) activeName.dataset.sensitive = "true";
                 left.append(
-                    element("strong", "", `📶 Connected: ${a.ssid}`),
+                    activeName,
                     pill(`${a.rssiDbm} dBm (${a.signalPct}%)`, a.rssiDbm >= -60 ? "ok" : a.rssiDbm >= -75 ? "warn" : "crit"),
                     pill(a.security, "neutral")
                 );
                 head.append(left, element("span", "mod-card-sub", a.interfaceName));
                 const strip = element("div", "mod-kpi-strip");
                 strip.append(
-                    kpiChip("BSSID", a.bssid),
+                    kpiChip("BSSID", safeBssid(a.bssid)),
                     kpiChip("Vendor", a.vendor),
                     kpiChip("Channel", a.channel ? `${a.band} GHz · Ch ${a.channel} (${a.widthMhz} MHz)` : "—"),
                     kpiChip("Link Speed", `↓ ${a.rxMbps} / ↑ ${a.txMbps} Mbps`),
@@ -566,6 +575,10 @@ function createWifiAnalyzer(invoke) {
             renderTable();
         });
     }
+
+    window.addEventListener("cw-streamer-mode-change", () => {
+        if (report) renderAll();
+    });
 
     const panelEl = byId("viewWifiAnalyzerPanel");
     if (panelEl && typeof ResizeObserver === "function") {

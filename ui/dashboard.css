@@ -1723,7 +1723,13 @@ html[data-streamer-mode="on"] #dashboard-dns-ipv4,
 html[data-streamer-mode="on"] #dashboard-dns-ipv6,
 html[data-streamer-mode="on"] #settings-directories input[data-directory],
 html[data-streamer-mode="on"] #hdrMeshPeerPill,
-html[data-streamer-mode="on"] #mesh-local-rustdesk-id {
+html[data-streamer-mode="on"] #mesh-local-rustdesk-id,
+html[data-streamer-mode="on"] #mesh-chat-log,
+html[data-streamer-mode="on"] #pl-notifs-list,
+html[data-streamer-mode="on"] #pl-sms-convs,
+html[data-streamer-mode="on"] #pl-sms-contacts,
+html[data-streamer-mode="on"] #pl-sms-thread,
+html[data-streamer-mode="on"] #pl-clip-preview {
     color: transparent !important;
     text-shadow: 0 0 9px rgba(183, 148, 244, 0.85) !important;
     background: repeating-linear-gradient(

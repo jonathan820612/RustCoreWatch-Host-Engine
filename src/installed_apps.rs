@@ -71,7 +71,7 @@ pub enum AppAction {
     },
 }
 
-fn find_scoop_ps1() -> Option<PathBuf> {
+pub(crate) fn find_scoop_ps1() -> Option<PathBuf> {
     let user_ps1 = std::env::var("USERPROFILE")
         .ok()
         .map(|u| PathBuf::from(u).join(r"scoop\apps\scoop\current\bin\scoop.ps1"))
@@ -83,7 +83,7 @@ fn find_scoop_ps1() -> Option<PathBuf> {
     user_ps1.or(global_ps1)
 }
 
-fn win_powershell_exe() -> PathBuf {
+pub(crate) fn win_powershell_exe() -> PathBuf {
     crate::network::system_directory()
         .ok()
         .map(|sys| sys.join(r"WindowsPowerShell\v1.0\powershell.exe"))
@@ -442,12 +442,12 @@ struct ChocoEntry {
     install_location: String,
 }
 
-fn is_choco_internal_pkg(name: &str) -> bool {
+pub(crate) fn is_choco_internal_pkg(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     name.starts_with('.') || lower == "chocolatey" || lower.ends_with(".extension")
 }
 
-fn choco_companion_parent(name: &str) -> Option<&str> {
+pub(crate) fn choco_companion_parent(name: &str) -> Option<&str> {
     let lower = name.to_ascii_lowercase();
     for suffix in [
         ".install",

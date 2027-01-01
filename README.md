@@ -73,7 +73,15 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 
 ---
 
-## What's New in `v2.4.5`
+## What's New in `v2.4.6`
+
+- **🕸️ CoreWatch LAN Mesh Fixes**: Fixed **Timed Shutdown** inputs losing focus every 3 seconds during background polling (now updates peer cards in place), added compact input sizing with `Enter`/`Escape` shortcuts, fixed the `appendMeshConsole` crash in **Push Update to All** fleet rollouts and empty-peer chat, and paused LAN Mesh polling when viewing other Homelab sub-tabs.
+- **🛡️ Streamer Mode Privacy Hardening**: Hardened boot-time host/domain/username capture, redacted local LAN domains (`*.home`/`*.local`/`*.lan`/`*.internal`) & phone numbers, masked **Wi-Fi Analyzer** SSIDs/BSSIDs, censored LAN Mesh chat & Phone Link SMS toasts synchronously, scrubbed tooltips, and locked/re-hid `[data-toggle-secret]` fields while Streamer Mode is active.
+- **📦 App Center & Native Windows Update Inspector**: Added unified **WinGet + Chocolatey + Scoop** update scanning and upgrades, fixed Scoop under Restricted PowerShell policies, fixed `#apps-select-all` with active filters, and added a native read-only **Windows Update Inspector** (WUA COM pending updates, deduplicated Defender intelligence status, OS/driver history, and pending reboot reasons).
+- **🔒 Dashboard Secure Boot Fix**: Bound `secureBoot` to `#lblSecureBoot` in **System Identity** so active Secure Boot status displays properly instead of `--`.
+- **🖼️ Showcase & Documentation Refresh**: Added fresh 16:9 widescreen theme previews (**Cyberpunk Neon**, **Amber Forge**, **Emerald Matrix + Theme Studio**) and 20 module screenshots synced across GitHub, the Wiki, and **[rustcorewatch.com](https://rustcorewatch.com)**.
+
+### Previous Highlights (`v2.4.5`)
 
 - **🧱 OPNsense 26.x Compatibility & Full Homelab CRUD**: Updated OPNsense service listing (`POST /core/service/search` + `GET` fallback) and DHCP leases (**Dnsmasq** → **Kea v4** → **ISC DHCPv4**), surfaced inline `HTTP 403` ACL errors, updated Setup Guide privileges, and added **Edit / Key** & **Remove** controls across **OPNsense**, **Proxmox VE**, and **TrueNAS**.
 - **🕸️ LAN Mesh Direct Update Push, Fleet Rollout & Timed Shutdown Clock Mode**: Encrypted, SHA-256-verified `RustCoreWatch-Setup.exe` push over paired LAN Mesh (`Workspace`-gated) with a 5-second cancellable auto-close/install/relaunch banner, sequential **Push Update to All** fleet rollout, and clock-time scheduling for Timed Shutdown.
@@ -126,7 +134,159 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 > [!NOTE]
 > **🛡️ Anti-Cheat Safe by Design:** RustCoreWatch uses zero DLL injection, zero game memory hooks, and ETW-based Micro-HUD FPS (`Microsoft-Windows-DXGI`). See the **[Anti-Cheat Safety & Guardrails Wiki](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** for PawnIO vs. legacy WinRing0 and ViGEmBus guidance.
 
-For full changelogs (`v2.4.5` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Release-Notes)**.
+For full changelogs (`v2.4.6` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Release-Notes)**.
+
+---
+
+## Module Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <a href="images/showcase/rgb-studio.png">
+        <img src="images/showcase/rgb-studio.png" alt="RGB Lighting Studio" width="280" />
+      </a><br />
+      <sub><b>RGB Lighting Studio</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="images/showcase/lan-mesh.png">
+        <img src="images/showcase/lan-mesh.png" alt="CoreWatch LAN Mesh &amp; Homelab" width="280" />
+      </a><br />
+      <sub><b>CoreWatch LAN Mesh &amp; Homelab</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="images/showcase/disk-map.png">
+        <img src="images/showcase/disk-map.png" alt="Disk Map &amp; Storage Inspector" width="280" />
+      </a><br />
+      <sub><b>Disk Map &amp; Storage Inspector</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <a href="images/showcase/ultimadiagx.png">
+        <img src="images/showcase/ultimadiagx.png" alt="UltimaDiagX — Crash &amp; Event Logs" width="280" />
+      </a><br />
+      <sub><b>UltimaDiagX (Crash &amp; Event Logs)</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="images/showcase/input-and-hid-lab.png">
+        <img src="images/showcase/input-and-hid-lab.png" alt="Input &amp; HID Diagnostics Lab" width="280" />
+      </a><br />
+      <sub><b>Input &amp; HID Diagnostics Lab</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="images/showcase/app-center.png">
+        <img src="images/showcase/app-center.png" alt="App Center — Installed Apps" width="280" />
+      </a><br />
+      <sub><b>App Center (Installed Apps)</b></sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+  <summary><b>View 14 more module screenshots</b> (Tasks &amp; Ports, Windows System, Snapshots &amp; Diff, SSD Write Monitor, Wi-Fi Analyzer, Startup Apps, Install Catalog, Gaming Library, Network Suite, Bluetooth Devices, File Organizer, Jira)</summary>
+  <br />
+  <table>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/tasks-and-ports.png">
+          <img src="images/showcase/tasks-and-ports.png" alt="Tasks, Services &amp; Open Ports Inspector" width="420" />
+        </a><br />
+        <sub><b>Tasks, Services &amp; Open Ports Inspector</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/windows-system.png">
+          <img src="images/showcase/windows-system.png" alt="Windows System — Reversible OS Preferences" width="420" />
+        </a><br />
+        <sub><b>Windows System — Reversible OS Preferences</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/snapshots-diff.png">
+          <img src="images/showcase/snapshots-diff.png" alt="System Snapshots &amp; Diff" width="420" />
+        </a><br />
+        <sub><b>System Snapshots &amp; Diff</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/write-watch.png">
+          <img src="images/showcase/write-watch.png" alt="SSD Write Monitor (WriteWatch)" width="420" />
+        </a><br />
+        <sub><b>SSD Write Monitor (WriteWatch)</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/wifi-analyzer.png">
+          <img src="images/showcase/wifi-analyzer.png" alt="Wi-Fi Analyzer (Native Win32 WLAN)" width="420" />
+        </a><br />
+        <sub><b>Wi-Fi Analyzer (Native Win32 WLAN)</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/startup-apps.png">
+          <img src="images/showcase/startup-apps.png" alt="Startup Apps Manager" width="420" />
+        </a><br />
+        <sub><b>Startup Apps Manager</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/app-center-install-catalog.png">
+          <img src="images/showcase/app-center-install-catalog.png" alt="App Center — Curated Install Catalog" width="420" />
+        </a><br />
+        <sub><b>App Center — Curated Install Catalog</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/gaming-library.png">
+          <img src="images/showcase/gaming-library.png" alt="Gaming Library — Multi-Store" width="420" />
+        </a><br />
+        <sub><b>Gaming Library — Multi-Store</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/network-diagnostics.png">
+          <img src="images/showcase/network-diagnostics.png" alt="Network Diagnostics &amp; Dropout Recorder" width="420" />
+        </a><br />
+        <sub><b>Network Diagnostics &amp; Dropout Recorder</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/network-adapters.png">
+          <img src="images/showcase/network-adapters.png" alt="Network Adapters &amp; DNS" width="420" />
+        </a><br />
+        <sub><b>Network Adapters &amp; DNS</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/network-traffic-firewall.png">
+          <img src="images/showcase/network-traffic-firewall.png" alt="Network Traffic &amp; Firewall Blocker" width="420" />
+        </a><br />
+        <sub><b>Network Traffic &amp; Firewall Blocker</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/bluetooth-devices.png">
+          <img src="images/showcase/bluetooth-devices.png" alt="Bluetooth Devices &amp; Battery" width="420" />
+        </a><br />
+        <sub><b>Bluetooth Devices &amp; Battery</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/file-organizer.png">
+          <img src="images/showcase/file-organizer.png" alt="File Organizer" width="420" />
+        </a><br />
+        <sub><b>File Organizer</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/jira-manager.png">
+          <img src="images/showcase/jira-manager.png" alt="Jira Manager" width="420" />
+        </a><br />
+        <sub><b>Jira Manager</b></sub>
+      </td>
+    </tr>
+  </table>
+</details>
 
 ---
 
