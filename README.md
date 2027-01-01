@@ -73,7 +73,15 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 
 ---
 
-## What's New in `v2.4.5`
+## What's New in `v2.4.6`
+
+- **🕸️ CoreWatch LAN Mesh Fixes**: Fixed **Timed Shutdown** inputs losing focus every 3 seconds during background polling (now updates peer cards in place), added compact input sizing with `Enter`/`Escape` shortcuts, fixed the `appendMeshConsole` crash in **Push Update to All** fleet rollouts and empty-peer chat, and paused LAN Mesh polling when viewing other Homelab sub-tabs.
+- **🛡️ Streamer Mode Privacy Hardening**: Hardened boot-time host/domain/username capture, redacted local LAN domains (`*.home`/`*.local`/`*.lan`/`*.internal`) & phone numbers, masked **Wi-Fi Analyzer** SSIDs/BSSIDs, censored LAN Mesh chat & Phone Link SMS toasts synchronously, scrubbed tooltips, and locked/re-hid `[data-toggle-secret]` fields while Streamer Mode is active.
+- **📦 App Center & Native Windows Update Inspector**: Added unified **WinGet + Chocolatey + Scoop** update scanning and upgrades, fixed Scoop under Restricted PowerShell policies, fixed `#apps-select-all` with active filters, and added a native read-only **Windows Update Inspector** (WUA COM pending updates, deduplicated Defender intelligence status, OS/driver history, and pending reboot reasons).
+- **🔒 Dashboard Secure Boot Fix**: Bound `secureBoot` to `#lblSecureBoot` in **System Identity** so active Secure Boot status displays properly instead of `--`.
+- **🖼️ Showcase & Documentation Refresh**: Added fresh 16:9 widescreen theme previews (**Cyberpunk Neon**, **Amber Forge**, **Emerald Matrix + Theme Studio**) and 20 module screenshots synced across GitHub, the Wiki, and **[rustcorewatch.com](https://rustcorewatch.com)**.
+
+### Previous Highlights (`v2.4.5`)
 
 - **🧱 OPNsense 26.x Compatibility & Full Homelab CRUD**: Updated OPNsense service listing (`POST /core/service/search` + `GET` fallback) and DHCP leases (**Dnsmasq** → **Kea v4** → **ISC DHCPv4**), surfaced inline `HTTP 403` ACL errors, updated Setup Guide privileges, and added **Edit / Key** & **Remove** controls across **OPNsense**, **Proxmox VE**, and **TrueNAS**.
 - **🕸️ LAN Mesh Direct Update Push, Fleet Rollout & Timed Shutdown Clock Mode**: Encrypted, SHA-256-verified `RustCoreWatch-Setup.exe` push over paired LAN Mesh (`Workspace`-gated) with a 5-second cancellable auto-close/install/relaunch banner, sequential **Push Update to All** fleet rollout, and clock-time scheduling for Timed Shutdown.
@@ -126,7 +134,7 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 > [!NOTE]
 > **🛡️ Anti-Cheat Safe by Design:** RustCoreWatch uses zero DLL injection, zero game memory hooks, and ETW-based Micro-HUD FPS (`Microsoft-Windows-DXGI`). See the **[Anti-Cheat Safety & Guardrails Wiki](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** for PawnIO vs. legacy WinRing0 and ViGEmBus guidance.
 
-For full changelogs (`v2.4.5` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Release-Notes)**.
+For full changelogs (`v2.4.6` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Release-Notes)**.
 
 ---
 

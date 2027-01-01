@@ -2,7 +2,27 @@
 
 ---
 
-## RustCoreWatch `v2.4.5` *(Latest Release)*
+## RustCoreWatch `v2.4.6` *(Latest Release)*
+
+- **🕸️ CoreWatch LAN Mesh — Timed Shutdown Stability, Fleet Update Crash Fix & Polling Polish (`ui/modules-hub.js`, `ui/modules-hub.css`)**:
+  - Updated `renderLanMesh()` to refresh status pills, telemetry chips, and pending shutdown countdown rows **in place** during the 3-second background poll instead of tearing down peer cards, keeping **Timed Shutdown** number/clock inputs focused and preventing the Messenger peer dropdown from snapping shut (structural changes defer until editing finishes).
+  - Added compact single-row Timed Shutdown input styling (`.mesh-timed-bar`, `.mesh-timed-input`) with `Enter` to schedule and `Escape` to close.
+  - Fixed a `ReferenceError` (`appendMeshConsole`) that broke sequential **Push Update to All** fleet rollouts and empty-peer chat guards by routing through `logMeshEvent()` (with new `"warn"` styling).
+  - Scoped LAN Mesh polling to pause when switching to other Homelab sub-tabs (Proxmox, TrueNAS, Home Assistant, OPNsense, Fleet) and added an in-flight overlap guard.
+- **🛡️ Streamer Mode Privacy Hardening (`ui/streamer-privacy.js`, `ui/wifi-analyzer.js`, `ui/phone-link.js`, `ui/dashboard.js`, `ui/modules-hub.js`, `ui/index.html`, `ui/dashboard.css`)**:
+  - Hardened boot-time host/domain/username capture, added local LAN domain (`*.home`/`*.local`/`*.lan`/`*.internal`) and phone number redaction, and added reversible `title` tooltip scrubbing.
+  - Masked **Wi-Fi Analyzer** SSIDs/BSSIDs across the spectrum canvas, active card, table, and toasts; censored **LAN Mesh** chat and **Phone Link** SMS background notifications synchronously; and locked/re-hid `[data-toggle-secret]` fields whenever Streamer Mode is active.
+- **📦 App Center — Multi-Manager Updates & Native Windows Update Inspector (`src/installed_apps.rs`, `src/update_center.rs`, `src/app_installer.rs`, `src/details.rs`, `ui/modules-hub.js`, `ui/index.html`)**:
+  - Added unified **WinGet + Chocolatey + Scoop** update scanning and upgrades, fixed Scoop execution under Restricted PowerShell execution policies, fixed `#apps-select-all` to respect active filters, and added an unknown-version note plus 1-click PowerShell 7 upgrade action.
+  - Replaced the external Windows Settings shortcut with a native read-only **Windows Update Inspector** (WUA COM pending updates, deduplicated Defender intelligence status, recent OS/driver history, pending reboot reasons, and on-demand `↻ Check Live`).
+- **🔒 Dashboard — Secure Boot Indicator Fix (`ui/dashboard.js`)**:
+  - Bound the `secureBoot` telemetry field to `#lblSecureBoot` in **System Identity** so active Secure Boot status displays accurately instead of `--`.
+- **🖼️ Showcase & Documentation Refresh (`images/`, `README.md`, `docs/wiki/`)**:
+  - Replaced outdated theme captures with fresh 16:9 widescreen screenshots (**Blossom Pulse**, **Cyberpunk Neon**, **Amber Forge**, **Emerald Matrix + Theme Studio**) and added 20 renamed module screenshots synced across GitHub, the Wiki, and **[rustcorewatch.com](https://rustcorewatch.com)**.
+
+---
+
+## RustCoreWatch `v2.4.5`
 
 - **🧱 OPNsense 26.x Compatibility & Full Homelab CRUD (`src/opnsense.rs`, `ui/opnsense-manager.js`, `ui/index.html`, `ui/proxmox-manager.js`, `ui/truenas-manager.js`)**:
   - Updated OPNsense service listing to `POST /core/service/search` with grid payload + `GET` fallback, and DHCP lease lookup to fall through **Dnsmasq** → **Kea v4** → legacy **ISC DHCPv4**.

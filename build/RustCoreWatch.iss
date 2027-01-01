@@ -6,16 +6,16 @@
   #define MyAppName "RustCoreWatch"
 #endif
 #ifndef MyAppVersion
-  #define MyAppVersion "2.4.5"
+  #define MyAppVersion "2.4.6"
 #endif
 #ifndef MyVersionInfo
-  #define MyVersionInfo "2.4.5.0"
+  #define MyVersionInfo "2.4.6.0"
 #endif
 #ifndef MyAppExeName
   #define MyAppExeName "RustCoreWatch.exe"
 #endif
 #ifndef StageDir
-  #define StageDir "..\dist\RustCoreWatch-2.4.5"
+  #define StageDir "..\dist\RustCoreWatch-2.4.6"
 #endif
 #define KoFiURL "https://ko-fi.com/rustcorewatch"
 
