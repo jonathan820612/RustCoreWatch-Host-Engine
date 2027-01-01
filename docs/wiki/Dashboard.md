@@ -1,7 +1,6 @@
 # 📟 Dashboard
 
-<!-- SCREENSHOT: dashboard.png -->
-*![Dashboard Screenshot Placeholder](assets/dashboard.png)*
+![RustCoreWatch Dashboard](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/dashboard-cover.jpg)
 
 The **Dashboard** is the primary landing view (`tabDashboard`), presenting 7 modular telemetry cards in a customizable responsive grid alongside the **Needs Attention / Quick Health Strip**.
 

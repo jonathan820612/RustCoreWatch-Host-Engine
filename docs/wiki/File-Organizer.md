@@ -1,7 +1,6 @@
 # 🗂️ File Organizer
 
-<!-- SCREENSHOT: file-organizer.png -->
-*![File Organizer Screenshot Placeholder](assets/file-organizer.png)*
+![File Organizer](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/file-organizer.png)
 
 Menu location: **`🧰 System`** → **`🗂️ File Organizer`**.
 

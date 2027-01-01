@@ -1,7 +1,6 @@
 # 🕸️ CoreWatch LAN Mesh (Opt-In Peer Discovery & Room Control)
 
-<!-- SCREENSHOT: lan-mesh.png -->
-*![CoreWatch LAN Mesh Screenshot Placeholder](assets/lan-mesh.png)*
+![CoreWatch LAN Mesh](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/lan-mesh.png)
 
 Menu location: **`💻 Dev & Work` → `🌐 Multi-PC / Homelab` → `🕸️ CoreWatch LAN Mesh`** sub-section.
 

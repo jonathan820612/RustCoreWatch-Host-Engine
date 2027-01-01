@@ -1,7 +1,6 @@
 # 📋 Jira Manager
 
-<!-- SCREENSHOT: jira-manager.png -->
-*![Jira Manager Screenshot Placeholder](assets/jira-manager.png)*
+![Jira Manager](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/jira-manager.png)
 
 Menu location: **`💻 Dev & Work`** → **`📋 Jira Manager`**.
 

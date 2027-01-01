@@ -4,7 +4,7 @@ Welcome to the official **RustCoreWatch** documentation & modding wiki (`v2.4.5`
 This wiki mirrors the **exact navigation bar and module layout inside RustCoreWatch** so every button and dropdown menu item has its own dedicated guide.
 
 > [!NOTE]
-> **Screenshots:** Each page includes a `<!-- SCREENSHOT: ... -->` placeholder ready for you to add screenshots to `docs/wiki/assets/`.
+> **Screenshots:** Live module screenshots live in [`images/`](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/tree/main/images) and [`images/showcase/`](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/tree/main/images/showcase) — the single source of truth shared across GitHub, this Wiki, and [rustcorewatch.com](https://rustcorewatch.com).
 
 ---
 

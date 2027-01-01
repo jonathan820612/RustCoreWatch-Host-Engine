@@ -1,7 +1,6 @@
 # 🕹️ Input & HID Lab *(Gamepad, ANSI Keyboard, Mouse & Generic HID)*
 
-<!-- SCREENSHOT: gamepad-lab.png -->
-*![Input & HID Lab Screenshot Placeholder](assets/gamepad-lab.png)*
+![Input & HID Diagnostics Lab](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/input-and-hid-lab.png)
 
 Menu location: **`🎮 Gaming`** → **`🕹️ Input & HID Lab`**.
 

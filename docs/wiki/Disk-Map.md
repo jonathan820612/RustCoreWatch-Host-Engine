@@ -1,7 +1,6 @@
 # 🗺️ Disk Map *(Includes Disk Partitioner)*
 
-<!-- SCREENSHOT: disk-map.png -->
-*![Disk Map Screenshot Placeholder](assets/disk-map.png)*
+![Disk Map & Storage Inspector](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/disk-map.png)
 
 Menu location: **`🧰 System`** → **`🗺️ Disk Map (Visual Treemap)`** (also accessible via **`🗺️ Map`** on Dashboard Storage cards).
 
