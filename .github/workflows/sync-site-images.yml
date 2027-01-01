@@ -1,0 +1,33 @@
+name: Sync Website Showcase Images
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'images/**'
+  workflow_dispatch:
+
+jobs:
+  trigger-site-rebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Cloudflare deploy hook secret
+        id: cf_hook_check
+        env:
+          CLOUDFLARE_DEPLOY_HOOK: ${{ secrets.CLOUDFLARE_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$CLOUDFLARE_DEPLOY_HOOK" ]; then
+            echo "::notice::CLOUDFLARE_DEPLOY_HOOK secret not configured; skipping rustcorewatch.com rebuild."
+            echo "has_hook=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_hook=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Trigger rustcorewatch.com Rebuild
+        if: steps.cf_hook_check.outputs.has_hook == 'true'
+        env:
+          CLOUDFLARE_DEPLOY_HOOK: ${{ secrets.CLOUDFLARE_DEPLOY_HOOK }}
+        run: |
+          curl --fail --silent --show-error --max-time 30 -X POST "$CLOUDFLARE_DEPLOY_HOOK" > /dev/null
+          echo "Triggered Cloudflare Workers rebuild for rustcorewatch.com."
