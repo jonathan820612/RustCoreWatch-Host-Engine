@@ -33,16 +33,52 @@ pub struct WingetUpgrade {
     pub launch_target: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowsUpdateItem {
+    pub title: String,
+    pub kb: String,
+    pub category: String,
+    pub severity: String,
+    pub size_mb: f64,
+    pub is_downloaded: bool,
+    pub reboot_required: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowsUpdateHistoryItem {
+    pub date: String,
+    pub title: String,
+    pub status: String,
+    pub result_code: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowsUpdateStatus {
+    pub available: bool,
+    pub checked_online: bool,
+    pub reboot_required: bool,
+    pub reboot_reasons: Vec<String>,
+    pub pending: Vec<WindowsUpdateItem>,
+    pub recent_history: Vec<WindowsUpdateHistoryItem>,
+    pub defender_latest: Option<String>,
+    pub error: Option<String>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateScan {
     pub winget_available: bool,
     pub winget_error: Option<String>,
+    pub unknown_version_count: usize,
     pub upgrades: Vec<WingetUpgrade>,
     pub ignored_ids: Vec<String>,
     pub skipped_versions: BTreeMap<String, String>,
     pub powershell: Option<dashboard_runtimes::PowerShellUpdate>,
     pub corewatch: Option<app_settings::ReleaseStatus>,
+    pub windows_update: Option<WindowsUpdateStatus>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,6 +99,8 @@ pub enum UpdateAction {
     UpgradePackage {
         id: String,
         #[serde(default)]
+        source: Option<String>,
+        #[serde(default)]
         name: Option<String>,
         #[serde(default)]
         installed_version: Option<String>,
@@ -75,6 +113,8 @@ pub enum UpdateAction {
     },
     UpgradeInteractive {
         id: String,
+        #[serde(default)]
+        source: Option<String>,
     },
     UpgradeBatch {
         ids: Vec<String>,
@@ -93,7 +133,10 @@ pub enum UpdateAction {
     Launch {
         target: String,
     },
-    OpenWindowsUpdate,
+    CheckWindowsUpdates {
+        #[serde(default)]
+        online: bool,
+    },
 }
 
 fn load_ignored(dir: Option<&Path>) -> HashSet<String> {
@@ -146,6 +189,161 @@ pub fn strip_ansi_and_progress(raw: &str) -> String {
             continue;
         }
         out.push(c);
+    }
+    out
+}
+
+pub fn parse_winget_unknown_count(stdout: &str) -> usize {
+    let cleaned = strip_ansi_and_progress(stdout);
+    for raw in cleaned.lines() {
+        let line = raw.rsplit('\r').next().unwrap_or(raw).trim();
+        if line.contains("package(s) have version numbers that cannot be determined")
+            && let Some(first) = line.split_whitespace().next()
+            && let Ok(n) = first.parse::<usize>()
+        {
+            return n;
+        }
+    }
+    0
+}
+
+pub fn parse_choco_outdated(stdout: &str, ignored: &HashSet<String>) -> Vec<WingetUpgrade> {
+    let cleaned = strip_ansi_and_progress(stdout);
+    let mut raw_rows: Vec<(String, String, String, bool)> = Vec::new();
+    for line in cleaned.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.contains(' ') {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.split('|').collect();
+        if parts.len() < 4 {
+            continue;
+        }
+        let id = parts[0].trim();
+        let current = parts[1].trim();
+        let available = parts[2].trim();
+        let pinned = parts[3].trim().eq_ignore_ascii_case("true");
+        if !valid_winget_id(id) || current.is_empty() || available.is_empty() {
+            continue;
+        }
+        if current == available || installed_apps::is_choco_internal_pkg(id) {
+            continue;
+        }
+        raw_rows.push((id.to_owned(), current.to_owned(), available.to_owned(), pinned));
+    }
+    let present: HashSet<String> = raw_rows.iter().map(|(id, _, _, _)| id.to_ascii_lowercase()).collect();
+    let mut out = Vec::new();
+    for (id, current, available, pinned) in raw_rows {
+        if let Some(parent) = installed_apps::choco_companion_parent(&id)
+            && present.contains(&parent.to_ascii_lowercase())
+        {
+            continue;
+        }
+        let is_ignored = pinned || ignored.contains(&id);
+        out.push(WingetUpgrade {
+            name: id.clone(),
+            id,
+            version: current,
+            available,
+            source: "choco".to_owned(),
+            ignored: is_ignored,
+            skipped: false,
+            likely_false_positive: false,
+            false_positive_reason: None,
+            release_date: None,
+            installer_type: Some("choco".to_owned()),
+            launch_target: None,
+        });
+    }
+    out
+}
+
+fn detect_dash_column_offsets(sep: &str) -> Option<Vec<usize>> {
+    let chars: Vec<char> = sep.chars().collect();
+    let mut starts = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        while i < chars.len() && chars[i] == ' ' {
+            i += 1;
+        }
+        if i >= chars.len() {
+            break;
+        }
+        starts.push(i);
+        while i < chars.len() && chars[i] == '-' {
+            i += 1;
+        }
+    }
+    (starts.len() >= 3).then_some(starts)
+}
+
+pub fn parse_scoop_status(stdout: &str, ignored: &HashSet<String>) -> Vec<WingetUpgrade> {
+    let cleaned = strip_ansi_and_progress(stdout);
+    let lines: Vec<&str> = cleaned
+        .lines()
+        .map(|l| l.rsplit('\r').next().unwrap_or(l))
+        .collect();
+    let Some(sep_idx) = lines.iter().position(|l| {
+        let t = l.trim();
+        t.len() >= 4 && t.chars().all(|c| c == '-' || c == ' ')
+    }) else {
+        return Vec::new();
+    };
+    let offsets = lines.get(sep_idx).and_then(|s| detect_dash_column_offsets(s));
+    let mut out = Vec::new();
+    for line in lines.iter().skip(sep_idx + 1) {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("WARN")
+            || trimmed.starts_with("INFO")
+            || trimmed.to_ascii_lowercase().contains("everything is ok")
+            || trimmed.to_ascii_lowercase().contains("scoop is up to date")
+        {
+            continue;
+        }
+        let cols: Vec<String> = if let Some(ref starts) = offsets {
+            let chars: Vec<char> = line.chars().collect();
+            starts
+                .iter()
+                .enumerate()
+                .map(|(idx, &begin)| {
+                    let end = starts.get(idx + 1).copied().unwrap_or(chars.len()).min(chars.len());
+                    if begin < end {
+                        chars[begin..end].iter().collect::<String>().trim().to_owned()
+                    } else {
+                        String::new()
+                    }
+                })
+                .collect()
+        } else {
+            split_columns(line, None)
+        };
+        if cols.len() >= 3 {
+            let id = cols[0].trim();
+            let current = cols[1].trim();
+            let available = cols[2].trim();
+            if !valid_winget_id(id)
+                || current.is_empty()
+                || available.is_empty()
+                || current == available
+            {
+                continue;
+            }
+            out.push(WingetUpgrade {
+                name: id.to_owned(),
+                ignored: ignored.contains(id),
+                id: id.to_owned(),
+                version: current.to_owned(),
+                available: available.to_owned(),
+                source: "scoop".to_owned(),
+                skipped: false,
+                likely_false_positive: false,
+                false_positive_reason: None,
+                release_date: None,
+                installer_type: Some("scoop".to_owned()),
+                launch_target: None,
+            });
+        }
     }
     out
 }
@@ -586,20 +784,21 @@ fn read_stream_chunks<R: Read>(mut reader: R, on_line: &(dyn Fn(&str) + Sync)) -
     String::from_utf8_lossy(&raw).into_owned()
 }
 
-fn run_winget_streaming(
+fn run_command_streaming(
+    program: &Path,
     args: &[&str],
     timeout: Duration,
     heartbeat_label: &str,
     on_line: &(dyn Fn(&str) + Sync),
 ) -> Result<TimedOutput, String> {
-    let mut cmd = Command::new("winget.exe");
+    let mut cmd = Command::new(program);
     cmd.args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Failed launching WinGet CLI: {e}"))?;
+        .map_err(|e| format!("Failed launching {}: {e}", program.display()))?;
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let state = Mutex::new(StreamState {
@@ -700,15 +899,34 @@ fn run_winget_streaming(
     })
 }
 
+fn run_winget_streaming(
+    args: &[&str],
+    timeout: Duration,
+    heartbeat_label: &str,
+    on_line: &(dyn Fn(&str) + Sync),
+) -> Result<TimedOutput, String> {
+    let wg = app_installer::winget_executable();
+    run_command_streaming(&wg, args, timeout, heartbeat_label, on_line)
+}
+
 fn run_winget_with_timeout(args: &[&str], timeout: Duration) -> Result<TimedOutput, String> {
-    let mut cmd = Command::new("winget.exe");
+    let wg = app_installer::winget_executable();
+    run_command_with_timeout(&wg, args, timeout)
+}
+
+fn run_command_with_timeout(
+    program: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<TimedOutput, String> {
+    let mut cmd = Command::new(program);
     cmd.args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Failed launching WinGet CLI: {e}"))?;
+        .map_err(|e| format!("Failed launching {}: {e}", program.display()))?;
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let h_out = thread::spawn(move || {
@@ -762,75 +980,354 @@ fn run_winget_with_timeout(args: &[&str], timeout: Duration) -> Result<TimedOutp
     })
 }
 
+fn normalize_upgrade_key(raw: &str) -> String {
+    raw.trim()
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect()
+}
+
+fn wu_result_status(code: i32) -> &'static str {
+    match code {
+        1 => "In Progress",
+        2 => "Succeeded",
+        3 => "Succeeded (Errors)",
+        4 => "Failed",
+        5 => "Aborted",
+        _ => "Unknown",
+    }
+}
+
+pub fn parse_windows_update_json(
+    raw: &str,
+    online: bool,
+    reboot_reasons: Vec<String>,
+) -> Result<WindowsUpdateStatus, String> {
+    #[derive(Deserialize)]
+    struct RawPending {
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        kb: String,
+        #[serde(default)]
+        category: String,
+        #[serde(default)]
+        severity: String,
+        #[serde(default)]
+        size_mb: f64,
+        #[serde(default)]
+        is_downloaded: bool,
+        #[serde(default)]
+        reboot_required: bool,
+    }
+    #[derive(Deserialize)]
+    struct RawHistory {
+        #[serde(default)]
+        date: String,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        code: i32,
+    }
+    #[derive(Deserialize)]
+    struct RawPayload {
+        #[serde(default)]
+        pending: Vec<RawPending>,
+        #[serde(default)]
+        history: Vec<RawHistory>,
+    }
+    let parsed: RawPayload = serde_json::from_str(raw.trim())
+        .map_err(|e| format!("Could not parse Windows Update response: {e}"))?;
+
+    let pending: Vec<WindowsUpdateItem> = parsed
+        .pending
+        .into_iter()
+        .map(|p| WindowsUpdateItem {
+            title: p.title,
+            kb: p.kb,
+            category: p.category,
+            severity: p.severity,
+            size_mb: p.size_mb,
+            is_downloaded: p.is_downloaded,
+            reboot_required: p.reboot_required,
+        })
+        .collect();
+
+    let mut defender_latest: Option<String> = None;
+    let mut recent_history: Vec<WindowsUpdateHistoryItem> = Vec::new();
+    for h in parsed.history {
+        let lower = h.title.to_ascii_lowercase();
+        let is_defender = lower.contains("kb2267602")
+            || lower.contains("security intelligence update for microsoft defender");
+        if is_defender {
+            if defender_latest.is_none() {
+                let short = h
+                    .title
+                    .split(" - ")
+                    .nth(1)
+                    .unwrap_or(&h.title)
+                    .replace("Current Channel (Broad)", "")
+                    .trim()
+                    .trim_end_matches('-')
+                    .trim()
+                    .to_owned();
+                defender_latest = Some(format!("{} ({})", short, h.date));
+            }
+            continue;
+        }
+        if recent_history.len() < 8 {
+            recent_history.push(WindowsUpdateHistoryItem {
+                date: h.date,
+                title: h.title,
+                status: wu_result_status(h.code).to_owned(),
+                result_code: h.code,
+            });
+        }
+    }
+
+    let reboot_required =
+        !reboot_reasons.is_empty() || pending.iter().any(|p| p.reboot_required);
+
+    Ok(WindowsUpdateStatus {
+        available: true,
+        checked_online: online,
+        reboot_required,
+        reboot_reasons,
+        pending,
+        recent_history,
+        defender_latest,
+        error: None,
+    })
+}
+
+pub fn scan_windows_updates(online: bool) -> WindowsUpdateStatus {
+    let reboot_reasons = crate::details::current_pending_reboot_reasons();
+    let online_flag = if online { "$true" } else { "$false" };
+    let script = format!(
+        "$ErrorActionPreference = 'Stop'; \
+         $s = New-Object -ComObject Microsoft.Update.Session; \
+         $q = $s.CreateUpdateSearcher(); \
+         $q.Online = {online_flag}; \
+         $r = $q.Search('IsInstalled=0 and IsHidden=0'); \
+         $pending = @(); \
+         foreach ($u in $r.Updates) {{ \
+           $kbs = (@($u.KBArticleIDs | ForEach-Object {{ \"KB$_\" }}) -join ', '); \
+           $cats = (@($u.Categories | ForEach-Object {{ $_.Name }}) -join ', '); \
+           $pending += [pscustomobject]@{{ \
+             title = [string]$u.Title; \
+             kb = [string]$kbs; \
+             category = [string]$cats; \
+             severity = [string]($u.MsrcSeverity | ForEach-Object {{ $_ }}); \
+             size_mb = [math]::Round(($u.MaxDownloadSize / 1MB), 1); \
+             is_downloaded = [bool]$u.IsDownloaded; \
+             reboot_required = [bool]$u.RebootRequired \
+           }} \
+         }}; \
+         $hist = @(); \
+         $tot = [math]::Min($q.GetTotalHistoryCount(), 25); \
+         if ($tot -gt 0) {{ \
+           foreach ($e in $q.QueryHistory(0, $tot)) {{ \
+             $hist += [pscustomobject]@{{ \
+               date = $e.Date.ToUniversalTime().ToString('yyyy-MM-dd'); \
+               code = [int]$e.ResultCode; \
+               title = [string]$e.Title \
+             }} \
+           }} \
+         }}; \
+         [pscustomobject]@{{ pending = @($pending); history = @($hist) }} | ConvertTo-Json -Depth 4 -Compress"
+    );
+    let ps = installed_apps::win_powershell_exe();
+    let timeout = Duration::from_secs(if online { 45 } else { 15 });
+    let make_err = |msg: String| WindowsUpdateStatus {
+        available: false,
+        checked_online: online,
+        reboot_required: !reboot_reasons.is_empty(),
+        reboot_reasons: reboot_reasons.clone(),
+        pending: Vec::new(),
+        recent_history: Vec::new(),
+        defender_latest: None,
+        error: Some(msg),
+    };
+    match run_command_with_timeout(
+        &ps,
+        &["-NoProfile", "-NonInteractive", "-Command", &script],
+        timeout,
+    ) {
+        Ok(out) if out.timed_out => make_err(format!(
+            "Windows Update check timed out after {}s.",
+            timeout.as_secs()
+        )),
+        Ok(out) if !out.status_ok() => {
+            let detail = if out.stderr.trim().is_empty() {
+                out.stdout.trim().to_owned()
+            } else {
+                out.stderr.trim().to_owned()
+            };
+            make_err(if detail.is_empty() {
+                "Windows Update Agent query failed.".into()
+            } else {
+                detail
+            })
+        }
+        Ok(out) => match parse_windows_update_json(&out.stdout, online, reboot_reasons.clone()) {
+            Ok(status) => status,
+            Err(e) => make_err(e),
+        },
+        Err(e) => make_err(e),
+    }
+}
+
+impl TimedOutput {
+    fn status_ok(&self) -> bool {
+        self.success
+    }
+}
+
 pub fn scan(dir: Option<&Path>) -> UpdateScan {
     let ignored = load_ignored(dir);
     let skipped_versions = load_skipped_versions(dir);
-    // Run WinGet upgrade scan, installed-app inventory, PowerShell 7 check, and CoreWatch release check in parallel!
-    let ((winget_available, winget_error, mut upgrades), installed, powershell, corewatch) =
-        thread::scope(|s| {
-            let h_wg = s.spawn(|| {
-                // Query --source winget explicitly to avoid activating the msstore COM/WinRT broker
-                // (which triggers DistributedCOM 10016 warnings and store errors, especially when elevated).
-                match run_winget_with_timeout(
-                    &[
-                        "upgrade",
-                        "--source",
-                        "winget",
-                        "--accept-source-agreements",
-                        "--disable-interactivity",
-                    ],
-                    Duration::from_secs(45),
-                ) {
-                    Ok(out) if out.timed_out => (
-                        true,
-                        Some("WinGet upgrade scan timed out after 45s. Retry Scan Updates.".into()),
-                        Vec::new(),
-                    ),
-                    Ok(out) => {
-                        let list = parse_winget_table(&out.stdout, &ignored);
-                        let err = if list.is_empty() && !out.success {
-                            let stderr = out.stderr.trim().to_owned();
-                            let fallback = if stderr.is_empty() {
-                                out.stdout.trim().to_owned()
-                            } else {
-                                stderr
-                            };
-                            (!fallback.is_empty()).then_some(fallback)
+    // Run WinGet, Chocolatey, Scoop, Windows Update (offline cache), installed apps, PowerShell 7 & CoreWatch checks in parallel!
+    let (
+        (winget_available, winget_error, unknown_version_count, mut upgrades),
+        choco_upgrades,
+        scoop_upgrades,
+        installed,
+        powershell,
+        corewatch,
+        windows_update,
+    ) = thread::scope(|s| {
+        let h_wg = s.spawn(|| {
+            // Query --source winget explicitly to avoid activating the msstore COM/WinRT broker
+            // (which triggers DistributedCOM 10016 warnings and store errors, especially when elevated).
+            match run_winget_with_timeout(
+                &[
+                    "upgrade",
+                    "--source",
+                    "winget",
+                    "--accept-source-agreements",
+                    "--disable-interactivity",
+                ],
+                Duration::from_secs(45),
+            ) {
+                Ok(out) if out.timed_out => (
+                    true,
+                    Some("WinGet upgrade scan timed out after 45s. Retry Scan Updates.".into()),
+                    0usize,
+                    Vec::new(),
+                ),
+                Ok(out) => {
+                    let list = parse_winget_table(&out.stdout, &ignored);
+                    let unknown = parse_winget_unknown_count(&out.stdout);
+                    let err = if list.is_empty() && !out.success {
+                        let stderr = out.stderr.trim().to_owned();
+                        let fallback = if stderr.is_empty() {
+                            out.stdout.trim().to_owned()
                         } else {
-                            None
+                            stderr
                         };
-                        (true, err, list)
-                    }
-                    Err(e) => (false, Some(e), Vec::new()),
+                        (!fallback.is_empty()).then_some(fallback)
+                    } else {
+                        None
+                    };
+                    (true, err, unknown, list)
                 }
-            });
-            let h_apps = s.spawn(installed_apps::list);
-            let h_ps = s.spawn(|| dashboard_runtimes::powershell_update().ok());
-            let h_cw = s.spawn(|| app_settings::release_status().ok());
-            (
-                h_wg.join()
-                    .unwrap_or((false, Some("WinGet worker failed".into()), Vec::new())),
-                h_apps.join().unwrap_or_default(),
-                h_ps.join().ok().flatten(),
-                h_cw.join().ok().flatten(),
-            )
+                Err(e) => (false, Some(e), 0usize, Vec::new()),
+            }
         });
+        let h_choco = s.spawn(|| {
+            let exe = app_installer::choco_executable();
+            if !exe.is_file() {
+                return Vec::new();
+            }
+            match run_command_with_timeout(&exe, &["outdated", "-r"], Duration::from_secs(25)) {
+                Ok(out) if !out.timed_out => parse_choco_outdated(&out.stdout, &ignored),
+                _ => Vec::new(),
+            }
+        });
+        let h_scoop = s.spawn(|| {
+            let has_scoop = installed_apps::find_scoop_ps1().is_some()
+                || std::env::var("USERPROFILE")
+                    .ok()
+                    .map(|p| PathBuf::from(p).join(r"scoop\shims\scoop.cmd"))
+                    .is_some_and(|p| p.is_file());
+            if !has_scoop {
+                return Vec::new();
+            }
+            match installed_apps::run_scoop_via_win_powershell(&["status"]) {
+                Ok(out) => {
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    parse_scoop_status(&stdout, &ignored)
+                }
+                Err(_) => Vec::new(),
+            }
+        });
+        let h_apps = s.spawn(installed_apps::list);
+        let h_ps = s.spawn(|| dashboard_runtimes::powershell_update().ok());
+        let h_cw = s.spawn(|| app_settings::release_status().ok());
+        let h_wu = s.spawn(|| Some(scan_windows_updates(false)));
+        (
+            h_wg.join()
+                .unwrap_or((false, Some("WinGet worker failed".into()), 0, Vec::new())),
+            h_choco.join().unwrap_or_default(),
+            h_scoop.join().unwrap_or_default(),
+            h_apps.join().unwrap_or_default(),
+            h_ps.join().ok().flatten(),
+            h_cw.join().ok().flatten(),
+            h_wu.join().ok().flatten(),
+        )
+    });
 
-    let meta_count = upgrades.len().min(16);
-    let metas: Vec<WingetShowMeta> = if meta_count > 0 {
-        thread::scope(|s| {
-            let handles: Vec<_> = upgrades[..meta_count]
+    // Merge Chocolatey & Scoop upgrades without duplicating apps already reported by WinGet.
+    let mut seen_keys: HashSet<String> = upgrades
+        .iter()
+        .flat_map(|u| {
+            [
+                normalize_upgrade_key(&u.id),
+                normalize_upgrade_key(&u.name),
+                normalize_upgrade_key(u.id.rsplit('.').next().unwrap_or(&u.id)),
+            ]
+        })
+        .filter(|k| k.len() >= 3)
+        .collect();
+    for extra in choco_upgrades.into_iter().chain(scoop_upgrades) {
+        let key = normalize_upgrade_key(&extra.id);
+        let matches_existing = key.len() >= 3 && seen_keys.contains(&key);
+        if !matches_existing {
+            if key.len() >= 3 {
+                seen_keys.insert(key);
+            }
+            upgrades.push(extra);
+        }
+    }
+
+    let winget_ids_for_meta: Vec<(usize, String)> = upgrades
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| u.source == "winget")
+        .take(16)
+        .map(|(idx, u)| (idx, u.id.clone()))
+        .collect();
+    let mut metas_by_idx: BTreeMap<usize, WingetShowMeta> = BTreeMap::new();
+    if !winget_ids_for_meta.is_empty() {
+        let fetched: Vec<(usize, WingetShowMeta)> = thread::scope(|s| {
+            let handles: Vec<_> = winget_ids_for_meta
                 .iter()
-                .map(|u| s.spawn(|| fetch_winget_show_meta(&u.id)))
+                .map(|(idx, id)| {
+                    let idx = *idx;
+                    let id = id.clone();
+                    s.spawn(move || (idx, fetch_winget_show_meta(&id)))
+                })
                 .collect();
             handles
                 .into_iter()
-                .map(|h| h.join().unwrap_or_default())
+                .filter_map(|h| h.join().ok())
                 .collect()
-        })
-    } else {
-        Vec::new()
-    };
+        });
+        for (idx, m) in fetched {
+            metas_by_idx.insert(idx, m);
+        }
+    }
 
     for (idx, up) in upgrades.iter_mut().enumerate() {
         up.skipped = skipped_versions
@@ -842,22 +1339,24 @@ pub fn scan(dir: Option<&Path>) -> UpdateScan {
             app_installer::resolve_launch_target(Some(&up.id), &up.name, install_loc)
                 .or_else(|| matched.and_then(|m| m.launch_target.clone()));
 
-        let meta = metas.get(idx).cloned().unwrap_or_default();
-        let exe_days = up.launch_target.as_deref().and_then(exe_modified_days);
-        let fp_reason = evaluate_false_positive(&FalsePositiveContext {
-            installed_version: &up.version,
-            available_version: &up.available,
-            installed_exe_days: exe_days,
-            release_date: meta.release_date.as_deref(),
-            installer_type: meta.installer_type.as_deref(),
-            app_scope: matched.map(|m| m.scope.as_str()),
-            install_location: matched.map(|m| m.install_location.as_str()),
-            uninstall_string: matched.map(|m| m.uninstall_string.as_str()),
-        });
-        up.release_date = meta.release_date;
-        up.installer_type = meta.installer_type;
-        up.likely_false_positive = fp_reason.is_some();
-        up.false_positive_reason = fp_reason;
+        if up.source == "winget" {
+            let meta = metas_by_idx.remove(&idx).unwrap_or_default();
+            let exe_days = up.launch_target.as_deref().and_then(exe_modified_days);
+            let fp_reason = evaluate_false_positive(&FalsePositiveContext {
+                installed_version: &up.version,
+                available_version: &up.available,
+                installed_exe_days: exe_days,
+                release_date: meta.release_date.as_deref(),
+                installer_type: meta.installer_type.as_deref(),
+                app_scope: matched.map(|m| m.scope.as_str()),
+                install_location: matched.map(|m| m.install_location.as_str()),
+                uninstall_string: matched.map(|m| m.uninstall_string.as_str()),
+            });
+            up.release_date = meta.release_date;
+            up.installer_type = meta.installer_type;
+            up.likely_false_positive = fp_reason.is_some();
+            up.false_positive_reason = fp_reason;
+        }
     }
 
     let mut ignored_ids: Vec<String> = ignored.into_iter().collect();
@@ -866,11 +1365,13 @@ pub fn scan(dir: Option<&Path>) -> UpdateScan {
     UpdateScan {
         winget_available,
         winget_error,
+        unknown_version_count,
         upgrades,
         ignored_ids,
         skipped_versions,
         powershell,
         corewatch,
+        windows_update,
     }
 }
 
@@ -1103,6 +1604,7 @@ pub fn classify_post_upgrade_outcome(
 #[allow(clippy::too_many_arguments)]
 fn upgrade_one_streaming(
     clean: &str,
+    source: &str,
     name_hint: Option<&str>,
     prev_ver: Option<&str>,
     target_ver: Option<&str>,
@@ -1111,8 +1613,13 @@ fn upgrade_one_streaming(
     emit: &(dyn Fn(UpdateProgressEvent) + Sync),
 ) -> Result<String, String> {
     if !valid_winget_id(clean) {
-        return Err(format!("Invalid WinGet package identifier: {clean}"));
+        return Err(format!("Invalid package identifier: {clean}"));
     }
+    let src = match source.trim().to_ascii_lowercase().as_str() {
+        "choco" | "chocolatey" => "choco",
+        "scoop" => "scoop",
+        _ => "winget",
+    };
     let started = Instant::now();
     let display = name_hint
         .map(str::trim)
@@ -1133,12 +1640,149 @@ fn upgrade_one_streaming(
         index: batch_index,
         total: batch_total,
         outcome: None,
-        message: format!("{prefix}Upgrading {display} ({clean}){ver_span}…"),
+        message: format!("{prefix}Upgrading {display} ({clean} via {src}){ver_span}…"),
     });
 
-    let baseline_ver = prev_ver
-        .map(str::to_owned)
-        .or_else(|| read_installed_version_for_package(clean, name_hint));
+    let baseline_ver = prev_ver.map(str::to_owned).or_else(|| {
+        if src == "winget" {
+            read_installed_version_for_package(clean, name_hint)
+        } else {
+            let apps = installed_apps::list();
+            find_installed_match(&apps, name_hint.unwrap_or(clean), clean)
+                .map(|m| m.version.clone())
+                .filter(|v| !v.is_empty())
+        }
+    });
+
+    let emit_line = |line: &str| {
+        emit(UpdateProgressEvent {
+            kind: "log",
+            id: Some(clean.to_owned()),
+            name: Some(display.to_owned()),
+            index: batch_index,
+            total: batch_total,
+            outcome: None,
+            message: line.to_owned(),
+        });
+    };
+
+    if src == "choco" {
+        let choco = app_installer::choco_executable();
+        let out = run_command_streaming(
+            &choco,
+            &["upgrade", clean, "-y", "--no-progress"],
+            Duration::from_secs(600),
+            display,
+            &emit_line,
+        )?;
+        let elapsed_s = started.elapsed().as_secs();
+        if out.timed_out {
+            let msg = format!("Chocolatey upgrade for {clean} timed out after 600s.");
+            emit(UpdateProgressEvent {
+                kind: "package_done",
+                id: Some(clean.to_owned()),
+                name: Some(display.to_owned()),
+                index: batch_index,
+                total: batch_total,
+                outcome: Some("Failed".into()),
+                message: format!("{prefix}Failed {display} ({elapsed_s}s): {msg}"),
+            });
+            return Err(msg);
+        }
+        if !matches!(out.code, Some(0) | Some(3010)) {
+            let detail = clean_winget_tail(if out.stdout.trim().is_empty() {
+                &out.stderr
+            } else {
+                &out.stdout
+            });
+            let err = format!("Chocolatey upgrade for {clean} failed ({:?}): {detail}", out.code);
+            emit(UpdateProgressEvent {
+                kind: "package_done",
+                id: Some(clean.to_owned()),
+                name: Some(display.to_owned()),
+                index: batch_index,
+                total: batch_total,
+                outcome: Some("Failed".into()),
+                message: format!("{prefix}Failed {display} ({elapsed_s}s): {err}"),
+            });
+            return Err(err);
+        }
+        let after_ver = installed_apps::list()
+            .into_iter()
+            .find(|a| {
+                a.choco_package
+                    .as_deref()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(clean))
+                    || a.name.eq_ignore_ascii_case(clean)
+            })
+            .map(|a| a.version)
+            .filter(|v| !v.is_empty());
+        let (outcome, verified_msg) = classify_post_upgrade_outcome(
+            clean,
+            baseline_ver.as_deref(),
+            after_ver.as_deref(),
+            target_ver,
+            out.code == Some(3010),
+        );
+        emit(UpdateProgressEvent {
+            kind: "package_done",
+            id: Some(clean.to_owned()),
+            name: Some(display.to_owned()),
+            index: batch_index,
+            total: batch_total,
+            outcome: Some(outcome.to_owned()),
+            message: format!("{prefix}{verified_msg} ({elapsed_s}s)"),
+        });
+        return Ok(verified_msg);
+    }
+
+    if src == "scoop" {
+        let out = installed_apps::run_scoop_via_win_powershell(&["update", clean])
+            .map_err(|e| format!("Failed running Scoop update: {e}"))?;
+        let stdout_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout));
+        let stderr_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&out.stderr));
+        let combined = format!("{stdout_clean}\n{stderr_clean}");
+        for line in combined.lines().filter_map(clean_winget_stream_line) {
+            emit_line(&line);
+        }
+        let elapsed_s = started.elapsed().as_secs();
+        if !out.status.success() || app_installer::scoop_output_failed(&combined) {
+            let detail = clean_winget_tail(&combined);
+            let err = format!("Scoop update for {clean} failed: {detail}");
+            emit(UpdateProgressEvent {
+                kind: "package_done",
+                id: Some(clean.to_owned()),
+                name: Some(display.to_owned()),
+                index: batch_index,
+                total: batch_total,
+                outcome: Some("Failed".into()),
+                message: format!("{prefix}Failed {display} ({elapsed_s}s): {err}"),
+            });
+            return Err(err);
+        }
+        let after_ver = installed_apps::list()
+            .into_iter()
+            .find(|a| a.source == "Scoop" && a.name.eq_ignore_ascii_case(clean))
+            .map(|a| a.version)
+            .filter(|v| !v.is_empty());
+        let (outcome, verified_msg) = classify_post_upgrade_outcome(
+            clean,
+            baseline_ver.as_deref(),
+            after_ver.as_deref(),
+            target_ver,
+            false,
+        );
+        emit(UpdateProgressEvent {
+            kind: "package_done",
+            id: Some(clean.to_owned()),
+            name: Some(display.to_owned()),
+            index: batch_index,
+            total: batch_total,
+            outcome: Some(outcome.to_owned()),
+            message: format!("{prefix}{verified_msg} ({elapsed_s}s)"),
+        });
+        return Ok(verified_msg);
+    }
 
     let args = [
         "upgrade",
@@ -1152,17 +1796,6 @@ fn upgrade_one_streaming(
         "--accept-source-agreements",
         "--disable-interactivity",
     ];
-    let emit_line = |line: &str| {
-        emit(UpdateProgressEvent {
-            kind: "log",
-            id: Some(clean.to_owned()),
-            name: Some(display.to_owned()),
-            index: batch_index,
-            total: batch_total,
-            outcome: None,
-            message: line.to_owned(),
-        });
-    };
 
     let mut out = run_winget_streaming(&args, Duration::from_secs(600), display, &emit_line)?;
     if out.code == Some(1618) {
@@ -1238,26 +1871,51 @@ fn find_windows_terminal() -> Option<PathBuf> {
         .filter(|p| p.is_file())
 }
 
-fn upgrade_interactive(clean: &str) -> Result<String, String> {
+fn upgrade_interactive(clean: &str, source: &str) -> Result<String, String> {
     if !valid_winget_id(clean) {
-        return Err(format!("Invalid WinGet package identifier: {clean}"));
+        return Err(format!("Invalid package identifier: {clean}"));
     }
-    let winget_cmd = format!(
-        "winget upgrade --id {clean} --exact --source winget --interactive --accept-package-agreements --accept-source-agreements"
-    );
+    let src = match source.trim().to_ascii_lowercase().as_str() {
+        "choco" | "chocolatey" => "choco",
+        "scoop" => "scoop",
+        _ => "winget",
+    };
+    if src == "scoop" {
+        let script = if let Some(ps1) = installed_apps::find_scoop_ps1() {
+            format!(
+                "& '{}' update '{}'",
+                ps1.display().to_string().replace('\'', "''"),
+                clean.replace('\'', "''")
+            )
+        } else {
+            format!("scoop update '{clean}'")
+        };
+        Command::new(installed_apps::win_powershell_exe())
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-Command", &script])
+            .spawn()
+            .map_err(|e| format!("Failed launching interactive Scoop terminal: {e}"))?;
+        return Ok(format!("Opened interactive Scoop upgrade terminal for {clean}."));
+    }
+    let cli_cmd = if src == "choco" {
+        format!("choco upgrade {clean} -y")
+    } else {
+        format!(
+            "winget upgrade --id {clean} --exact --source winget --interactive --accept-package-agreements --accept-source-agreements"
+        )
+    };
     if let Some(wt) = find_windows_terminal() {
         Command::new(wt)
-            .args(["cmd", "/K", &winget_cmd])
+            .args(["cmd", "/K", &cli_cmd])
             .spawn()
             .map_err(|e| format!("Failed launching Windows Terminal: {e}"))?;
     } else {
         Command::new("cmd.exe")
-            .args(["/C", "start", "", "cmd.exe", "/K", &winget_cmd])
+            .args(["/C", "start", "", "cmd.exe", "/K", &cli_cmd])
             .spawn()
             .map_err(|e| format!("Failed launching interactive terminal: {e}"))?;
     }
     Ok(format!(
-        "Opened interactive WinGet terminal upgrade for {clean}."
+        "Opened interactive {src} terminal upgrade for {clean}."
     ))
 }
 
@@ -1269,6 +1927,7 @@ pub fn execute_with_progress(
     match action {
         UpdateAction::UpgradePackage {
             id,
+            source,
             name,
             installed_version,
             target_version,
@@ -1276,6 +1935,7 @@ pub fn execute_with_progress(
             batch_total,
         } => upgrade_one_streaming(
             id.trim(),
+            source.as_deref().unwrap_or("winget"),
             name.as_deref(),
             installed_version.as_deref(),
             target_version.as_deref(),
@@ -1283,7 +1943,9 @@ pub fn execute_with_progress(
             batch_total,
             emit,
         ),
-        UpdateAction::UpgradeInteractive { id } => upgrade_interactive(id.trim()),
+        UpdateAction::UpgradeInteractive { id, source } => {
+            upgrade_interactive(id.trim(), source.as_deref().unwrap_or("winget"))
+        }
         UpdateAction::UpgradeBatch { ids } => {
             if ids.is_empty() {
                 return Err("Select at least one package to upgrade.".into());
@@ -1295,6 +1957,7 @@ pub fn execute_with_progress(
                 let clean = id.trim();
                 match upgrade_one_streaming(
                     clean,
+                    "winget",
                     None,
                     None,
                     None,
@@ -1355,9 +2018,22 @@ pub fn execute_with_progress(
             Ok(format!("Cleared skipped version for '{id}'."))
         }
         UpdateAction::Launch { target } => app_installer::launch_app(&target),
-        UpdateAction::OpenWindowsUpdate => {
-            crate::dashboard_actions::shell_open("ms-settings:windowsupdate", None, false)?;
-            Ok("Opened Windows Update Settings.".into())
+        UpdateAction::CheckWindowsUpdates { online } => {
+            emit(UpdateProgressEvent {
+                kind: "log",
+                id: Some("windows-update".into()),
+                name: Some("Windows Update".into()),
+                index: None,
+                total: None,
+                outcome: None,
+                message: if online {
+                    "Checking Windows Update online (read-only)…".into()
+                } else {
+                    "Reading cached Windows Update status…".into()
+                },
+            });
+            let status = scan_windows_updates(online);
+            serde_json::to_string(&status).map_err(|e| e.to_string())
         }
     }
 }
@@ -1545,5 +2221,115 @@ Publisher: Epic Games, Inc.
             "Git.Git",
         );
         assert_eq!(parsed.as_deref(), Some("2.47.1"));
+    }
+
+    #[test]
+    fn parses_winget_unknown_count_choco_outdated_and_scoop_status() {
+        let wg_out = "\
+Name                Id                          Version Available
+-----------------------------------------------------------------
+Epic Games Launcher EpicGames.EpicGamesLauncher 0.139.0 1.3.210.0
+1 upgrades available.
+2 package(s) have version numbers that cannot be determined. Use --include-unknown to see all results.
+";
+        assert_eq!(parse_winget_unknown_count(wg_out), 2);
+        assert_eq!(parse_winget_unknown_count("No installed package found."), 0);
+
+        let ignored = HashSet::new();
+        let choco_out = "\
+Chocolatey v2.8.0
+Outdated Packages
+ Output is Id | Version | Available Version | Pinned
+
+rustdesk|1.4.0|1.5.5|false
+rustdesk.install|1.4.0|1.5.5|false
+steam|3.10.0|3.10.1|true
+chocolatey|2.7.0|2.8.0|false
+";
+        let choco_rows = parse_choco_outdated(choco_out, &ignored);
+        assert_eq!(choco_rows.len(), 2);
+        assert_eq!(choco_rows[0].id, "rustdesk");
+        assert_eq!(choco_rows[0].source, "choco");
+        assert!(!choco_rows[0].ignored);
+        assert_eq!(choco_rows[1].id, "steam");
+        assert!(choco_rows[1].ignored);
+
+        let scoop_out = "\
+WARN  Scoop out of date. Run 'scoop update' to get the latest changes.
+Name    Installed Version  Latest Version  Missing Dependencies  Info
+----    -----------------  --------------  --------------------  ----
+ripgrep 14.0.0             14.1.1
+git     2.45.0             2.45.0
+";
+        let scoop_rows = parse_scoop_status(scoop_out, &ignored);
+        assert_eq!(scoop_rows.len(), 1);
+        assert_eq!(scoop_rows[0].id, "ripgrep");
+        assert_eq!(scoop_rows[0].source, "scoop");
+        assert_eq!(scoop_rows[0].available, "14.1.1");
+
+        assert!(parse_scoop_status("WARN  Scoop out of date.", &ignored).is_empty());
+    }
+
+    #[test]
+    fn parses_windows_update_json_and_deduplicates_defender_history() {
+        let sample = r#"{
+            "pending": [
+                {
+                    "title": "Intel Driver Update (24.20.0.4)",
+                    "kb": "",
+                    "category": "Drivers",
+                    "severity": "",
+                    "size_mb": 23.1,
+                    "is_downloaded": false,
+                    "reboot_required": false
+                },
+                {
+                    "title": "2026-12 Cumulative Update for Windows 11 (KB5049999)",
+                    "kb": "KB5049999",
+                    "category": "Security Updates",
+                    "severity": "Important",
+                    "size_mb": 512.4,
+                    "is_downloaded": true,
+                    "reboot_required": true
+                }
+            ],
+            "history": [
+                {
+                    "date": "2027-01-01",
+                    "code": 2,
+                    "title": "Security Intelligence Update for Microsoft Defender Antivirus - KB2267602 (Version 1.469.58.0) - Current Channel (Broad)"
+                },
+                {
+                    "date": "2026-12-31",
+                    "code": 2,
+                    "title": "Security Intelligence Update for Microsoft Defender Antivirus - KB2267602 (Version 1.469.53.0) - Current Channel (Broad)"
+                },
+                {
+                    "date": "2026-12-30",
+                    "code": 2,
+                    "title": "Razer Inc - MEDIA - 6.2.9200.16547"
+                },
+                {
+                    "date": "2026-12-28",
+                    "code": 4,
+                    "title": "2026-12 .NET Framework Preview"
+                }
+            ]
+        }"#;
+        let parsed = parse_windows_update_json(sample, true, Vec::new()).unwrap();
+        assert!(parsed.available);
+        assert!(parsed.checked_online);
+        assert!(parsed.reboot_required);
+        assert_eq!(parsed.pending.len(), 2);
+        assert_eq!(parsed.pending[1].kb, "KB5049999");
+        assert!(
+            parsed
+                .defender_latest
+                .as_deref()
+                .is_some_and(|s| s.contains("KB2267602") && s.contains("2027-01-01"))
+        );
+        assert_eq!(parsed.recent_history.len(), 2);
+        assert_eq!(parsed.recent_history[0].status, "Succeeded");
+        assert_eq!(parsed.recent_history[1].status, "Failed");
     }
 }

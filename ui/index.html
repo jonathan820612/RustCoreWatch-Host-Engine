@@ -2037,7 +2037,6 @@
             <div class="mod-toolbar">
                 <div id="appmgr-managers-strip" class="panel-actions" aria-label="Detected package managers"></div>
                 <button id="updates-scan-btn" class="console-clear-btn btn-accent-action" type="button">🔍 Scan Updates</button>
-                <button id="updates-winupdate-btn" class="console-clear-btn" type="button">🪟 Windows Update</button>
                 <button id="appcenter-log-toggle" class="console-clear-btn" type="button" title="Toggle App Center install &amp; update activity log">📋 Log</button>
                 <button id="apps-export-bundle-btn" class="console-clear-btn" type="button" title="Export installed WinGet, Scoop & Chocolatey packages to a JSON bundle">📤 Export Bundle</button>
                 <button id="apps-import-bundle-btn" class="console-clear-btn" type="button" title="Import a CoreWatch Package Bundle (.json) to batch-reinstall apps">📥 Import Bundle</button>
@@ -2079,7 +2078,7 @@
 
         <!-- Pane 2: Available Updates (WinGet + PowerShell 7 + CoreWatch) -->
         <div id="appmgr-pane-updates" class="appmgr-pane" hidden>
-            <p id="updates-status" class="mod-status" role="status">Click Scan Updates to check WinGet, PowerShell 7, and CoreWatch releases.</p>
+            <p id="updates-status" class="mod-status" role="status">Click Scan Updates to check WinGet, Chocolatey, Scoop, Windows Update, PowerShell 7, and CoreWatch releases.</p>
             <div id="updates-kpi" class="mod-kpi-strip"></div>
             <div class="mod-toolbar">
                 <input id="updates-search" class="tab-search-input flex-fill" aria-label="Filter updates" placeholder="Filter upgrades by package or ID… (/)">
@@ -2098,7 +2097,7 @@
             <div class="mod-scroll">
                 <div id="updates-summary-cards" class="mod-grid"></div>
                 <div class="mod-table-wrap">
-                    <table class="mod-table"><thead><tr><th style="width:28px;"><input id="updates-select-all" type="checkbox" aria-label="Select all upgrades"></th><th>Package</th><th>WinGet ID</th><th>Installed</th><th>Available</th><th>Actions</th></tr></thead><tbody id="updates-rows"></tbody></table>
+                    <table class="mod-table"><thead><tr><th style="width:28px;"><input id="updates-select-all" type="checkbox" aria-label="Select all upgrades"></th><th>Package</th><th>Package ID</th><th>Installed</th><th>Available</th><th>Actions</th></tr></thead><tbody id="updates-rows"></tbody></table>
                 </div>
             </div>
         </div>
@@ -2122,7 +2121,7 @@
                 </div>
                 <div class="appcenter-catalog-section">
                     <div class="mod-card-head" style="margin-bottom: 6px;">
-                        <strong>⭐ Curated Catalog (WinGet)</strong>
+                        <strong>⭐ Curated Catalog (WinGet · Choco · Scoop)</strong>
                     </div>
                     <div class="mod-toolbar" style="margin-bottom: 8px;">
                         <input id="appstore-local-filter" class="tab-search-input flex-fill" aria-label="Filter curated apps" placeholder="Filter curated catalog… (/)">

@@ -980,7 +980,7 @@ fn read_tpm_status() -> Option<&'static str> {
     result
 }
 
-fn fill_pending_reboot(f: &mut Fields) {
+pub(crate) fn current_pending_reboot_reasons() -> Vec<String> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let mut reasons = pending_reboot_reasons(&hklm);
     for app_reason in crate::system_controls::app_pending_reboot_reasons() {
@@ -988,6 +988,11 @@ fn fill_pending_reboot(f: &mut Fields) {
             reasons.push(app_reason);
         }
     }
+    reasons
+}
+
+fn fill_pending_reboot(f: &mut Fields) {
+    let reasons = current_pending_reboot_reasons();
     let pending = !reasons.is_empty();
     put(f, "pendingReboot", Some(if pending { "Yes" } else { "No" }));
     put(

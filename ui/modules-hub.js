@@ -1712,6 +1712,7 @@ function createModulesHub(invoke, helpers) {
     // 10. APP CENTER: INSTALLED APPS + UPDATE FLAGS + LAUNCHERS
     // =========================================================================
     let installedApps = [];
+    let lastRenderedApps = [];
     let appsFilter = "all";
     let appsShowAll = false;
     const appsSort = { key: "name", dir: 1 };
@@ -1832,6 +1833,7 @@ function createModulesHub(invoke, helpers) {
         });
         const limit = appsShowAll ? list.length : 300;
         const shownList = list.slice(0, limit);
+        lastRenderedApps = shownList;
         const updateBulkBtn = () => {
             const btn = byId("apps-bulk-uninstall-btn");
             if (btn) {
@@ -2070,7 +2072,7 @@ function createModulesHub(invoke, helpers) {
     byId("apps-search")?.addEventListener("input", renderInstalledApps);
     byId("apps-select-all")?.addEventListener("change", (ev) => {
         const checked = Boolean(ev.target.checked);
-        const visibleRows = installedApps.filter((a) => isAppSelectableForBulk(a)).slice(0, appsShowAll ? installedApps.length : 300);
+        const visibleRows = lastRenderedApps.filter(isAppSelectableForBulk);
         for (const a of visibleRows) {
             if (checked) selectedAppIds.add(a.id);
             else selectedAppIds.delete(a.id);
@@ -2584,6 +2586,7 @@ function createModulesHub(invoke, helpers) {
                 action: {
                     kind: "upgrade_package",
                     id: up.id,
+                    source: up.source || "winget",
                     name: up.name,
                     installed_version: up.version,
                     target_version: up.available,
@@ -2626,7 +2629,7 @@ function createModulesHub(invoke, helpers) {
         await withBusy(`interactive:${up.id}`, btn, async () => {
             appCenterLog.start(`Interactive terminal upgrade: ${up.id}`);
             try {
-                const msg = await invoke("update_center_action", { action: { kind: "upgrade_interactive", id: up.id } });
+                const msg = await invoke("update_center_action", { action: { kind: "upgrade_interactive", id: up.id, source: up.source || "winget" } });
                 show(statusTarget, msg);
                 appCenterLog.finish(`Launched interactive upgrade for ${up.id}`, String(msg), true);
                 toast(msg, "info");
@@ -2709,7 +2712,7 @@ function createModulesHub(invoke, helpers) {
         tbody.replaceChildren();
         if (!filtered.length) {
             const tr = document.createElement("tr");
-            const td = element("td", "mod-card-sub", data.wingetError || (data.upgrades.length ? "No upgrades match the current filter." : "All WinGet packages appear up to date."));
+            const td = element("td", "mod-card-sub", data.wingetError || (data.upgrades.length ? "No upgrades match the current filter." : "All tracked WinGet, Chocolatey & Scoop packages appear up to date."));
             td.colSpan = 6;
             tr.append(td);
             tbody.append(tr);
@@ -2780,6 +2783,8 @@ function createModulesHub(invoke, helpers) {
             const nameTd = document.createElement("td");
             const nameHead = element("div", "panel-actions");
             nameHead.append(element("span", "", u.name));
+            if (u.source && u.source !== "winget") nameHead.append(pill(u.source.toUpperCase(), "ok"));
+            else nameHead.append(pill("WINGET", "neutral"));
             if (isQueued) nameHead.append(pill("Queued", "neutral"));
             nameTd.append(nameHead);
             if (u.falsePositiveReason) {
@@ -2818,6 +2823,96 @@ function createModulesHub(invoke, helpers) {
         updateBatchUpgradeBtn();
     }
 
+    function buildWindowsUpdateCard(wu) {
+        const wuCard = element("div", "mod-card");
+        const wuHead = element("div", "mod-card-head");
+        const wuBadges = element("div", "panel-actions");
+        if (!wu || !wu.available) {
+            wuBadges.append(pill("Unavailable", "crit"));
+        } else if (wu.rebootRequired) {
+            wuBadges.append(pill("Reboot Required", "crit"));
+        } else if (wu.pending?.length) {
+            wuBadges.append(pill(`${wu.pending.length} Pending`, "warn"));
+        } else {
+            wuBadges.append(pill("Up to Date", "ok"));
+        }
+        const liveBtn = actionButton("↻ Check Live", () => void withBusy("wu-live-check", liveBtn, async () => {
+            show("updates-status", "Checking Windows Update online (read-only)…");
+            appCenterLog.start("Checking Windows Update online (read-only)…");
+            try {
+                const raw = await invoke("update_center_action", { action: { kind: "check_windows_updates", online: true } });
+                const fresh = JSON.parse(raw || "{}");
+                if (lastUpdateScan) lastUpdateScan.windowsUpdate = fresh;
+                const oldCard = wuCard;
+                if (oldCard.parentElement) oldCard.replaceWith(buildWindowsUpdateCard(fresh));
+                const pendingCnt = fresh?.pending?.length || 0;
+                const msg = fresh?.available
+                    ? (fresh.rebootRequired
+                        ? `Windows Update: reboot required (${pendingCnt} pending).`
+                        : pendingCnt > 0
+                            ? `Windows Update: ${pendingCnt} pending update(s) found.`
+                            : "Windows Update: up to date.")
+                    : `Windows Update check unavailable: ${fresh?.error || "unknown error"}`;
+                show("updates-status", msg);
+                appCenterLog.finish("Windows Update check complete", msg, Boolean(fresh?.available));
+                toast(msg, fresh?.available ? (fresh.rebootRequired ? "crit" : pendingCnt > 0 ? "warn" : "ok") : "crit", 4500);
+            } catch (e) {
+                const err = String(e);
+                show("updates-status", err);
+                appCenterLog.finish("Windows Update check failed", err, false);
+                toast(err, "crit", 4500);
+            }
+        }));
+        liveBtn.title = "Run an online read-only Windows Update Agent search (no automatic install)";
+        wuBadges.append(liveBtn);
+        wuHead.append(element("strong", "", "🪟 Windows Update"), wuBadges);
+        wuCard.append(wuHead);
+
+        if (!wu || !wu.available) {
+            wuCard.append(element("div", "mod-card-sub", wu?.error || "Windows Update status unavailable."));
+            return wuCard;
+        }
+        const parts = [
+            `${wu.pending?.length || 0} pending (${wu.checkedOnline ? "live check" : "local cache"})`,
+        ];
+        if (wu.defenderLatest) parts.push(`Defender: ${wu.defenderLatest}`);
+        if (wu.rebootReasons?.length) parts.push(`Reboot: ${wu.rebootReasons.join(", ")}`);
+        wuCard.append(element("div", "mod-card-sub", parts.join(" · ")));
+
+        const hasDetails = (wu.pending?.length || 0) > 0 || (wu.recentHistory?.length || 0) > 0;
+        if (hasDetails) {
+            const det = document.createElement("details");
+            det.className = "mod-collapsible";
+            det.style.marginTop = "6px";
+            const pendingLabel = wu.pending?.length ? `${wu.pending.length} pending` : "0 pending";
+            const histLabel = wu.recentHistory?.length ? `${wu.recentHistory.length} recent OS/driver` : "no recent history";
+            det.append(element("summary", "", `Details (${pendingLabel} · ${histLabel})`));
+
+            const body = document.createElement("div");
+            body.style.display = "flex";
+            body.style.flexDirection = "column";
+            body.style.gap = "4px";
+            body.style.marginTop = "6px";
+            for (const p of wu.pending || []) {
+                const row = element("div", "mod-card-sub");
+                const tag = p.rebootRequired ? pill("Reboot", "crit") : (p.isDownloaded ? pill("Downloaded", "ok") : pill(p.category || "Pending", "warn"));
+                const kbTxt = p.kb ? ` ${p.kb}` : "";
+                const szTxt = p.sizeMb > 0 ? ` · ${p.sizeMb} MB` : "";
+                row.append(tag, document.createTextNode(` ${p.title}${kbTxt}${szTxt}`));
+                body.append(row);
+            }
+            for (const h of wu.recentHistory || []) {
+                const row = element("div", "mod-card-sub");
+                const stTone = h.resultCode === 2 ? "ok" : (h.resultCode === 4 ? "crit" : "warn");
+                row.append(pill(h.status, stTone), document.createTextNode(` ${h.date} — ${h.title}`));
+                body.append(row);
+            }
+            det.append(body);
+            wuCard.append(det);
+        }
+        return wuCard;
+    }
+
     async function loadUpdates(forceQueue = false) {
         if (batchUpgrading) {
             if (forceQueue) updatesScanQueued = true;
@@ -2841,8 +2936,32 @@ function createModulesHub(invoke, helpers) {
                 if (cards) {
                     cards.replaceChildren();
                     const psCard = element("div", "mod-card");
+                    const psHead = element("div", "mod-card-head");
+                    const psBtns = element("div", "panel-actions");
+                    if (data.powershell?.available && data.powershell?.version) {
+                        const psUpBtn = actionButton(`⬆️ Upgrade to ${data.powershell.version}`, () => void withBusy("ps7-update", psUpBtn, async () => {
+                            show("updates-status", `Updating PowerShell 7 to ${data.powershell.version}…`);
+                            appCenterLog.start(`Updating PowerShell 7 to ${data.powershell.version}…`);
+                            try {
+                                const msg = await invoke("apply_dashboard_change", { change: { kind: "update_powershell", version: data.powershell.version } });
+                                const text = String(msg || `Updated PowerShell 7 to ${data.powershell.version}.`);
+                                show("updates-status", text);
+                                appCenterLog.finish("PowerShell 7 updated", text, true);
+                                toast(text, "ok", 5000);
+                                void loadUpdates(true);
+                            } catch (e) {
+                                const err = String(e);
+                                show("updates-status", err);
+                                appCenterLog.finish("PowerShell 7 update failed", err, false);
+                                toast(err, "crit", 5000);
+                            }
+                        }));
+                        psUpBtn.className = "console-clear-btn btn-accent-action";
+                        psBtns.append(psUpBtn);
+                    }
+                    psHead.append(element("strong", "", "❯_ PowerShell 7"), psBtns);
                     psCard.append(
-                        element("strong", "", "❯_ PowerShell 7"),
+                        psHead,
                         element("div", "mod-card-sub", data.powershell
                             ? (data.powershell.available ? `Update available: ${data.powershell.version} (${data.powershell.installer})` : `Up to date (${data.powershell.install?.version || "—"})`)
                             : "Could not check PowerShell releases.")
@@ -2884,12 +3003,14 @@ function createModulesHub(invoke, helpers) {
                     cwBtns.append(relBtn);
                     cwHead.append(element("strong", "", "🛡️ RustCoreWatch Auto-Updater"), cwBtns);
                     cwCard.append(cwHead, element("div", "mod-card-sub", cwText));
-                    cards.append(psCard, cwCard);
+                    cards.append(psCard, cwCard, buildWindowsUpdateCard(data.windowsUpdate));
                 }
 
                 syncUpgradeUiState();
                 const actionableNow = data.upgrades.filter(isActionableUpgrade).length;
-                const scanMsg = `${data.upgrades.length} WinGet package upgrade(s) found (${actionableNow} actionable).`;
+                const unk = Number(data.unknownVersionCount || 0);
+                const unkNote = unk > 0 ? ` · ${unk} unknown-version app${unk === 1 ? "" : "s"} skipped by WinGet` : "";
+                const scanMsg = `${data.upgrades.length} package upgrade(s) found (${actionableNow} actionable)${unkNote}.`;
                 show("updates-status", scanMsg);
                 if (appCenterLog.isOpen()) appCenterLog.info(`Rescan complete: ${scanMsg}`);
             } catch (err) {
@@ -3004,6 +3125,7 @@ function createModulesHub(invoke, helpers) {
                         action: {
                             kind: "upgrade_package",
                             id: item.id,
+                            source: item.source || "winget",
                             name: item.name,
                             installed_version: item.version || null,
                             target_version: item.available || null,
@@ -3084,9 +3206,6 @@ function createModulesHub(invoke, helpers) {
         }
         updatesScanQueued = false;
         await Promise.all([loadUpdates(false), loadInstalledApps()]);
-    });
-    byId("updates-winupdate-btn")?.addEventListener("click", () => {
-        invoke("update_center_action", { action: { kind: "open_windows_update" } }).catch((e) => show("updates-status", String(e)));
     });
 
     // =========================================================================
