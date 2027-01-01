@@ -1,7 +1,6 @@
 # 🌡️ Thermal & Cooling Lab
 
-<!-- SCREENSHOT: thermal-lab.png -->
-*![Thermal and Cooling Lab Screenshot Placeholder](assets/thermal-lab.png)*
+![Thermal & Cooling Lab](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/thermal-lab.png)
 
 Menu location: **`🧰 System`** → **`🌡️ Thermal & Cooling Lab`**.
 

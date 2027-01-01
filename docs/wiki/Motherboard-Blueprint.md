@@ -1,7 +1,6 @@
 # 🗺️ Interactive Motherboard Blueprint
 
-<!-- SCREENSHOT: motherboard-blueprint.png -->
-*![Interactive Motherboard Blueprint Screenshot Placeholder](assets/motherboard-blueprint.png)*
+![Interactive Motherboard Blueprint](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/motherboard-blueprint.png)
 
 Optional module managed in **Modules Hub** (`🧩` → **Motherboard Blueprint**).  
 Launch locations when enabled:

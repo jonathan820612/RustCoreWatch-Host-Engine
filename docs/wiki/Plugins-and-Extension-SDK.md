@@ -1,7 +1,6 @@
 # 🧩 Plugins & Extension SDK
 
-<!-- SCREENSHOT: plugins-sdk.png -->
-*![Plugins and Extension SDK Screenshot Placeholder](assets/plugins-sdk.png)*
+![Plugins & Extension SDK](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/plugins-sdk.png)
 
 Menu location: **`🧰 System`** → **`🧩 Plugins & Extension SDK`**.
 

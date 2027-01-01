@@ -1,7 +1,6 @@
 # 📂 Sharing Center
 
-<!-- SCREENSHOT: sharing-center.png -->
-*![Sharing Center Screenshot Placeholder](assets/sharing-center.png)*
+![SMB Sharing Center](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/sharing-center.png)
 
 Menu location: **`🧰 System`** → **`📂 Sharing Center`**.
 

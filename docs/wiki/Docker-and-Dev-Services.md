@@ -1,7 +1,6 @@
 # 🐳 Docker & Dev Services
 
-<!-- SCREENSHOT: docker-services.png -->
-*![Docker and Dev Services Screenshot Placeholder](assets/docker-services.png)*
+![Docker & Local Dev Services](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/docker-services.png)
 
 Menu location: **`💻 Dev & Work`** → **`🐳 Docker & Dev Services`**.
 

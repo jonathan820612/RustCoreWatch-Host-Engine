@@ -1,7 +1,6 @@
 # 🧩 Devices & Drivers
 
-<!-- SCREENSHOT: devices-and-drivers.png -->
-*![Devices and Drivers Screenshot Placeholder](assets/devices-and-drivers.png)*
+![Devices & Drivers Inspector](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/devices-and-drivers.png)
 
 Menu location: **`🧰 System`** → **`🧩 Devices & Drivers`**.
 

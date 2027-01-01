@@ -1,5 +1,7 @@
 # 📱 Phone Link (Android Hub)
 
+![Phone Link (Android Hub)](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/phone-link.png)
+
 **Location:** `Ops & Guard ▾ → Phone Link (Android Hub)` (`#tabPhoneLink`)
 
 Phone Link Phase 1 connects your Android phone to RustCoreWatch over **USB** or **Wireless ADB** and launches high-FPS **`scrcpy`** screen mirroring—without requiring a Microsoft account or cloud relay.

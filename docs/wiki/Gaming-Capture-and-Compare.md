@@ -1,7 +1,6 @@
 # 📊 Gaming Capture & Compare (90s Frametime Blackbox)
 
-<!-- SCREENSHOT: gaming-capture-compare.png -->
-*![Gaming Capture and Compare Screenshot Placeholder](assets/gaming-capture-compare.png)*
+![Game Capture & Compare](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/gaming-capture-compare.png)
 
 Menu location: **`🎮 Gaming` → `📊 Gaming Capture & Compare`**.
 
