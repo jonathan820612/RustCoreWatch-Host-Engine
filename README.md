@@ -21,7 +21,30 @@ Built in **native Rust**, **Tauri v2**, **WebView2**, and direct **Win32 / PawnI
   <img src="images/dashboard-cover.jpg" alt="RustCoreWatch Live Dashboard — Blossom Pulse Theme" width="760" />
 </a>
 
-<p><sub><b>Live Dashboard</b> — Blossom Pulse (Default Theme) &nbsp;·&nbsp; Click image to view full size</sub></p>
+<p><sub><b>Default Theme:</b> Blossom Pulse &nbsp;·&nbsp; Click any alternate theme or Theme Studio preview below to view full size</sub></p>
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <a href="images/showcase/theme-cyberpunk-neon.png">
+        <img src="images/showcase/theme-cyberpunk-neon.png" alt="Cyberpunk Neon Theme" width="240" />
+      </a><br />
+      <sub><b>Cyberpunk Neon</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="images/showcase/theme-amber-forge.png">
+        <img src="images/showcase/theme-amber-forge.png" alt="Amber Forge Theme" width="240" />
+      </a><br />
+      <sub><b>Amber Forge</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="images/showcase/theme-studio-emerald-matrix.png">
+        <img src="images/showcase/theme-studio-emerald-matrix.png" alt="Emerald Matrix Theme Studio" width="240" />
+      </a><br />
+      <sub><b>Emerald Matrix + Theme Studio</b></sub>
+    </td>
+  </tr>
+</table>
 
 </div>
 
@@ -153,9 +176,51 @@ For full changelogs (`v2.4.5` → `v2.2`), see **[Release Notes](https://github.
 </table>
 
 <details>
-  <summary><b>View 8 more module screenshots</b> (Install Catalog, Gaming Library, Network Suite, Bluetooth Devices, File Organizer, Jira)</summary>
+  <summary><b>View 14 more module screenshots</b> (Tasks &amp; Ports, Windows System, Snapshots &amp; Diff, SSD Write Monitor, Wi-Fi Analyzer, Startup Apps, Install Catalog, Gaming Library, Network Suite, Bluetooth Devices, File Organizer, Jira)</summary>
   <br />
   <table>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/tasks-and-ports.png">
+          <img src="images/showcase/tasks-and-ports.png" alt="Tasks, Services &amp; Open Ports Inspector" width="420" />
+        </a><br />
+        <sub><b>Tasks, Services &amp; Open Ports Inspector</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/windows-system.png">
+          <img src="images/showcase/windows-system.png" alt="Windows System — Reversible OS Preferences" width="420" />
+        </a><br />
+        <sub><b>Windows System — Reversible OS Preferences</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/snapshots-diff.png">
+          <img src="images/showcase/snapshots-diff.png" alt="System Snapshots &amp; Diff" width="420" />
+        </a><br />
+        <sub><b>System Snapshots &amp; Diff</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/write-watch.png">
+          <img src="images/showcase/write-watch.png" alt="SSD Write Monitor (WriteWatch)" width="420" />
+        </a><br />
+        <sub><b>SSD Write Monitor (WriteWatch)</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/wifi-analyzer.png">
+          <img src="images/showcase/wifi-analyzer.png" alt="Wi-Fi Analyzer (Native Win32 WLAN)" width="420" />
+        </a><br />
+        <sub><b>Wi-Fi Analyzer (Native Win32 WLAN)</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/startup-apps.png">
+          <img src="images/showcase/startup-apps.png" alt="Startup Apps Manager" width="420" />
+        </a><br />
+        <sub><b>Startup Apps Manager</b></sub>
+      </td>
+    </tr>
     <tr>
       <td align="center" width="50%">
         <a href="images/showcase/app-center-install-catalog.png">

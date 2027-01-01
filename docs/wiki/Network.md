@@ -28,6 +28,9 @@ Inside the **`Diagnostics`** sub-tab:
   - **1-Click Redacted Export**: Exports a clean diagnostic report safe to send to your ISP without leaking local private details.
 
 ### 3. Ping, Traceroute, Port Tester, Wi-Fi & Routing
+
+![Wi-Fi Analyzer (Native Win32 WLAN)](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/wifi-analyzer.png)
+
 - **Ping & Traceroute**: Multi-hop native ICMP traceroute and continuous ping latency charting.
 - **TCP Port Tester**: Probes single or multiple ports (`22`, `80`, `443`, `3389`, etc.) with millisecond connect timings.
 - **Wi-Fi Inspector**: SSID/BSSID, RSSI signal %, channel, band, and Wi-Fi standard (`Wi-Fi 5 / 6 / 6E / 7`).

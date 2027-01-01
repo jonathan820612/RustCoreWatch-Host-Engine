@@ -1,7 +1,6 @@
 # ✍️ WriteWatch (SSD Wear Monitor)
 
-<!-- SCREENSHOT: write-watch.png -->
-*![WriteWatch Screenshot Placeholder](assets/write-watch.png)*
+![SSD Write Monitor (WriteWatch)](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/write-watch.png)
 
 Menu location: **`🧰 System`** → **`✍️ WriteWatch (SSD Wear Monitor)`**.
 

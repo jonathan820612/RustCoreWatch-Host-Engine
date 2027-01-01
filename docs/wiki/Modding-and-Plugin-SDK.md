@@ -165,8 +165,7 @@ Set `"entryCommand": "python.exe"` and `"args": ["plugin.py"]` (or `"node.exe"` 
 
 ## 5. Customizing Appearance, Layouts & Sharing Presets
 
-<!-- SCREENSHOT: custom-themes-cards.png -->
-*![Custom Themes and Card Styles Screenshot Placeholder](assets/custom-themes-cards.png)*
+![Theme Studio — Emerald Matrix](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/theme-studio-emerald-matrix.png)
 
 Everything visual is stored cleanly in JSON so you can back up, version, or share setups cleanly:
 - **Location**: `%LOCALAPPDATA%\CoreWatch\dashboard-preferences.json`

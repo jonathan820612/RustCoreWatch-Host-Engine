@@ -1,7 +1,6 @@
 # 🚀 Startup Apps
 
-<!-- SCREENSHOT: startup-apps.png -->
-*![Startup Apps Screenshot Placeholder](assets/startup-apps.png)*
+![Startup Apps Manager](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/startup-apps.png)
 
 Menu location: **`🧰 System`** → **`🚀 Startup Apps`**.
 
