@@ -371,7 +371,7 @@ function recordSmokeError(msg) {
 const detailsLabels = {
     domain: "lblWorkgroup", host: "lblHostName", os: "lblOsEdition", build: "lblWinBuild",
     update: "lblUpdateLevel", directX: "lblDirectX", virtualization: "lblVirtualization",
-    elevation: "lblElevation",
+    secureBoot: "lblSecureBoot", elevation: "lblElevation",
     board: "lblMotherboard", bios: "lblBiosVersion", powerPlan: "lblPowerPlan",
     audioOutput: "lblAudioOutput", audioInput: "lblAudioInput", ipv4: "lblIntIPv4",
     subnet: "lblSubnetMask", gateway: "lblGateway", assignment: "lblNetAssignment",
