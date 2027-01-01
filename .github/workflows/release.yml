@@ -142,3 +142,25 @@ jobs:
               throw "Release $tag verification failed: expected >= 3 assets, found $uploadedCount."
           }
           Write-Host "[OK] Verified $uploadedCount asset(s) attached to release $tag." -ForegroundColor Green
+
+      - name: Check WinGet automation secret
+        id: winget_check
+        shell: pwsh
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINGET_TOKEN)) {
+              Write-Host "[INFO] WINGET_TOKEN secret not configured; skipping automated WinGet PR submission." -ForegroundColor Yellow
+              "has_token=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
+          } else {
+              "has_token=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
+          }
+
+      - name: Submit WinGet Package Update (Stable Releases)
+        if: ${{ steps.winget_check.outputs.has_token == 'true' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-beta') }}
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: CoreWatch.RustCoreWatch
+          installers-regex: '-Setup\.exe$'
+          release-tag: ${{ github.ref_name }}
+          token: ${{ secrets.WINGET_TOKEN }}

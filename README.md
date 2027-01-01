@@ -66,7 +66,7 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 - **Official Website**: [**rustcorewatch.com**](https://rustcorewatch.com) (auto-synced downloads, SHA-256 verification, and Interactive Builder guide).
 - **Windows 10 / 11 Installer (Recommended)**: Download `RustCoreWatch-*-Setup.exe` from [**GitHub Releases**](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/releases/latest) (modular dark/light installer).
 - **Portable ZIP**: Download `RustCoreWatch-*-Portable.zip` from [**GitHub Releases**](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/releases/latest) — unzip and run `RustCoreWatch.exe`.
-- **WinGet**: `winget install CoreWatch.RustCoreWatch` *(pending `microsoft/winget-pkgs` merge; local manifest in [`manifests/winget/`](manifests/winget/))*.
+- **WinGet**: `winget install CoreWatch.RustCoreWatch` *(or `winget install rustcorewatch` — run `winget source update` if needed; local manifest in [`manifests/winget/`](manifests/winget/))*.
 
 > [!TIP]
 > **SHA-256 & Signature Verification:** See the **[Building, Signing & Verification Wiki](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Building-and-Verification)** for release checksum verification, Authenticode publisher details, and Defender audit info.
