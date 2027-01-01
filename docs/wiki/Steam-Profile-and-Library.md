@@ -1,5 +1,7 @@
 # 🎲 Steam Profile & Library
 
+![Gaming Library (Multi-Store)](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/gaming-library.png)
+
 **Location:** `🎮 Gaming ▾ → Steam Profile & Library` (`#tabSteamProfile`)
 
 Inspect your Steam account (or look up any public Steam profile), compare owned vs. locally installed games, launch or install games in one click, and let **Game Roulette** pick what to play next.

@@ -130,6 +130,116 @@ For full changelogs (`v2.4.5` → `v2.2`), see **[Release Notes](https://github.
 
 ---
 
+## Module Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <a href="images/showcase/rgb-studio.png">
+        <img src="images/showcase/rgb-studio.png" alt="RGB Lighting Studio" width="280" />
+      </a><br />
+      <sub><b>RGB Lighting Studio</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="images/showcase/lan-mesh.png">
+        <img src="images/showcase/lan-mesh.png" alt="CoreWatch LAN Mesh &amp; Homelab" width="280" />
+      </a><br />
+      <sub><b>CoreWatch LAN Mesh &amp; Homelab</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="images/showcase/disk-map.png">
+        <img src="images/showcase/disk-map.png" alt="Disk Map &amp; Storage Inspector" width="280" />
+      </a><br />
+      <sub><b>Disk Map &amp; Storage Inspector</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <a href="images/showcase/ultimadiagx.png">
+        <img src="images/showcase/ultimadiagx.png" alt="UltimaDiagX — Crash &amp; Event Logs" width="280" />
+      </a><br />
+      <sub><b>UltimaDiagX (Crash &amp; Event Logs)</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="images/showcase/input-and-hid-lab.png">
+        <img src="images/showcase/input-and-hid-lab.png" alt="Input &amp; HID Diagnostics Lab" width="280" />
+      </a><br />
+      <sub><b>Input &amp; HID Diagnostics Lab</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="images/showcase/app-center.png">
+        <img src="images/showcase/app-center.png" alt="App Center — Installed Apps" width="280" />
+      </a><br />
+      <sub><b>App Center (Installed Apps)</b></sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+  <summary><b>View 8 more module screenshots</b> (Install Catalog, Gaming Library, Network Suite, Bluetooth Devices, File Organizer, Jira)</summary>
+  <br />
+  <table>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/app-center-install-catalog.png">
+          <img src="images/showcase/app-center-install-catalog.png" alt="App Center — Curated Install Catalog" width="420" />
+        </a><br />
+        <sub><b>App Center — Curated Install Catalog</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/gaming-library.png">
+          <img src="images/showcase/gaming-library.png" alt="Gaming Library — Multi-Store" width="420" />
+        </a><br />
+        <sub><b>Gaming Library — Multi-Store</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/network-diagnostics.png">
+          <img src="images/showcase/network-diagnostics.png" alt="Network Diagnostics &amp; Dropout Recorder" width="420" />
+        </a><br />
+        <sub><b>Network Diagnostics &amp; Dropout Recorder</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/network-adapters.png">
+          <img src="images/showcase/network-adapters.png" alt="Network Adapters &amp; DNS" width="420" />
+        </a><br />
+        <sub><b>Network Adapters &amp; DNS</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/network-traffic-firewall.png">
+          <img src="images/showcase/network-traffic-firewall.png" alt="Network Traffic &amp; Firewall Blocker" width="420" />
+        </a><br />
+        <sub><b>Network Traffic &amp; Firewall Blocker</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/bluetooth-devices.png">
+          <img src="images/showcase/bluetooth-devices.png" alt="Bluetooth Devices &amp; Battery" width="420" />
+        </a><br />
+        <sub><b>Bluetooth Devices &amp; Battery</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/file-organizer.png">
+          <img src="images/showcase/file-organizer.png" alt="File Organizer" width="420" />
+        </a><br />
+        <sub><b>File Organizer</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/jira-manager.png">
+          <img src="images/showcase/jira-manager.png" alt="Jira Manager" width="420" />
+        </a><br />
+        <sub><b>Jira Manager</b></sub>
+      </td>
+    </tr>
+  </table>
+</details>
+
+---
+
 ## Core Modules & Documentation Wiki
 
 Every module in RustCoreWatch has a dedicated guide in the **[Official Wiki](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki)** (`docs/wiki/`):
@@ -170,10 +280,10 @@ Build a tailored `Setup.exe` containing only the modules, presets, companion too
 .\build\Build-Beta.ps1 -SkipInstaller
 ```
 
-- **[Step-by-Step Building, Signing & Verification Guide](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Building-and-Verification)** — Full first-time walkthrough, troubleshooting, CLI flags & SHA-256 verification
-- **[Wiki Home](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki)** — Full module-by-module documentation (`docs/wiki/`)
+- **[Step-by-Step Building, Signing & Verification Guide](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Building-and-Verification)** — Full first-time walkthrough, troubleshooting, CLI flags & SHA-256 verification
+- **[Wiki Home](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki)** — Full module-by-module documentation (`docs/wiki/`)
 - **[Plugin SDK Guide](docs/PLUGIN-SDK.md)** — Build custom PowerShell, Python, Node, or auto-compiled Rust `.rs` plugins
-- **[Roadmap](ROADMAP.md)** · **[Security Policy](SECURITY.md)** · **[Privacy Policy](PRIVACY.md)** · **[Windows CI](https://github.com/jonathan820612/CoreWatch-Host-Engine/actions/workflows/windows.yml)**
+- **[Roadmap](ROADMAP.md)** · **[Security Policy](SECURITY.md)** · **[Privacy Policy](PRIVACY.md)** · **[Windows CI](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/actions/workflows/windows.yml)**
 
 ---
 
@@ -198,5 +308,5 @@ If RustCoreWatch replaced a stack of heavy vendor utilities or helped you track 
 
 ### Other Ways to Help (Free!)
 - ⭐ **Star the repository** so more Windows & Rust users discover it.
-- 🐛 **Report bugs & hardware sensor layouts** (SuperIO chips, RGB VID/PIDs, AIO controllers) via [GitHub Issues](https://github.com/jonathan820612/CoreWatch-Host-Engine/issues).
+- 🐛 **Report bugs & hardware sensor layouts** (SuperIO chips, RGB VID/PIDs, AIO controllers) via [GitHub Issues](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/issues).
 - 🔀 **Share it** with friends who are tired of heavy RGB, fan, and monitoring suites.

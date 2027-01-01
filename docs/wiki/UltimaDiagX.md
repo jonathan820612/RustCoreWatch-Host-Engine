@@ -1,7 +1,6 @@
 # 🩺 UltimaDiagX — System Diagnostics & Crash Analysis
 
-<!-- SCREENSHOT: ultimadiagx.png -->
-*![UltimaDiagX Screenshot Placeholder](assets/ultimadiagx.png)*
+![UltimaDiagX — Crash & Event Logs](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/ultimadiagx.png)
 
 Button location: Top Navigation Bar → **`🩺 UltimaDiagX`**.
 

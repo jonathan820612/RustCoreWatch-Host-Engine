@@ -69,7 +69,7 @@ Add `-UpdateWinGet` to sync `manifests/winget/` from the signed installer and ch
 
 ## Interactive Custom Installer Builder (`Launch-CustomBuilder.cmd`)
 
-![Interactive Custom Installer Builder](assets/custom-installer-builder.png)
+![Interactive Custom Installer Builder](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/custom-installer-builder.png)
 
 If you want to build your own customized **`Setup.exe`** installer—picking only the exact modules, presets, companion tools, and launch defaults you want—follow these steps:
 
@@ -89,7 +89,7 @@ cd RustCoreWatch-Host-Engine
 ### Step 3: Pick Your Modules
 Choose what goes into your build using any combination of:
 - **Presets bar (top):** 1-click starting points (*Core Only*, *Home & Essentials*, *Gamer & RGB*, *Creator & Streamer*, *Developer*, *IT / Homelab*, or *Full Suite*).
-- **Module checkboxes:** Check/uncheck any of the **33 modules**, use the **Search Modules** bar to filter by name, or click **All / None** on any category card.
+- **Module checkboxes:** Check/uncheck any of the **34 modules**, use the **Search Modules** bar to filter by name, or click **All / None** on any category card.
 - **Stack Code (`RCW1-...`):** Paste a Stack Code exported from RustCoreWatch's in-app **Module Hub** and click **Import**, or click **Copy** to share your selection.
 
 ### Step 4: Choose Installer & Build Options (Right Panel)

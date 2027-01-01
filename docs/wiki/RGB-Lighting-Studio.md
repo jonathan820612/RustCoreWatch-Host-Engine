@@ -1,7 +1,6 @@
 # 🌈 RGB Lighting Studio
 
-<!-- SCREENSHOT: rgb-studio.png -->
-*![RGB Lighting Studio Screenshot Placeholder](assets/rgb-studio.png)*
+![RGB Lighting Studio](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/rgb-studio.png)
 
 Menu location: **`🎮 Gaming`** → **`🌈 RGB Lighting Studio`**.
 

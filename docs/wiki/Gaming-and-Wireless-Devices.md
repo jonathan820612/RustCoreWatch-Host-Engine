@@ -1,7 +1,6 @@
 # 📡 Bluetooth Devices
 
-<!-- SCREENSHOT: gaming-devices.png -->
-*![Bluetooth Devices Screenshot Placeholder](assets/gaming-devices.png)*
+![Bluetooth Devices](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/bluetooth-devices.png)
 
 Menu location: **`🎮 Gaming`** → **`📡 Bluetooth Devices`** *(formerly Gaming & Wireless Devices)*.
 

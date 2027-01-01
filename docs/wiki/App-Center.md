@@ -1,7 +1,6 @@
 # 📦 App Center *(Installed Apps, Updates & Install Center)*
 
-<!-- SCREENSHOT: app-center.png -->
-*![App Center Screenshot Placeholder](assets/app-center.png)*
+![App Center — Installed Apps](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/app-center.png)
 
 Menu location: **`🧰 System`** → **`📦 App Center`**.
 
@@ -45,6 +44,9 @@ To prevent misleading upgrade prompts (for example, when an app switches install
 - Suspected false positives are separated into a dedicated section, excluded from the main update badge count and batch upgrades, and offer 1-click **`Skip v<version>`** or **`Upgrade Anyway`** controls.
 
 ### 3. `📦 Install Center` *(Package Managers + Curated Catalog)*
+
+![App Center — Curated Install Catalog](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/app-center-install-catalog.png)
+
 - **Click-Installable Package Manager Pills**: Live availability and version detection for **WinGet**, **Chocolatey**, and **Scoop** — clicking a red `OFF` manager pill installs it directly.
 - **Curated Catalog & Live WinGet Search**: Browse curated utility, developer, **Game Dev**, and **LAN Mesh Remote Tools** (**Deskflow**, **RustDesk**, **Moonlight**, **Sunshine**) categories with installed status detection, **`▶ Launch`**, 1-click/batch installs (**WinGet-first** with automatic **Chocolatey / Scoop** fallback), and **`🗑 Uninstall`** buttons on installed catalog entries.
 - **Shared Activity Log Drawer**: Displays real-time output, completion receipts, and error diagnostics whenever an install, upgrade, or uninstall runs.

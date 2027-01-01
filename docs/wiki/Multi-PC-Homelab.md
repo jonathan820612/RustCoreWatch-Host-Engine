@@ -1,7 +1,6 @@
 # 🌐 Multi-PC / Homelab Monitor
 
-<!-- SCREENSHOT: homelab.png -->
-*![Multi-PC Homelab Screenshot Placeholder](assets/homelab.png)*
+![CoreWatch LAN Mesh & Homelab](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/lan-mesh.png)
 
 Menu location: **`💻 Dev & Work`** → **`🌐 Multi-PC / Homelab`**.
 
