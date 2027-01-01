@@ -164,3 +164,26 @@ jobs:
           installers-regex: '-Setup\.exe$'
           release-tag: ${{ github.ref_name }}
           token: ${{ secrets.WINGET_TOKEN }}
+
+      - name: Check Cloudflare deploy hook secret
+        id: cf_hook_check
+        shell: pwsh
+        env:
+          CLOUDFLARE_DEPLOY_HOOK: ${{ secrets.CLOUDFLARE_DEPLOY_HOOK }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_DEPLOY_HOOK)) {
+              Write-Host "[INFO] CLOUDFLARE_DEPLOY_HOOK secret not configured; skipping website rebuild trigger." -ForegroundColor Yellow
+              "has_hook=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
+          } else {
+              "has_hook=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
+          }
+
+      - name: Trigger rustcorewatch.com Rebuild
+        if: ${{ steps.cf_hook_check.outputs.has_hook == 'true' }}
+        continue-on-error: true
+        shell: pwsh
+        env:
+          CLOUDFLARE_DEPLOY_HOOK: ${{ secrets.CLOUDFLARE_DEPLOY_HOOK }}
+        run: |
+          Invoke-RestMethod -Method Post -Uri $env:CLOUDFLARE_DEPLOY_HOOK -TimeoutSec 30 | Out-Null
+          Write-Host "[OK] Triggered Cloudflare Workers rebuild for rustcorewatch.com." -ForegroundColor Green
