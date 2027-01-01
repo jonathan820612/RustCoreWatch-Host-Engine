@@ -1,7 +1,6 @@
 # 🔋 Battery & Peripherals
 
-<!-- SCREENSHOT: battery-peripherals.png -->
-*![Battery and Peripherals Screenshot Placeholder](assets/battery-peripherals.png)*
+![Battery & Power](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/battery-peripherals.png)
 
 Menu location: **`🛡️ Ops & Guard`** → **`🔋 Battery & Peripherals`**.
 

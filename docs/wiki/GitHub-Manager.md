@@ -1,7 +1,6 @@
 # 🐙 GitHub Manager
 
-<!-- SCREENSHOT: github-manager.png -->
-*![GitHub Manager Screenshot Placeholder](assets/github-manager.png)*
+![GitHub Manager](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/github-manager.png)
 
 Menu location: **`💻 Dev & Work`** → **`🐙 GitHub Manager`**.
 

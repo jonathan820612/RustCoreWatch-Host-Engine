@@ -1,7 +1,6 @@
 # 🔐 SSH & Certificates
 
-<!-- SCREENSHOT: ssh-certs.png -->
-*![SSH and Certificates Screenshot Placeholder](assets/ssh-certs.png)*
+![SSH Host Launcher & Certificate Inspector](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/ssh-certs.png)
 
 Menu location: **`💻 Dev & Work`** → **`🔐 SSH & Certificates`**.
 

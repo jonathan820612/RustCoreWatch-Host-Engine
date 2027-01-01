@@ -143,11 +143,25 @@ For full changelogs (`v2.4.6` → `v2.2`), see **[Release Notes](https://github.
 <table>
   <tr>
     <td align="center" width="33%">
+      <a href="images/showcase/thermal-lab.png">
+        <img src="images/showcase/thermal-lab.png" alt="Thermal &amp; Cooling Lab" width="280" />
+      </a><br />
+      <sub><b>Thermal &amp; Cooling Lab</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="images/showcase/motherboard-blueprint.png">
+        <img src="images/showcase/motherboard-blueprint.png" alt="Interactive Motherboard Blueprint" width="280" />
+      </a><br />
+      <sub><b>Interactive Motherboard Blueprint</b></sub>
+    </td>
+    <td align="center" width="33%">
       <a href="images/showcase/rgb-studio.png">
         <img src="images/showcase/rgb-studio.png" alt="RGB Lighting Studio" width="280" />
       </a><br />
       <sub><b>RGB Lighting Studio</b></sub>
     </td>
+  </tr>
+  <tr>
     <td align="center" width="33%">
       <a href="images/showcase/lan-mesh.png">
         <img src="images/showcase/lan-mesh.png" alt="CoreWatch LAN Mesh &amp; Homelab" width="280" />
@@ -155,92 +169,120 @@ For full changelogs (`v2.4.6` → `v2.2`), see **[Release Notes](https://github.
       <sub><b>CoreWatch LAN Mesh &amp; Homelab</b></sub>
     </td>
     <td align="center" width="33%">
-      <a href="images/showcase/disk-map.png">
-        <img src="images/showcase/disk-map.png" alt="Disk Map &amp; Storage Inspector" width="280" />
+      <a href="images/showcase/security-repair.png">
+        <img src="images/showcase/security-repair.png" alt="Security &amp; Anti-Cheat Readiness" width="280" />
       </a><br />
-      <sub><b>Disk Map &amp; Storage Inspector</b></sub>
+      <sub><b>Security &amp; Anti-Cheat Readiness</b></sub>
     </td>
-  </tr>
-  <tr>
     <td align="center" width="33%">
       <a href="images/showcase/ultimadiagx.png">
         <img src="images/showcase/ultimadiagx.png" alt="UltimaDiagX — Crash &amp; Event Logs" width="280" />
       </a><br />
       <sub><b>UltimaDiagX (Crash &amp; Event Logs)</b></sub>
     </td>
-    <td align="center" width="33%">
-      <a href="images/showcase/input-and-hid-lab.png">
-        <img src="images/showcase/input-and-hid-lab.png" alt="Input &amp; HID Diagnostics Lab" width="280" />
-      </a><br />
-      <sub><b>Input &amp; HID Diagnostics Lab</b></sub>
-    </td>
-    <td align="center" width="33%">
-      <a href="images/showcase/app-center.png">
-        <img src="images/showcase/app-center.png" alt="App Center — Installed Apps" width="280" />
-      </a><br />
-      <sub><b>App Center (Installed Apps)</b></sub>
-    </td>
   </tr>
 </table>
 
 <details>
-  <summary><b>View 14 more module screenshots</b> (Tasks &amp; Ports, Windows System, Snapshots &amp; Diff, SSD Write Monitor, Wi-Fi Analyzer, Startup Apps, Install Catalog, Gaming Library, Network Suite, Bluetooth Devices, File Organizer, Jira)</summary>
+  <summary><b>View all 33 additional module screenshots</b></summary>
   <br />
   <table>
     <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/modules-hub.png">
+          <img src="images/showcase/modules-hub.png" alt="Module Hub" width="420" />
+        </a><br />
+        <sub><b>Module Hub (34 Optional Modules)</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/creator-studio.png">
+          <img src="images/showcase/creator-studio.png" alt="Creator Studio" width="420" />
+        </a><br />
+        <sub><b>Creator Studio (OBS, Audio &amp; USB Map)</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/game-profiles.png">
+          <img src="images/showcase/game-profiles.png" alt="Per-Game Performance Profiles" width="420" />
+        </a><br />
+        <sub><b>Per-Game Performance Profiles</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/system-profiles.png">
+          <img src="images/showcase/system-profiles.png" alt="System Profiles &amp; Automation Scenes" width="420" />
+        </a><br />
+        <sub><b>System Profiles &amp; Automation Scenes</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/disk-map.png">
+          <img src="images/showcase/disk-map.png" alt="Disk Map &amp; Storage Inspector" width="420" />
+        </a><br />
+        <sub><b>Disk Map &amp; Storage Inspector</b></sub>
+      </td>
       <td align="center" width="50%">
         <a href="images/showcase/tasks-and-ports.png">
           <img src="images/showcase/tasks-and-ports.png" alt="Tasks, Services &amp; Open Ports Inspector" width="420" />
         </a><br />
         <sub><b>Tasks, Services &amp; Open Ports Inspector</b></sub>
       </td>
+    </tr>
+    <tr>
       <td align="center" width="50%">
         <a href="images/showcase/windows-system.png">
           <img src="images/showcase/windows-system.png" alt="Windows System — Reversible OS Preferences" width="420" />
         </a><br />
         <sub><b>Windows System — Reversible OS Preferences</b></sub>
       </td>
-    </tr>
-    <tr>
       <td align="center" width="50%">
         <a href="images/showcase/snapshots-diff.png">
           <img src="images/showcase/snapshots-diff.png" alt="System Snapshots &amp; Diff" width="420" />
         </a><br />
         <sub><b>System Snapshots &amp; Diff</b></sub>
       </td>
+    </tr>
+    <tr>
       <td align="center" width="50%">
         <a href="images/showcase/write-watch.png">
           <img src="images/showcase/write-watch.png" alt="SSD Write Monitor (WriteWatch)" width="420" />
         </a><br />
         <sub><b>SSD Write Monitor (WriteWatch)</b></sub>
       </td>
-    </tr>
-    <tr>
       <td align="center" width="50%">
-        <a href="images/showcase/wifi-analyzer.png">
-          <img src="images/showcase/wifi-analyzer.png" alt="Wi-Fi Analyzer (Native Win32 WLAN)" width="420" />
+        <a href="images/showcase/input-and-hid-lab.png">
+          <img src="images/showcase/input-and-hid-lab.png" alt="Input &amp; HID Diagnostics Lab" width="420" />
         </a><br />
-        <sub><b>Wi-Fi Analyzer (Native Win32 WLAN)</b></sub>
-      </td>
-      <td align="center" width="50%">
-        <a href="images/showcase/startup-apps.png">
-          <img src="images/showcase/startup-apps.png" alt="Startup Apps Manager" width="420" />
-        </a><br />
-        <sub><b>Startup Apps Manager</b></sub>
+        <sub><b>Input &amp; HID Diagnostics Lab</b></sub>
       </td>
     </tr>
     <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/app-center.png">
+          <img src="images/showcase/app-center.png" alt="App Center — Installed Apps" width="420" />
+        </a><br />
+        <sub><b>App Center — Installed Apps</b></sub>
+      </td>
       <td align="center" width="50%">
         <a href="images/showcase/app-center-install-catalog.png">
           <img src="images/showcase/app-center-install-catalog.png" alt="App Center — Curated Install Catalog" width="420" />
         </a><br />
         <sub><b>App Center — Curated Install Catalog</b></sub>
       </td>
+    </tr>
+    <tr>
       <td align="center" width="50%">
         <a href="images/showcase/gaming-library.png">
           <img src="images/showcase/gaming-library.png" alt="Gaming Library — Multi-Store" width="420" />
         </a><br />
         <sub><b>Gaming Library — Multi-Store</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/wifi-analyzer.png">
+          <img src="images/showcase/wifi-analyzer.png" alt="Wi-Fi Analyzer (Native Win32 WLAN)" width="420" />
+        </a><br />
+        <sub><b>Wi-Fi Analyzer (Native Win32 WLAN)</b></sub>
       </td>
     </tr>
     <tr>
@@ -273,12 +315,104 @@ For full changelogs (`v2.4.6` → `v2.2`), see **[Release Notes](https://github.
     </tr>
     <tr>
       <td align="center" width="50%">
+        <a href="images/showcase/startup-apps.png">
+          <img src="images/showcase/startup-apps.png" alt="Startup Apps Manager" width="420" />
+        </a><br />
+        <sub><b>Startup Apps Manager</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/devices-and-drivers.png">
+          <img src="images/showcase/devices-and-drivers.png" alt="Devices &amp; Drivers Inspector" width="420" />
+        </a><br />
+        <sub><b>Devices &amp; Drivers Inspector</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/smart-alerts.png">
+          <img src="images/showcase/smart-alerts.png" alt="Smart Alerts &amp; Watchdog Rules" width="420" />
+        </a><br />
+        <sub><b>Smart Alerts &amp; Watchdog Rules</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/github-manager.png">
+          <img src="images/showcase/github-manager.png" alt="GitHub Manager" width="420" />
+        </a><br />
+        <sub><b>GitHub Manager</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/plugins-sdk.png">
+          <img src="images/showcase/plugins-sdk.png" alt="Plugins &amp; Extension SDK" width="420" />
+        </a><br />
+        <sub><b>Plugins &amp; Extension SDK</b></sub>
+      </td>
+      <td align="center" width="50%">
         <a href="images/showcase/file-organizer.png">
           <img src="images/showcase/file-organizer.png" alt="File Organizer" width="420" />
         </a><br />
         <sub><b>File Organizer</b></sub>
       </td>
+    </tr>
+    <tr>
       <td align="center" width="50%">
+        <a href="images/showcase/sharing-center.png">
+          <img src="images/showcase/sharing-center.png" alt="SMB Sharing Center" width="420" />
+        </a><br />
+        <sub><b>SMB Sharing Center</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/phone-link.png">
+          <img src="images/showcase/phone-link.png" alt="Phone Link (Android Hub)" width="420" />
+        </a><br />
+        <sub><b>Phone Link (Android Hub)</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/gaming-capture-compare.png">
+          <img src="images/showcase/gaming-capture-compare.png" alt="Game Capture &amp; Compare" width="420" />
+        </a><br />
+        <sub><b>Game Capture &amp; Compare</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/backup-sync.png">
+          <img src="images/showcase/backup-sync.png" alt="Backup &amp; Folder Sync" width="420" />
+        </a><br />
+        <sub><b>Backup &amp; Folder Sync</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/battery-peripherals.png">
+          <img src="images/showcase/battery-peripherals.png" alt="Battery &amp; Power" width="420" />
+        </a><br />
+        <sub><b>Battery &amp; Power</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/wsl-manager.png">
+          <img src="images/showcase/wsl-manager.png" alt="WSL Manager" width="420" />
+        </a><br />
+        <sub><b>WSL Manager</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="50%">
+        <a href="images/showcase/docker-services.png">
+          <img src="images/showcase/docker-services.png" alt="Docker &amp; Local Dev Services" width="420" />
+        </a><br />
+        <sub><b>Docker &amp; Local Dev Services</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <a href="images/showcase/ssh-certs.png">
+          <img src="images/showcase/ssh-certs.png" alt="SSH Host Launcher &amp; Certificate Inspector" width="420" />
+        </a><br />
+        <sub><b>SSH Host Launcher &amp; Certificate Inspector</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" colspan="2">
         <a href="images/showcase/jira-manager.png">
           <img src="images/showcase/jira-manager.png" alt="Jira Manager" width="420" />
         </a><br />

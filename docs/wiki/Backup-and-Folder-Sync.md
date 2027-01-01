@@ -1,7 +1,6 @@
 # 💾 Backup & Folder Sync
 
-<!-- SCREENSHOT: backup-sync.png -->
-*![Backup and Folder Sync Screenshot Placeholder](assets/backup-sync.png)*
+![Backup & Folder Sync](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/backup-sync.png)
 
 Menu location: **`🛡️ Ops & Guard`** → **`💾 Backup & Folder Sync`**.
 

@@ -2,8 +2,7 @@
 
 RustCoreWatch is designed from the ground up to be modular and hackable — both visually (Themes, Per-Card Typography, Layout Profiles) and programmatically via the **Plugin / Extension SDK (`System → 🧩 Plugins & SDK`)**.
 
-<!-- SCREENSHOT: plugins-sdk.png -->
-*![Plugins and SDK Screenshot Placeholder](assets/plugins-sdk.png)*
+![Plugins & Extension SDK](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/plugins-sdk.png)
 
 ---
 

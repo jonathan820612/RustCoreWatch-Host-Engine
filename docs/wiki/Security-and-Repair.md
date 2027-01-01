@@ -1,7 +1,6 @@
 # 🛡️ Security & Repair
 
-<!-- SCREENSHOT: security-repair.png -->
-*![Security and Repair Screenshot Placeholder](assets/security-repair.png)*
+![Security Posture & Repair Toolkit](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/security-repair.png)
 
 Menu location: **`🛡️ Ops & Guard`** → **`🛡️ Security & Repair`**.
 

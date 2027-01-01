@@ -1,7 +1,6 @@
 # 🧩 Modules Hub & Unified Setup Wizard
 
-<!-- SCREENSHOT: modules-hub.png -->
-*![Modules Hub Screenshot Placeholder](assets/modules-hub.png)*
+![Module Hub](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/modules-hub.png)
 
 Header location: Top Navigation Bar → **`🧩`** (**Module Hub**), or first-boot **Setup Wizard (Step 4)**.
 

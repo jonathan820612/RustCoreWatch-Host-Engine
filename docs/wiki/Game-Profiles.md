@@ -1,7 +1,6 @@
 # 🎮 Game Profiles (CPU Topology, EcoQoS & Triggers)
 
-<!-- SCREENSHOT: game-profiles.png -->
-*![Game Profiles Screenshot Placeholder](assets/game-profiles.png)*
+![Per-Game Performance Profiles](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/game-profiles.png)
 
 Menu location: **`🎮 Gaming` → `🎮 Game Profiles`**.
 

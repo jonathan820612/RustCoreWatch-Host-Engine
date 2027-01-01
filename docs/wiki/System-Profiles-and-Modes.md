@@ -1,7 +1,6 @@
 # ⚡ System Profiles & Modes *(Includes Automation Scenes)*
 
-<!-- SCREENSHOT: system-profiles.png -->
-*![System Profiles Screenshot Placeholder](assets/system-profiles.png)*
+![System Profiles & Automation Scenes](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/system-profiles.png)
 
 Menu location: **`🧰 System`** → **`⚡ System Profiles & Modes`** (or quick switcher via Header Mode Pill `🖥️ Normal`).
 

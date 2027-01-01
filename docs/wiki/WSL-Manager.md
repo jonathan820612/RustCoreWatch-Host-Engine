@@ -1,7 +1,6 @@
 # 🐧 WSL Manager
 
-<!-- SCREENSHOT: wsl-manager.png -->
-*![WSL Manager Screenshot Placeholder](assets/wsl-manager.png)*
+![WSL Manager](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/wsl-manager.png)
 
 Menu location: **`💻 Dev & Work`** → **`🐧 WSL Manager`**.
 

@@ -1,7 +1,6 @@
 # 🔔 Smart Alerts & Watchdog
 
-<!-- SCREENSHOT: smart-alerts.png -->
-*![Smart Alerts Screenshot Placeholder](assets/smart-alerts.png)*
+![Smart Alerts & Watchdog Rules](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/smart-alerts.png)
 
 Menu location: **`🛡️ Ops & Guard`** → **`🔔 Smart Alerts & Watchdog`** (or Header **`🔔`** Bell).
 
