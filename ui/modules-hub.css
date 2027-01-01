@@ -666,6 +666,45 @@
 .mod-kpi-chip.tone-crit strong { color: #fc8181; }
 .mod-kpi-chip.tone-purple { border-color: rgba(159, 122, 234, 0.55); }
 .mod-kpi-chip.tone-purple strong { color: #c4b5fd; }
+.mesh-timed-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+.mesh-timed-input {
+    flex: 0 0 auto;
+    height: 26px;
+    min-height: 26px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--cw-border-strong);
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+    color: var(--cw-text-primary);
+    font-size: calc(11.5px * var(--cw-font-scale, 1));
+    font-variant-numeric: tabular-nums;
+    outline: none;
+}
+.mesh-timed-input:focus {
+    border-color: var(--cw-accent-light);
+}
+.mesh-timed-mins {
+    width: 66px;
+}
+.mesh-timed-at {
+    width: 112px;
+}
+.mesh-peer-tel-slot,
+.mesh-peer-sd-slot {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.mesh-peer-tel-slot:empty,
+.mesh-peer-sd-slot:empty {
+    display: none;
+}
 .mesh-timed-mode {
     display: inline-flex;
     align-items: center;
@@ -1219,6 +1258,7 @@ html[data-color-scheme="light"] .mod-kpi-chip.tone-purple strong { color: #6d28d
     word-break: break-word;
 }
 .mesh-log-ok { border-left-color: #48bb78; color: #9ae6b4; }
+.mesh-log-warn { border-left-color: #ecc94b; color: #faf089; }
 .mesh-log-err { border-left-color: #f56565; color: #feb2b2; }
 .mesh-log-info { border-left-color: var(--cw-accent-soft); color: var(--cw-text-secondary); }
 .mesh-prereq-grid {

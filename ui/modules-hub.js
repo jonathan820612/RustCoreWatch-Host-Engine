@@ -3461,135 +3461,69 @@ function createModulesHub(invoke, helpers) {
     }
 
     let meshData = null;
+    let meshPeerListSig = "";
+    let meshChatSig = "";
+    let meshChatPeerSig = "";
+    let meshAuditSig = "";
+    let meshDiscSig = "";
+    let meshPendingSig = "";
+    let meshLocalRdSig = "";
+    let meshDeferredRender = false;
     const openTimedShutdownPeers = new Set();
     const timedShutdownDrafts = new Map();
-    function renderLanMesh(state) {
-        meshData = state;
-        const focusedTimedPeer = document.activeElement?.dataset?.timedShutdownPeer || null;
-        const idEl = byId("mesh-identity");
-        const togBtn = byId("mesh-toggle-btn");
-        const pendingBox = byId("mesh-pending-box");
-        const discGrid = byId("mesh-discovered-grid");
-        const peersGrid = byId("mesh-peers-grid");
-        const auditRows = byId("mesh-audit-rows");
-        if (!idEl || !togBtn || !discGrid || !peersGrid) return;
 
-        const formatRustdeskId = (raw) => {
-            const d = String(raw || "").replace(/\D/g, "");
-            if (d.length === 10) return `${d.slice(0, 1)} ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7)}`;
-            if (d.length === 9) return `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`;
-            return d || String(raw || "");
-        };
-        if (state.enabled) {
-            idEl.textContent = `ONLINE · ${state.deviceName} · Port ${state.tcpPort} · MAC ${state.macAddress || "—"}`;
-            togBtn.textContent = "Disable LAN Mesh";
-            togBtn.className = "console-clear-btn btn-danger";
-        } else {
-            idEl.textContent = "LAN Mesh is OFF (zero listening ports, strict opt-in).";
-            togBtn.textContent = "Enable LAN Mesh";
-            togBtn.className = "console-clear-btn btn-accent-action";
-        }
-        const directWrap = byId("mesh-rustdesk-direct-wrap");
-        const directCb = byId("mesh-rustdesk-direct-ip");
-        if (directWrap && directCb) {
-            directWrap.hidden = !state.installedTools?.rustdesk;
-            directCb.checked = Boolean(state.installedTools?.rustdeskDirectIp);
-        }
-        const refreshRdBtn = byId("mesh-refresh-rustdesk-btn");
-        if (refreshRdBtn) {
-            refreshRdBtn.hidden = !state.installedTools?.rustdesk;
-        }
-        const localRdBar = byId("mesh-local-rustdesk-bar");
-        if (localRdBar) {
-            localRdBar.replaceChildren();
-            if (state.installedTools?.rustdesk) {
-                localRdBar.hidden = false;
-                const rdId = state.installedTools?.rustdeskId || "";
-                const rdPw = state.installedTools?.rustdeskPassword || "";
-                localRdBar.append(element("span", "", `Local RustDesk ID: ${rdId ? formatRustdeskId(rdId) : "Unavailable"}`));
-                if (rdId) {
-                    const copyIdBtn = actionButton("📋 Copy ID", () => {
-                        void navigator.clipboard?.writeText(rdId);
-                        toast(`Copied local RustDesk ID (${formatRustdeskId(rdId)})`, "ok");
-                    });
-                    copyIdBtn.className = "console-clear-btn";
-                    copyIdBtn.style.marginLeft = "6px";
-                    localRdBar.append(copyIdBtn);
-                }
-                localRdBar.append(element("span", "", " · Local Password: "));
-                if (rdPw) {
-                    const pwSpan = element("span", "cw-sensitive", rdPw);
-                    pwSpan.dataset.sensitive = "true";
-                    const copyPwBtn = actionButton("📋 Copy PW", () => {
-                        void navigator.clipboard?.writeText(rdPw);
-                        toast("Copied local RustDesk password", "ok");
-                    });
-                    copyPwBtn.className = "console-clear-btn";
-                    copyPwBtn.style.marginLeft = "6px";
-                    localRdBar.append(pwSpan, copyPwBtn);
+    const formatRustdeskId = (raw) => {
+        const d = String(raw || "").replace(/\D/g, "");
+        if (d.length === 10) return `${d.slice(0, 1)} ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7)}`;
+        if (d.length === 9) return `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`;
+        return d || String(raw || "");
+    };
+
+    const fmtPeerCountdown = (expMs) => {
+        const s = Math.max(0, Math.ceil((expMs - Date.now()) / 1000));
+        const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+        const pad = (v) => String(v).padStart(2, "0");
+        return h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
+    };
+
+    const ensurePeerSdTicker = () => {
+        if (window._cwPeerSdTicker) return;
+        window._cwPeerSdTicker = setInterval(() => {
+            const badges = document.querySelectorAll("[data-peer-sd-exp]");
+            if (!badges.length) {
+                clearInterval(window._cwPeerSdTicker);
+                window._cwPeerSdTicker = null;
+                return;
+            }
+            for (const el of badges) {
+                const exp = Number(el.dataset.peerSdExp || 0);
+                const rem = Math.max(0, Math.ceil((exp - Date.now()) / 1000));
+                if (rem <= 0) {
+                    el.closest(".panel-actions")?.remove();
                 } else {
-                    localRdBar.append(element("span", "", "Hidden by RustDesk (click 🔄 Refresh RustDesk to set a session password)"));
+                    el.textContent = `⏱️ Shutting down in ${fmtPeerCountdown(exp)}`;
                 }
-            } else {
-                localRdBar.hidden = true;
             }
-        }
+        }, 1000);
+    };
 
-        if (pendingBox) {
-            pendingBox.replaceChildren();
-            pendingBox.hidden = !state.pendingRequests?.length;
-            for (const req of state.pendingRequests || []) {
-                const card = element("div", "mesh-pending-card");
-                const info = element("div", "");
-                info.append(
-                    element("strong", "", `🔐 Pairing Request from ${req.fromName} (${req.fromHost})`),
-                    element("div", "mod-card-sub", "Read this 6-digit PIN on the requesting PC to approve pairing:")
-                );
-                const right = element("div", "panel-actions");
-                const denyBtn = actionButton("Deny", () => void runMeshAction({ kind: "deny_pending", id: req.id }, denyBtn));
-                denyBtn.className = "console-clear-btn btn-danger";
-                right.append(element("span", "mesh-pin-code", req.pin), denyBtn);
-                card.append(info, right);
-                pendingBox.append(card);
-            }
+    const updatePeerLiveSlots = (card, p, state) => {
+        const tel = state.peerTelemetry?.[p.nodeId] || null;
+        const statusPill = card.querySelector("[data-peer-status-pill]");
+        if (statusPill) {
+            const nextTxt = tel ? `ONLINE · v${tel.version || "?"}` : "PAIRED";
+            const nextCls = `diag-pill diag-${tel ? "ok" : "neutral"}`;
+            if (statusPill.textContent !== nextTxt) statusPill.textContent = nextTxt;
+            if (statusPill.className !== nextCls) statusPill.className = nextCls;
         }
-
-        discGrid.replaceChildren();
-        const unpaired = (state.discovered || []).filter((d) => !d.alreadyPaired);
-        for (const d of unpaired) {
-            const card = element("div", "mod-card");
-            const head = element("div", "mod-card-head");
-            head.append(element("strong", "", `🖥️ ${d.name}`), pill(`v${d.version}`, "info"));
-            const pairBtn = actionButton("🔗 Pair (6-Digit PIN)", () => void startPairFlow(d.host, d.port, d.name, pairBtn));
-            pairBtn.className = "console-clear-btn btn-accent-action";
-            const pairRow = element("div", "panel-actions");
-            pairRow.append(pairBtn);
-            card.append(
-                head,
-                element("div", "mod-card-sub mod-mono", `${d.host}:${d.port}${d.macAddress ? " · " + d.macAddress : ""}`),
-                pairRow
-            );
-            discGrid.append(card);
-        }
-
-        peersGrid.replaceChildren();
-        if (!state.peers?.length) {
-            peersGrid.append(element("div", "mod-card", state.enabled
-                ? "No paired LAN peers yet. Enable LAN Mesh on another PC on your Wi-Fi/LAN to auto-discover it here, or click 🔗 Pair by IP."
-                : "Enable LAN Mesh above to discover other PCs running RustCoreWatch on your local network."));
-        } else {
-            for (const p of state.peers) {
-                const card = element("div", "mod-card");
-                const head = element("div", "mod-card-head");
-                const tel = state.peerTelemetry?.[p.nodeId] || null;
-                head.append(
-                    element("strong", "", `🖥️ ${p.name}`),
-                    pill(tel ? `ONLINE · v${tel.version || "?"}` : "PAIRED", tel ? "ok" : "neutral")
-                );
-                card.append(
-                    head,
-                    element("div", "mod-card-sub mod-mono", `${p.host}:${p.port}${p.macAddress ? " · MAC " + p.macAddress : ""}`)
-                );
+        const telSlot = card.querySelector("[data-peer-tel-slot]");
+        if (telSlot) {
+            const nextTelSig = tel
+                ? JSON.stringify([tel.version, Math.round(tel.cpuPct ?? -1), Math.round(tel.cpuTempC ?? -1), Math.round(tel.gpuTempC ?? -1), Math.round(tel.ramPct ?? -1), tel.minDriveFreePct, tel.uptimeHours?.toFixed(1), tel.activeProfile, tel.rustdeskId, tel.rustdeskDirectIp])
+                : `ERR:${state.peerErrors?.[p.nodeId] || ""}`;
+            if (telSlot.dataset.sig !== nextTelSig) {
+                telSlot.dataset.sig = nextTelSig;
+                telSlot.replaceChildren();
                 if (tel) {
                     const chips = element("div", "panel-actions");
                     if (tel.cpuPct != null) chips.append(pill(`CPU ${Math.round(tel.cpuPct)}%`, tel.cpuPct >= 85 ? "crit" : "info"));
@@ -3611,167 +3545,33 @@ function createModulesHub(invoke, helpers) {
                     if (tel.rustdeskDirectIp) {
                         chips.append(pill("Direct IP Ready", "ok"));
                     }
-                    card.append(chips);
+                    telSlot.append(chips);
                 } else {
                     const peerErr = state.peerErrors?.[p.nodeId];
                     if (peerErr) {
-                        card.append(element("div", "mod-card-sub", `⚠️ Telemetry poll: ${peerErr}`));
+                        telSlot.append(element("div", "mod-card-sub", `⚠️ Telemetry poll: ${peerErr}`));
                     }
                 }
-                const perms = element("div", "mesh-perm-row");
-                perms.append(element("span", "mod-card-sub", "Allow peer to access my:"));
-                const mkPerm = (lbl, checked, field) => {
-                    const label = document.createElement("label");
-                    label.className = "settings-check";
-                    const cb = document.createElement("input");
-                    cb.type = "checkbox";
-                    cb.checked = checked;
-                    cb.addEventListener("change", () => {
-                        void runMeshAction({
-                            kind: "update_permissions",
-                            node_id: p.nodeId,
-                            allow_telemetry: field === "tel" ? cb.checked : p.allowTelemetry,
-                            allow_workspace: field === "ws" ? cb.checked : p.allowWorkspace,
-                            allow_alert_forwarding: field === "al" ? cb.checked : p.allowAlertForwarding
-                        });
-                    });
-                    label.append(cb, document.createTextNode(" " + lbl));
-                    return label;
-                };
-                perms.append(
-                    mkPerm("Telemetry", p.allowTelemetry, "tel"),
-                    mkPerm("Workspace (RGB/Drop/DiagX)", p.allowWorkspace, "ws"),
-                    mkPerm("Alerts", p.allowAlertForwarding, "al")
-                );
-                card.append(perms);
-
-                const acts = element("div", "panel-actions");
-                const addAct = (label, fn, cls = "console-clear-btn") => {
-                    const b = actionButton(label, () => void fn(b));
-                    b.className = cls;
-                    acts.append(b);
-                    return b;
-                };
-                const tools = state.installedTools || {};
-                const addToolAct = (label, key, fn) => {
-                    const installed = Boolean(tools[key]);
-                    const b = addAct(label, fn, `console-clear-btn ${installed ? "btn-tool-ok" : "btn-tool-missing"}`);
-                    b.title = installed
-                        ? `${label} is installed — click to launch`
-                        : `${label} is not installed — click to install automatically via App Center (WinGet / Choco / Scoop)`;
-                    return b;
-                };
-                const runCompanionTool = (label, key, btn) => {
-                    const installed = Boolean(tools[key]);
-                    return runMeshAction(
-                        { kind: "launch_tool", node_id: p.nodeId, tool: key },
-                        btn,
-                        installed ? {} : { startMsg: `Installing ${label} via App Center (WinGet / Choco / Scoop)…` }
-                    );
-                };
-                if (p.macAddress) addAct("⚡ Wake", (b) => runMeshAction({ kind: "wake_peer", node_id: p.nodeId }, b));
-                addToolAct("🖥️ RDP", "rdp", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "rdp" }, b));
-                addToolAct("⌨️ SSH", "ssh", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "ssh" }, b));
-                addToolAct("🖱️ Deskflow", "deskflow", (b) => runCompanionTool("Deskflow", "deskflow", b));
-                addToolAct("🖥️ RustDesk", "rustdesk", async (b) => {
-                    if (!tools.rustdesk) {
-                        await runCompanionTool("RustDesk", "rustdesk", b);
-                        return;
-                    }
-                    const autoId = tel?.rustdeskId || "";
-                    const defaultTarget = autoId || "";
-                    const hint = autoId
-                        ? `Auto-detected ${p.name}'s RustDesk ID (${formatRustdeskId(autoId)}). Fallback LAN IP (${p.host}) can be entered manually if Direct IP is enabled:`
-                        : `Enter ${p.name}'s RustDesk ID (or LAN IP ${p.host} as fallback if Direct IP is enabled on the remote PC):`;
-                    const target = await askDashboard(
-                        `Connect to ${p.name} via RustDesk`,
-                        hint,
-                        { label: "RustDesk ID (primary) or LAN IP (fallback)", value: defaultTarget }
-                    );
-                    if (!target) return;
-                    const password = await askDashboard(
-                        `RustDesk Password for ${p.name}`,
-                        "Enter remote RustDesk password (leave blank to use RustDesk's built-in password prompt):",
-                        { label: "Password (optional)" }
-                    );
-                    if (password === null) return;
-                    await runMeshAction(
-                        { kind: "launch_tool", node_id: p.nodeId, tool: "rustdesk", target: target.trim(), password: password || null },
-                        b,
-                        { startMsg: `Connecting RustDesk to ${target.trim()} (${p.name})…` }
-                    );
-                });
-                addToolAct("🎮 Moonlight", "moonlight", (b) => runCompanionTool("Moonlight", "moonlight", b));
-                addAct("📋 Clipboard", async (b) => {
-                    const text = await askDashboard(`Send Clipboard to ${p.name}`, "Text to copy to peer clipboard:", { label: "Clipboard Text" });
-                    if (text) await runMeshAction({ kind: "send_clipboard", node_id: p.nodeId, text }, b, { startMsg: `Sending ${text.length} char(s) to ${p.name}'s clipboard…` });
-                });
-                addAct("📁 Drop File", async (b) => {
-                    const fp = await invoke("pick_file", { initial: null }).catch(() => null);
-                    if (fp) await runMeshAction({ kind: "send_file", node_id: p.nodeId, file_path: fp }, b, { startMsg: `Encrypting & sending '${fp.split(/[\\/]/).pop()}' to ${p.name}…` });
-                });
-                addAct("⬆️ Push Update", async (b) => {
-                    const fp = await invoke("pick_file", { initial: null }).catch(() => null);
-                    if (!fp) return;
-                    const fname = fp.split(/[\\/]/).pop() || fp;
-                    if (!fname.toLowerCase().endsWith(".exe") || !fname.toLowerCase().includes("corewatch")) {
-                        toast("Select a RustCoreWatch setup .exe installer (e.g. RustCoreWatch-2.4.0-Setup.exe).", "warn", 5000);
-                        return;
-                    }
-                    if (!(await confirmDashboardAction(
-                        `Push update to ${p.name}?`,
-                        `Encrypt & send '${fname}' to ${p.name} (requires Workspace permission enabled on ${p.name}). The target PC will verify SHA-256, show a 5-second cancellable countdown, automatically close RustCoreWatch, install the update, and relaunch.`,
-                        "Push Update"
-                    ))) return;
-                    await runMeshAction(
-                        { kind: "push_update", node_id: p.nodeId, installer_path: fp },
-                        b,
-                        { startMsg: `Encrypting & pushing '${fname}' to ${p.name}…` }
-                    );
-                });
-                addAct("💬 Message", () => {
-                    const sel = byId("mesh-chat-peer");
-                    const inp = byId("mesh-chat-input");
-                    if (sel) sel.value = p.nodeId;
-                    if (inp) {
-                        inp.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                        inp.focus();
-                    }
-                });
-                addAct("🔒 Lock", async (b) => {
-                    if (!(await confirmDashboardAction(
-                        `Lock ${p.name}?`,
-                        `This will immediately lock ${p.name} and return it to the Windows sign-in screen (requires Workspace permission enabled on ${p.name}).`,
-                        "Lock PC"
-                    ))) return;
-                    await runMeshAction({ kind: "lock_peer", node_id: p.nodeId }, b, { startMsg: `Sending lock request to ${p.name}…` });
-                }, "console-clear-btn btn-danger");
-                addAct("⏻ Shutdown", async (b) => {
-                    if (!(await confirmDashboardAction(
-                        `Shutdown ${p.name}?`,
-                        `This will gracefully shut down ${p.name} in 10 seconds (requires Workspace permission enabled on ${p.name}). Continue?`,
-                        "Shutdown PC"
-                    ))) return;
-                    await runMeshAction({ kind: "shutdown_peer", node_id: p.nodeId, delay_minutes: 0 }, b, { startMsg: `Sending shutdown request to ${p.name}…` });
-                }, "console-clear-btn btn-danger");
-                let timedBar = null;
-                const peerSdExp = (() => {
-                    const fromMap = Number(state.peerShutdowns?.[p.nodeId] || 0);
-                    if (fromMap > Date.now()) return fromMap;
-                    if (state.peerErrors?.[p.nodeId] || !tel) return 0;
-                    const fromTel = Number(tel.pendingShutdownRemainingSec || 0);
-                    return fromTel > 0 ? Date.now() + fromTel * 1000 : 0;
-                })();
-                if (peerSdExp > Date.now()) {
-                    const fmtPeerCd = (expMs) => {
-                        const s = Math.max(0, Math.ceil((expMs - Date.now()) / 1000));
-                        const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-                        const pad = (v) => String(v).padStart(2, "0");
-                        return h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
-                    };
+            }
+        }
+        const sdSlot = card.querySelector("[data-peer-sd-slot]");
+        if (sdSlot) {
+            const peerSdExp = (() => {
+                const fromMap = Number(state.peerShutdowns?.[p.nodeId] || 0);
+                if (fromMap > Date.now()) return fromMap;
+                if (state.peerErrors?.[p.nodeId] || !tel) return 0;
+                const fromTel = Number(tel.pendingShutdownRemainingSec || 0);
+                return fromTel > 0 ? Date.now() + fromTel * 1000 : 0;
+            })();
+            const existingExp = Number(sdSlot.dataset.sdExp || "0");
+            if (peerSdExp > Date.now()) {
+                // Only rebuild countdown row if expiration shifted by >3s or row isn't mounted yet
+                if (!sdSlot.querySelector("[data-peer-sd-exp]") || Math.abs(peerSdExp - existingExp) > 3000) {
+                    sdSlot.dataset.sdExp = String(peerSdExp);
+                    sdSlot.replaceChildren();
                     const sdRow = element("div", "panel-actions");
                     sdRow.style.marginTop = "4px";
-                    const sdBadge = pill(`⏱️ Shutting down in ${fmtPeerCd(peerSdExp)}`, "crit");
+                    const sdBadge = pill(`⏱️ Shutting down in ${fmtPeerCountdown(peerSdExp)}`, "crit");
                     sdBadge.dataset.peerSdExp = String(peerSdExp);
                     sdBadge.style.fontVariantNumeric = "tabular-nums";
                     const stopSdBtn = actionButton("🛑 Cancel Shutdown", async () => {
@@ -3781,284 +3581,611 @@ function createModulesHub(invoke, helpers) {
                     });
                     stopSdBtn.className = "console-clear-btn btn-danger";
                     sdRow.append(sdBadge, stopSdBtn);
-                    card.append(sdRow);
-                    if (!window._cwPeerSdTicker) {
-                        window._cwPeerSdTicker = setInterval(() => {
-                            const badges = document.querySelectorAll("[data-peer-sd-exp]");
-                            if (!badges.length) {
-                                clearInterval(window._cwPeerSdTicker);
-                                window._cwPeerSdTicker = null;
-                                return;
-                            }
-                            for (const el of badges) {
-                                const exp = Number(el.dataset.peerSdExp || 0);
-                                const rem = Math.max(0, Math.ceil((exp - Date.now()) / 1000));
-                                if (rem <= 0) {
-                                    el.closest(".panel-actions")?.remove();
-                                } else {
-                                    const h = Math.floor(rem / 3600), m = Math.floor((rem % 3600) / 60), sec = rem % 60;
-                                    const pad = (v) => String(v).padStart(2, "0");
-                                    el.textContent = `⏱️ Shutting down in ${h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`}`;
-                                }
-                            }
-                        }, 1000);
-                    }
+                    sdSlot.append(sdRow);
                 }
-                const defaultAtTime = () => {
-                    const d = new Date(Date.now() + 30 * 60_000);
-                    d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5, 0, 0);
-                    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-                };
-                const computeAtTimeDelay = (hhmm) => {
-                    if (!/^\d{2}:\d{2}$/.test(String(hhmm || ""))) return null;
-                    const [hh, mm] = hhmm.split(":").map(Number);
-                    if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
-                    const now = new Date();
-                    const target = new Date(now);
-                    target.setHours(hh, mm, 0, 0);
-                    let isTomorrow = false;
-                    if (target.getTime() <= now.getTime()) {
-                        target.setDate(target.getDate() + 1);
-                        isTomorrow = true;
+                ensurePeerSdTicker();
+            } else if (existingExp !== 0 || sdSlot.children.length) {
+                sdSlot.dataset.sdExp = "0";
+                sdSlot.replaceChildren();
+            }
+        }
+    };
+
+    const flushDeferredMeshRender = () => {
+        if (!meshDeferredRender || !meshData) return;
+        const peersGrid = byId("mesh-peers-grid");
+        if (openTimedShutdownPeers.size === 0 && (!peersGrid || !peersGrid.contains(document.activeElement))) {
+            meshDeferredRender = false;
+            renderLanMesh(meshData);
+        }
+    };
+
+    byId("mesh-peers-grid")?.addEventListener("focusout", () => {
+        if (!meshDeferredRender) return;
+        setTimeout(flushDeferredMeshRender, 0);
+    });
+
+    function renderLanMesh(state, { fromPoll = false } = {}) {
+        meshData = state;
+        const focusedTimedPeer = document.activeElement?.dataset?.timedShutdownPeer || null;
+        const idEl = byId("mesh-identity");
+        const togBtn = byId("mesh-toggle-btn");
+        const pendingBox = byId("mesh-pending-box");
+        const discGrid = byId("mesh-discovered-grid");
+        const peersGrid = byId("mesh-peers-grid");
+        const auditRows = byId("mesh-audit-rows");
+        if (!idEl || !togBtn || !discGrid || !peersGrid) return;
+
+        if (state.enabled) {
+            idEl.textContent = `ONLINE · ${state.deviceName} · Port ${state.tcpPort} · MAC ${state.macAddress || "—"}`;
+            togBtn.textContent = "Disable LAN Mesh";
+            togBtn.className = "console-clear-btn btn-danger";
+        } else {
+            idEl.textContent = "LAN Mesh is OFF (zero listening ports, strict opt-in).";
+            togBtn.textContent = "Enable LAN Mesh";
+            togBtn.className = "console-clear-btn btn-accent-action";
+        }
+        const directWrap = byId("mesh-rustdesk-direct-wrap");
+        const directCb = byId("mesh-rustdesk-direct-ip");
+        if (directWrap && directCb) {
+            directWrap.hidden = !state.installedTools?.rustdesk;
+            directCb.checked = Boolean(state.installedTools?.rustdeskDirectIp);
+        }
+        const refreshRdBtn = byId("mesh-refresh-rustdesk-btn");
+        if (refreshRdBtn) {
+            refreshRdBtn.hidden = !state.installedTools?.rustdesk;
+        }
+        const localRdBar = byId("mesh-local-rustdesk-bar");
+        if (localRdBar) {
+            const nextRdSig = `${state.installedTools?.rustdesk ? 1 : 0}|${state.installedTools?.rustdeskId || ""}|${state.installedTools?.rustdeskPassword || ""}`;
+            if (!fromPoll || nextRdSig !== meshLocalRdSig) {
+                meshLocalRdSig = nextRdSig;
+                localRdBar.replaceChildren();
+                if (state.installedTools?.rustdesk) {
+                    localRdBar.hidden = false;
+                    const rdId = state.installedTools?.rustdeskId || "";
+                    const rdPw = state.installedTools?.rustdeskPassword || "";
+                    localRdBar.append(element("span", "", `Local RustDesk ID: ${rdId ? formatRustdeskId(rdId) : "Unavailable"}`));
+                    if (rdId) {
+                        const copyIdBtn = actionButton("📋 Copy ID", () => {
+                            void navigator.clipboard?.writeText(rdId);
+                            toast(`Copied local RustDesk ID (${formatRustdeskId(rdId)})`, "ok");
+                        });
+                        copyIdBtn.className = "console-clear-btn";
+                        copyIdBtn.style.marginLeft = "6px";
+                        localRdBar.append(copyIdBtn);
                     }
-                    const mins = Math.max(1, Math.min(1440, Math.ceil((target.getTime() - now.getTime()) / 60_000)));
-                    const fmtDur = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
-                    const label = target.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-                    return { mins, isTomorrow, fmtDur, label };
-                };
-                const mountTimedBar = () => {
-                    if (timedBar) return timedBar;
-                    timedBar = element("div", "panel-actions");
-                    timedBar.style.marginTop = "6px";
-                    timedBar.style.flexWrap = "wrap";
+                    localRdBar.append(element("span", "", " · Local Password: "));
+                    if (rdPw) {
+                        const pwSpan = element("span", "cw-sensitive", rdPw);
+                        pwSpan.dataset.sensitive = "true";
+                        const copyPwBtn = actionButton("📋 Copy PW", () => {
+                            void navigator.clipboard?.writeText(rdPw);
+                            toast("Copied local RustDesk password", "ok");
+                        });
+                        copyPwBtn.className = "console-clear-btn";
+                        copyPwBtn.style.marginLeft = "6px";
+                        localRdBar.append(pwSpan, copyPwBtn);
+                    } else {
+                        localRdBar.append(element("span", "", "Hidden by RustDesk (click 🔄 Refresh RustDesk to set a session password)"));
+                    }
+                } else {
+                    localRdBar.hidden = true;
+                }
+            }
+        }
 
-                    const existing = timedShutdownDrafts.get(p.nodeId);
-                    const draft = (existing && typeof existing === "object")
-                        ? { mode: existing.mode === "at" ? "at" : "mins", mins: String(existing.mins ?? "30"), at: existing.at || defaultAtTime() }
-                        : { mode: "mins", mins: typeof existing === "string" ? existing : "30", at: defaultAtTime() };
-                    timedShutdownDrafts.set(p.nodeId, draft);
+        if (pendingBox) {
+            const nextPendingSig = (state.pendingRequests || []).map((r) => `${r.id}|${r.fromName}|${r.fromHost}|${r.pin}`).join(";");
+            if (!fromPoll || nextPendingSig !== meshPendingSig) {
+                meshPendingSig = nextPendingSig;
+                pendingBox.replaceChildren();
+                pendingBox.hidden = !state.pendingRequests?.length;
+                for (const req of state.pendingRequests || []) {
+                    const card = element("div", "mesh-pending-card");
+                    const info = element("div", "");
+                    info.append(
+                        element("strong", "", `🔐 Pairing Request from ${req.fromName} (${req.fromHost})`),
+                        element("div", "mod-card-sub", "Read this 6-digit PIN on the requesting PC to approve pairing:")
+                    );
+                    const right = element("div", "panel-actions");
+                    const denyBtn = actionButton("Deny", () => void runMeshAction({ kind: "deny_pending", id: req.id }, denyBtn));
+                    denyBtn.className = "console-clear-btn btn-danger";
+                    right.append(element("span", "mesh-pin-code", req.pin), denyBtn);
+                    card.append(info, right);
+                    pendingBox.append(card);
+                }
+            }
+        }
 
-                    const modeWrap = element("div", "mesh-timed-mode");
-                    const modeInBtn = document.createElement("button");
-                    modeInBtn.type = "button";
-                    modeInBtn.className = "mesh-timed-mode-btn";
-                    modeInBtn.textContent = "⏱ In";
-                    modeInBtn.title = "Shut down after a set number of minutes";
-                    const modeAtBtn = document.createElement("button");
-                    modeAtBtn.type = "button";
-                    modeAtBtn.className = "mesh-timed-mode-btn";
-                    modeAtBtn.textContent = "🕐 At";
-                    modeAtBtn.title = "Shut down at a specific clock time (rolls to tomorrow if earlier than now)";
-                    modeWrap.append(modeInBtn, modeAtBtn);
+        const unpaired = (state.discovered || []).filter((d) => !d.alreadyPaired);
+        const nextDiscSig = unpaired.map((d) => `${d.host}|${d.port}|${d.name}|${d.version}|${d.macAddress || ""}`).join(";");
+        if (!fromPoll || nextDiscSig !== meshDiscSig) {
+            meshDiscSig = nextDiscSig;
+            discGrid.replaceChildren();
+            for (const d of unpaired) {
+                const card = element("div", "mod-card");
+                const head = element("div", "mod-card-head");
+                head.append(element("strong", "", `🖥️ ${d.name}`), pill(`v${d.version}`, "info"));
+                const pairBtn = actionButton("🔗 Pair (6-Digit PIN)", () => void startPairFlow(d.host, d.port, d.name, pairBtn));
+                pairBtn.className = "console-clear-btn btn-accent-action";
+                const pairRow = element("div", "panel-actions");
+                pairRow.append(pairBtn);
+                card.append(
+                    head,
+                    element("div", "mod-card-sub mod-mono", `${d.host}:${d.port}${d.macAddress ? " · " + d.macAddress : ""}`),
+                    pairRow
+                );
+                discGrid.append(card);
+            }
+        }
 
-                    const minsInput = document.createElement("input");
-                    minsInput.type = "number";
-                    minsInput.min = "1";
-                    minsInput.max = "1440";
-                    minsInput.value = draft.mins;
-                    minsInput.dataset.timedShutdownPeer = p.nodeId;
-                    minsInput.className = "tab-search-input";
-                    minsInput.style.width = "72px";
-                    minsInput.title = "Minutes until shutdown (1–1440)";
-                    minsInput.addEventListener("input", () => {
-                        draft.mins = minsInput.value;
-                        timedShutdownDrafts.set(p.nodeId, draft);
-                    });
-                    const unitLbl = element("span", "mod-card-sub", "min");
+        const nextPeerSig = `${state.enabled ? 1 : 0}|${JSON.stringify(state.installedTools || {})}|` +
+            (state.peers || []).map((p) => `${p.nodeId}|${p.name}|${p.host}|${p.port}|${p.macAddress || ""}|${p.allowTelemetry ? 1 : 0}|${p.allowWorkspace ? 1 : 0}|${p.allowAlertForwarding ? 1 : 0}`).join(";");
+        const peersActive = openTimedShutdownPeers.size > 0 || Boolean(peersGrid.contains(document.activeElement));
+        const hasRenderedCards = Boolean(peersGrid.querySelector("[data-peer-node-id]"));
 
-                    const timeInput = document.createElement("input");
-                    timeInput.type = "time";
-                    timeInput.value = draft.at;
-                    timeInput.dataset.timedShutdownPeer = p.nodeId;
-                    timeInput.className = "tab-search-input";
-                    timeInput.style.width = "108px";
-                    timeInput.title = "Local clock time for shutdown";
-                    const atPreview = element("span", "mod-card-sub", "");
+        if (fromPoll && (peersActive || (nextPeerSig === meshPeerListSig && hasRenderedCards))) {
+            if (nextPeerSig !== meshPeerListSig) {
+                meshDeferredRender = true;
+            }
+            const peerById = new Map((state.peers || []).map((p) => [p.nodeId, p]));
+            for (const card of peersGrid.querySelectorAll("[data-peer-node-id]")) {
+                const p = peerById.get(card.dataset.peerNodeId);
+                if (p) updatePeerLiveSlots(card, p, state);
+            }
+        } else {
+            meshPeerListSig = nextPeerSig;
+            meshDeferredRender = false;
+            peersGrid.replaceChildren();
+            if (!state.peers?.length) {
+                peersGrid.append(element("div", "mod-card", state.enabled
+                    ? "No paired LAN peers yet. Enable LAN Mesh on another PC on your Wi-Fi/LAN to auto-discover it here, or click 🔗 Pair by IP."
+                    : "Enable LAN Mesh above to discover other PCs running RustCoreWatch on your local network."));
+            } else {
+                for (const p of state.peers) {
+                    const card = element("div", "mod-card");
+                    card.dataset.peerNodeId = p.nodeId;
+                    const head = element("div", "mod-card-head");
+                    const tel = state.peerTelemetry?.[p.nodeId] || null;
+                    const statusPill = pill(tel ? `ONLINE · v${tel.version || "?"}` : "PAIRED", tel ? "ok" : "neutral");
+                    statusPill.dataset.peerStatusPill = p.nodeId;
+                    head.append(element("strong", "", `🖥️ ${p.name}`), statusPill);
+                    card.append(
+                        head,
+                        element("div", "mod-card-sub mod-mono", `${p.host}:${p.port}${p.macAddress ? " · MAC " + p.macAddress : ""}`)
+                    );
+                    const telSlot = element("div", "mesh-peer-tel-slot");
+                    telSlot.dataset.peerTelSlot = p.nodeId;
+                    card.append(telSlot);
 
-                    const syncAtPreview = () => {
-                        const info = computeAtTimeDelay(timeInput.value);
-                        atPreview.textContent = info
-                            ? (info.isTomorrow ? `tomorrow · ${info.fmtDur}` : `in ${info.fmtDur}`)
-                            : "pick time";
+                    const perms = element("div", "mesh-perm-row");
+                    perms.append(element("span", "mod-card-sub", "Allow peer to access my:"));
+                    const mkPerm = (lbl, checked, field) => {
+                        const label = document.createElement("label");
+                        label.className = "settings-check";
+                        const cb = document.createElement("input");
+                        cb.type = "checkbox";
+                        cb.checked = checked;
+                        cb.addEventListener("change", () => {
+                            void runMeshAction({
+                                kind: "update_permissions",
+                                node_id: p.nodeId,
+                                allow_telemetry: field === "tel" ? cb.checked : p.allowTelemetry,
+                                allow_workspace: field === "ws" ? cb.checked : p.allowWorkspace,
+                                allow_alert_forwarding: field === "al" ? cb.checked : p.allowAlertForwarding
+                            });
+                        });
+                        label.append(cb, document.createTextNode(" " + lbl));
+                        return label;
                     };
-                    timeInput.addEventListener("input", () => {
-                        draft.at = timeInput.value;
-                        timedShutdownDrafts.set(p.nodeId, draft);
-                        syncAtPreview();
-                    });
+                    perms.append(
+                        mkPerm("Telemetry", p.allowTelemetry, "tel"),
+                        mkPerm("Workspace (RGB/Drop/DiagX)", p.allowWorkspace, "ws"),
+                        mkPerm("Alerts", p.allowAlertForwarding, "al")
+                    );
+                    card.append(perms);
 
-                    const syncModeUi = () => {
-                        const isAt = draft.mode === "at";
-                        modeInBtn.classList.toggle("active", !isAt);
-                        modeAtBtn.classList.toggle("active", isAt);
-                        minsInput.hidden = isAt;
-                        unitLbl.hidden = isAt;
-                        timeInput.hidden = !isAt;
-                        atPreview.hidden = !isAt;
-                        if (isAt) syncAtPreview();
+                    const acts = element("div", "panel-actions");
+                    const addAct = (label, fn, cls = "console-clear-btn") => {
+                        const b = actionButton(label, () => void fn(b));
+                        b.className = cls;
+                        acts.append(b);
+                        return b;
                     };
-                    modeInBtn.addEventListener("click", () => {
-                        draft.mode = "mins";
-                        timedShutdownDrafts.set(p.nodeId, draft);
-                        syncModeUi();
-                        minsInput.focus();
+                    const tools = state.installedTools || {};
+                    const addToolAct = (label, key, fn) => {
+                        const installed = Boolean(tools[key]);
+                        const b = addAct(label, fn, `console-clear-btn ${installed ? "btn-tool-ok" : "btn-tool-missing"}`);
+                        b.title = installed
+                            ? `${label} is installed — click to launch`
+                            : `${label} is not installed — click to install automatically via App Center (WinGet / Choco / Scoop)`;
+                        return b;
+                    };
+                    const runCompanionTool = (label, key, btn) => {
+                        const installed = Boolean(tools[key]);
+                        return runMeshAction(
+                            { kind: "launch_tool", node_id: p.nodeId, tool: key },
+                            btn,
+                            installed ? {} : { startMsg: `Installing ${label} via App Center (WinGet / Choco / Scoop)…` }
+                        );
+                    };
+                    if (p.macAddress) addAct("⚡ Wake", (b) => runMeshAction({ kind: "wake_peer", node_id: p.nodeId }, b));
+                    addToolAct("🖥️ RDP", "rdp", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "rdp" }, b));
+                    addToolAct("⌨️ SSH", "ssh", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "ssh" }, b));
+                    addToolAct("🖱️ Deskflow", "deskflow", (b) => runCompanionTool("Deskflow", "deskflow", b));
+                    addToolAct("🖥️ RustDesk", "rustdesk", async (b) => {
+                        if (!tools.rustdesk) {
+                            await runCompanionTool("RustDesk", "rustdesk", b);
+                            return;
+                        }
+                        const liveTel = meshData?.peerTelemetry?.[p.nodeId] || tel;
+                        const autoId = liveTel?.rustdeskId || "";
+                        const defaultTarget = autoId || "";
+                        const hint = autoId
+                            ? `Auto-detected ${p.name}'s RustDesk ID (${formatRustdeskId(autoId)}). Fallback LAN IP (${p.host}) can be entered manually if Direct IP is enabled:`
+                            : `Enter ${p.name}'s RustDesk ID (or LAN IP ${p.host} as fallback if Direct IP is enabled on the remote PC):`;
+                        const target = await askDashboard(
+                            `Connect to ${p.name} via RustDesk`,
+                            hint,
+                            { label: "RustDesk ID (primary) or LAN IP (fallback)", value: defaultTarget }
+                        );
+                        if (!target) return;
+                        const password = await askDashboard(
+                            `RustDesk Password for ${p.name}`,
+                            "Enter remote RustDesk password (leave blank to use RustDesk's built-in password prompt):",
+                            { label: "Password (optional)" }
+                        );
+                        if (password === null) return;
+                        await runMeshAction(
+                            { kind: "launch_tool", node_id: p.nodeId, tool: "rustdesk", target: target.trim(), password: password || null },
+                            b,
+                            { startMsg: `Connecting RustDesk to ${target.trim()} (${p.name})…` }
+                        );
                     });
-                    modeAtBtn.addEventListener("click", () => {
-                        draft.mode = "at";
-                        timedShutdownDrafts.set(p.nodeId, draft);
-                        syncModeUi();
-                        timeInput.focus();
+                    addToolAct("🎮 Moonlight", "moonlight", (b) => runCompanionTool("Moonlight", "moonlight", b));
+                    addAct("📋 Clipboard", async (b) => {
+                        const text = await askDashboard(`Send Clipboard to ${p.name}`, "Text to copy to peer clipboard:", { label: "Clipboard Text" });
+                        if (text) await runMeshAction({ kind: "send_clipboard", node_id: p.nodeId, text }, b, { startMsg: `Sending ${text.length} char(s) to ${p.name}'s clipboard…` });
                     });
-
-                    const goBtn = actionButton("⏻ Schedule", async () => {
-                        let mins = 0;
-                        let confirmBody = "";
-                        let startMsg = "";
-                        if (draft.mode === "at") {
-                            const info = computeAtTimeDelay(timeInput.value);
-                            if (!info) {
-                                toast("Pick a valid shutdown clock time.", "warn");
-                                return;
-                            }
-                            mins = info.mins;
-                            const dayNote = info.isTomorrow ? " tomorrow" : "";
-                            confirmBody = `Schedule shutdown on ${p.name} at ${info.label}${dayNote} (in ${info.fmtDur} / ${mins} min)? ${p.name} will NOT be disturbed until then, then it will receive a 10-second shutdown.`;
-                            startMsg = `Scheduling shutdown on ${p.name} at ${info.label}${dayNote}…`;
-                        } else {
-                            mins = Math.round(Number(minsInput.value));
-                            if (!Number.isFinite(mins) || mins < 1 || mins > 1440) {
-                                toast("Enter a shutdown delay between 1 and 1440 minutes.", "warn");
-                                return;
-                            }
-                            const eta = new Date(Date.now() + mins * 60_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-                            confirmBody = `Start a ${mins}-minute host-side timer (≈ ${eta})? ${p.name} will NOT be disturbed until the timer reaches 0, then it will receive a 10-second shutdown.`;
-                            startMsg = `Scheduling ${mins}-minute shutdown on ${p.name}…`;
+                    addAct("📁 Drop File", async (b) => {
+                        const fp = await invoke("pick_file", { initial: null }).catch(() => null);
+                        if (fp) await runMeshAction({ kind: "send_file", node_id: p.nodeId, file_path: fp }, b, { startMsg: `Encrypting & sending '${fp.split(/[\\/]/).pop()}' to ${p.name}…` });
+                    });
+                    addAct("⬆️ Push Update", async (b) => {
+                        const fp = await invoke("pick_file", { initial: null }).catch(() => null);
+                        if (!fp) return;
+                        const fname = fp.split(/[\\/]/).pop() || fp;
+                        if (!fname.toLowerCase().endsWith(".exe") || !fname.toLowerCase().includes("corewatch")) {
+                            toast("Select a RustCoreWatch setup .exe installer (e.g. RustCoreWatch-2.4.0-Setup.exe).", "warn", 5000);
+                            return;
                         }
                         if (!(await confirmDashboardAction(
-                            `Timed Shutdown ${p.name}?`,
-                            confirmBody,
-                            "Schedule Shutdown"
+                            `Push update to ${p.name}?`,
+                            `Encrypt & send '${fname}' to ${p.name} (requires Workspace permission enabled on ${p.name}). The target PC will verify SHA-256, show a 5-second cancellable countdown, automatically close RustCoreWatch, install the update, and relaunch.`,
+                            "Push Update"
                         ))) return;
-                        openTimedShutdownPeers.delete(p.nodeId);
-                        timedShutdownDrafts.delete(p.nodeId);
-                        timedBar.hidden = true;
-                        await runMeshAction({ kind: "shutdown_peer", node_id: p.nodeId, delay_minutes: mins }, goBtn, {
-                            startMsg
+                        await runMeshAction(
+                            { kind: "push_update", node_id: p.nodeId, installer_path: fp },
+                            b,
+                            { startMsg: `Encrypting & pushing '${fname}' to ${p.name}…` }
+                        );
+                    });
+                    addAct("💬 Message", () => {
+                        const sel = byId("mesh-chat-peer");
+                        const inp = byId("mesh-chat-input");
+                        if (sel) sel.value = p.nodeId;
+                        if (inp) {
+                            inp.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                            inp.focus();
+                        }
+                    });
+                    addAct("🔒 Lock", async (b) => {
+                        if (!(await confirmDashboardAction(
+                            `Lock ${p.name}?`,
+                            `This will immediately lock ${p.name} and return it to the Windows sign-in screen (requires Workspace permission enabled on ${p.name}).`,
+                            "Lock PC"
+                        ))) return;
+                        await runMeshAction({ kind: "lock_peer", node_id: p.nodeId }, b, { startMsg: `Sending lock request to ${p.name}…` });
+                    }, "console-clear-btn btn-danger");
+                    addAct("⏻ Shutdown", async (b) => {
+                        if (!(await confirmDashboardAction(
+                            `Shutdown ${p.name}?`,
+                            `This will gracefully shut down ${p.name} in 10 seconds (requires Workspace permission enabled on ${p.name}). Continue?`,
+                            "Shutdown PC"
+                        ))) return;
+                        await runMeshAction({ kind: "shutdown_peer", node_id: p.nodeId, delay_minutes: 0 }, b, { startMsg: `Sending shutdown request to ${p.name}…` });
+                    }, "console-clear-btn btn-danger");
+
+                    const sdSlot = element("div", "mesh-peer-sd-slot");
+                    sdSlot.dataset.peerSdSlot = p.nodeId;
+                    card.append(sdSlot);
+
+                    let timedBar = null;
+                    const defaultAtTime = () => {
+                        const d = new Date(Date.now() + 30 * 60_000);
+                        d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5, 0, 0);
+                        return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+                    };
+                    const computeAtTimeDelay = (hhmm) => {
+                        if (!/^\d{2}:\d{2}$/.test(String(hhmm || ""))) return null;
+                        const [hh, mm] = hhmm.split(":").map(Number);
+                        if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+                        const now = new Date();
+                        const target = new Date(now);
+                        target.setHours(hh, mm, 0, 0);
+                        let isTomorrow = false;
+                        if (target.getTime() <= now.getTime()) {
+                            target.setDate(target.getDate() + 1);
+                            isTomorrow = true;
+                        }
+                        const mins = Math.max(1, Math.min(1440, Math.ceil((target.getTime() - now.getTime()) / 60_000)));
+                        const fmtDur = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
+                        const label = target.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+                        return { mins, isTomorrow, fmtDur, label };
+                    };
+                    const mountTimedBar = () => {
+                        if (timedBar) return timedBar;
+                        timedBar = element("div", "panel-actions mesh-timed-bar");
+
+                        const existing = timedShutdownDrafts.get(p.nodeId);
+                        const draft = (existing && typeof existing === "object")
+                            ? { mode: existing.mode === "at" ? "at" : "mins", mins: String(existing.mins ?? "30"), at: existing.at || defaultAtTime() }
+                            : { mode: "mins", mins: typeof existing === "string" ? existing : "30", at: defaultAtTime() };
+                        timedShutdownDrafts.set(p.nodeId, draft);
+
+                        const modeWrap = element("div", "mesh-timed-mode");
+                        const modeInBtn = document.createElement("button");
+                        modeInBtn.type = "button";
+                        modeInBtn.className = "mesh-timed-mode-btn";
+                        modeInBtn.textContent = "⏱ In";
+                        modeInBtn.title = "Shut down after a set number of minutes";
+                        const modeAtBtn = document.createElement("button");
+                        modeAtBtn.type = "button";
+                        modeAtBtn.className = "mesh-timed-mode-btn";
+                        modeAtBtn.textContent = "🕐 At";
+                        modeAtBtn.title = "Shut down at a specific clock time (rolls to tomorrow if earlier than now)";
+                        modeWrap.append(modeInBtn, modeAtBtn);
+
+                        const minsInput = document.createElement("input");
+                        minsInput.type = "number";
+                        minsInput.min = "1";
+                        minsInput.max = "1440";
+                        minsInput.value = draft.mins;
+                        minsInput.dataset.timedShutdownPeer = p.nodeId;
+                        minsInput.className = "mesh-timed-input mesh-timed-mins";
+                        minsInput.title = "Minutes until shutdown (1–1440)";
+                        const syncMinsDraft = () => {
+                            draft.mins = minsInput.value;
+                            timedShutdownDrafts.set(p.nodeId, draft);
+                        };
+                        minsInput.addEventListener("input", syncMinsDraft);
+                        minsInput.addEventListener("change", syncMinsDraft);
+                        const unitLbl = element("span", "mod-card-sub", "min");
+
+                        const timeInput = document.createElement("input");
+                        timeInput.type = "time";
+                        timeInput.value = draft.at;
+                        timeInput.dataset.timedShutdownPeer = p.nodeId;
+                        timeInput.className = "mesh-timed-input mesh-timed-at";
+                        timeInput.title = "Local clock time for shutdown";
+                        const atPreview = element("span", "mod-card-sub", "");
+
+                        const syncAtPreview = () => {
+                            const info = computeAtTimeDelay(timeInput.value);
+                            atPreview.textContent = info
+                                ? (info.isTomorrow ? `tomorrow · ${info.fmtDur}` : `in ${info.fmtDur}`)
+                                : "pick time";
+                        };
+                        const syncAtDraft = () => {
+                            draft.at = timeInput.value;
+                            timedShutdownDrafts.set(p.nodeId, draft);
+                            syncAtPreview();
+                        };
+                        timeInput.addEventListener("input", syncAtDraft);
+                        timeInput.addEventListener("change", syncAtDraft);
+
+                        const syncModeUi = () => {
+                            const isAt = draft.mode === "at";
+                            modeInBtn.classList.toggle("active", !isAt);
+                            modeAtBtn.classList.toggle("active", isAt);
+                            minsInput.hidden = isAt;
+                            unitLbl.hidden = isAt;
+                            timeInput.hidden = !isAt;
+                            atPreview.hidden = !isAt;
+                            if (isAt) syncAtPreview();
+                        };
+                        modeInBtn.addEventListener("click", () => {
+                            draft.mode = "mins";
+                            timedShutdownDrafts.set(p.nodeId, draft);
+                            syncModeUi();
+                            minsInput.focus();
                         });
+                        modeAtBtn.addEventListener("click", () => {
+                            draft.mode = "at";
+                            timedShutdownDrafts.set(p.nodeId, draft);
+                            syncModeUi();
+                            timeInput.focus();
+                        });
+
+                        const goBtn = actionButton("⏻ Schedule", async () => {
+                            let mins = 0;
+                            let confirmBody = "";
+                            let startMsg = "";
+                            if (draft.mode === "at") {
+                                const info = computeAtTimeDelay(timeInput.value);
+                                if (!info) {
+                                    toast("Pick a valid shutdown clock time.", "warn");
+                                    return;
+                                }
+                                mins = info.mins;
+                                const dayNote = info.isTomorrow ? " tomorrow" : "";
+                                confirmBody = `Schedule shutdown on ${p.name} at ${info.label}${dayNote} (in ${info.fmtDur} / ${mins} min)? ${p.name} will NOT be disturbed until then, then it will receive a 10-second shutdown.`;
+                                startMsg = `Scheduling shutdown on ${p.name} at ${info.label}${dayNote}…`;
+                            } else {
+                                mins = Math.round(Number(minsInput.value));
+                                if (!Number.isFinite(mins) || mins < 1 || mins > 1440) {
+                                    toast("Enter a shutdown delay between 1 and 1440 minutes.", "warn");
+                                    return;
+                                }
+                                const eta = new Date(Date.now() + mins * 60_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+                                confirmBody = `Start a ${mins}-minute host-side timer (≈ ${eta})? ${p.name} will NOT be disturbed until the timer reaches 0, then it will receive a 10-second shutdown.`;
+                                startMsg = `Scheduling ${mins}-minute shutdown on ${p.name}…`;
+                            }
+                            if (!(await confirmDashboardAction(
+                                `Timed Shutdown ${p.name}?`,
+                                confirmBody,
+                                "Schedule Shutdown"
+                            ))) return;
+                            openTimedShutdownPeers.delete(p.nodeId);
+                            timedShutdownDrafts.delete(p.nodeId);
+                            timedBar.hidden = true;
+                            await runMeshAction({ kind: "shutdown_peer", node_id: p.nodeId, delay_minutes: mins }, goBtn, {
+                                startMsg
+                            });
+                        });
+                        goBtn.className = "console-clear-btn btn-danger";
+                        const cancelBtn = actionButton("✕", () => {
+                            openTimedShutdownPeers.delete(p.nodeId);
+                            timedBar.hidden = true;
+                            flushDeferredMeshRender();
+                        });
+                        cancelBtn.className = "console-clear-btn";
+                        cancelBtn.title = "Close timed shutdown form";
+                        const onTimedKey = (ev) => {
+                            if (ev.key === "Enter") {
+                                ev.preventDefault();
+                                goBtn.click();
+                            } else if (ev.key === "Escape") {
+                                ev.preventDefault();
+                                cancelBtn.click();
+                            }
+                        };
+                        minsInput.addEventListener("keydown", onTimedKey);
+                        timeInput.addEventListener("keydown", onTimedKey);
+                        timedBar.append(modeWrap, minsInput, unitLbl, timeInput, atPreview, goBtn, cancelBtn);
+                        syncModeUi();
+                        card.append(timedBar);
+                        return timedBar;
+                    };
+                    addAct("⏱️ Timed Shutdown", () => {
+                        if (openTimedShutdownPeers.has(p.nodeId)) {
+                            openTimedShutdownPeers.delete(p.nodeId);
+                            if (timedBar) timedBar.hidden = true;
+                            flushDeferredMeshRender();
+                            return;
+                        }
+                        openTimedShutdownPeers.add(p.nodeId);
+                        const bar = mountTimedBar();
+                        bar.hidden = false;
+                        bar.querySelector("input:not([hidden])")?.focus();
                     });
-                    goBtn.className = "console-clear-btn btn-danger";
-                    const cancelBtn = actionButton("✕", () => {
-                        openTimedShutdownPeers.delete(p.nodeId);
-                        timedBar.hidden = true;
+                    addAct("🩺 DiagX", async (b) => {
+                        const pre = byId("mesh-diagx-pre");
+                        const res = await runMeshAction({ kind: "pull_diagx", node_id: p.nodeId }, b, { startMsg: `Pulling UltimaDiagX crash & health brief from ${p.name}…` });
+                        if (pre && res?.msg) {
+                            pre.hidden = false;
+                            pre.textContent = res.msg;
+                        }
                     });
-                    cancelBtn.className = "console-clear-btn";
-                    timedBar.append(modeWrap, minsInput, unitLbl, timeInput, atPreview, goBtn, cancelBtn);
-                    syncModeUi();
-                    card.append(timedBar);
-                    return timedBar;
-                };
-                addAct("⏱️ Timed Shutdown", () => {
+                    addAct("Unpair", async (b) => {
+                        if (!(await confirmDashboardAction(`Unpair '${p.name}'?`, "Revoke this peer's DPAPI key and permissions?", "Unpair"))) return;
+                        await runMeshAction({ kind: "unpair", node_id: p.nodeId }, b);
+                    }, "console-clear-btn btn-danger");
+                    card.append(acts);
                     if (openTimedShutdownPeers.has(p.nodeId)) {
-                        openTimedShutdownPeers.delete(p.nodeId);
-                        if (timedBar) timedBar.hidden = true;
-                        return;
+                        const bar = mountTimedBar();
+                        bar.hidden = false;
+                        if (focusedTimedPeer === p.nodeId) {
+                            bar.querySelector("input:not([hidden])")?.focus({ preventScroll: true });
+                        }
                     }
-                    openTimedShutdownPeers.add(p.nodeId);
-                    const bar = mountTimedBar();
-                    bar.hidden = false;
-                    bar.querySelector("input:not([hidden])")?.focus();
-                });
-                addAct("🩺 DiagX", async (b) => {
-                    const pre = byId("mesh-diagx-pre");
-                    const res = await runMeshAction({ kind: "pull_diagx", node_id: p.nodeId }, b, { startMsg: `Pulling UltimaDiagX crash & health brief from ${p.name}…` });
-                    if (pre && res?.msg) {
-                        pre.hidden = false;
-                        pre.textContent = res.msg;
-                    }
-                });
-                addAct("Unpair", async (b) => {
-                    if (!(await confirmDashboardAction(`Unpair '${p.name}'?`, "Revoke this peer's DPAPI key and permissions?", "Unpair"))) return;
-                    await runMeshAction({ kind: "unpair", node_id: p.nodeId }, b);
-                }, "console-clear-btn btn-danger");
-                card.append(acts);
-                if (openTimedShutdownPeers.has(p.nodeId)) {
-                    const bar = mountTimedBar();
-                    bar.hidden = false;
-                    if (focusedTimedPeer === p.nodeId) {
-                        bar.querySelector("input:not([hidden])")?.focus({ preventScroll: true });
-                    }
+                    updatePeerLiveSlots(card, p, state);
+                    peersGrid.append(card);
                 }
-                peersGrid.append(card);
             }
         }
 
         const chatPeerSel = byId("mesh-chat-peer");
         if (chatPeerSel) {
-            const prevPeer = chatPeerSel.value;
-            chatPeerSel.replaceChildren();
-            if (!state.peers?.length) {
-                const opt = document.createElement("option");
-                opt.value = "";
-                opt.textContent = "No paired peers";
-                chatPeerSel.append(opt);
-                chatPeerSel.disabled = true;
-            } else {
-                chatPeerSel.disabled = false;
-                for (const p of state.peers) {
+            const nextChatPeerSig = (state.peers || []).map((p) => `${p.nodeId}|${p.name}|${p.host}`).join(";");
+            if ((!fromPoll || nextChatPeerSig !== meshChatPeerSig) && document.activeElement !== chatPeerSel) {
+                meshChatPeerSig = nextChatPeerSig;
+                const prevPeer = chatPeerSel.value;
+                chatPeerSel.replaceChildren();
+                if (!state.peers?.length) {
                     const opt = document.createElement("option");
-                    opt.value = p.nodeId;
-                    opt.textContent = `${p.name} (${p.host})`;
+                    opt.value = "";
+                    opt.textContent = "No paired peers";
                     chatPeerSel.append(opt);
-                }
-                if (prevPeer && state.peers.some((p) => p.nodeId === prevPeer)) {
-                    chatPeerSel.value = prevPeer;
+                    chatPeerSel.disabled = true;
+                } else {
+                    chatPeerSel.disabled = false;
+                    for (const p of state.peers) {
+                        const opt = document.createElement("option");
+                        opt.value = p.nodeId;
+                        opt.textContent = `${p.name} (${p.host})`;
+                        chatPeerSel.append(opt);
+                    }
+                    if (prevPeer && state.peers.some((p) => p.nodeId === prevPeer)) {
+                        chatPeerSel.value = prevPeer;
+                    }
                 }
             }
         }
         const chatLog = byId("mesh-chat-log");
         if (chatLog) {
-            const prevCount = Number(chatLog.dataset.msgCount || "0");
             const msgs = state.chatMessages || [];
-            chatLog.replaceChildren();
-            if (!msgs.length) {
-                chatLog.append(element("div", "mod-card-sub", "No messages yet. Select a paired PC and send a message below."));
-            } else {
-                for (const m of msgs) {
-                    const row = element("div", `mesh-chat-msg${m.outgoing ? " is-out" : ""}`);
-                    const ts = new Date(m.timestampMs || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-                    const dir = m.outgoing ? `You → ${m.toName}` : `${m.fromName} → You`;
-                    row.append(
-                        element("span", "mesh-chat-meta", `[${ts}] ${dir}: `),
-                        element("span", "mesh-chat-text", m.text)
-                    );
-                    chatLog.append(row);
+            const nextChatSig = `${msgs.length}|${msgs[msgs.length - 1]?.timestampMs || 0}`;
+            if (!fromPoll || nextChatSig !== meshChatSig) {
+                meshChatSig = nextChatSig;
+                const prevCount = Number(chatLog.dataset.msgCount || "0");
+                chatLog.replaceChildren();
+                if (!msgs.length) {
+                    chatLog.append(element("div", "mod-card-sub", "No messages yet. Select a paired PC and send a message below."));
+                } else {
+                    for (const m of msgs) {
+                        const row = element("div", `mesh-chat-msg${m.outgoing ? " is-out" : ""}`);
+                        const ts = new Date(m.timestampMs || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                        const dir = m.outgoing ? `You → ${m.toName}` : `${m.fromName} → You`;
+                        row.append(
+                            element("span", "mesh-chat-meta", `[${ts}] ${dir}: `),
+                            element("span", "mesh-chat-text", m.text)
+                        );
+                        chatLog.append(row);
+                    }
                 }
-            }
-            chatLog.dataset.msgCount = String(msgs.length);
-            if (msgs.length > prevCount) {
-                chatLog.scrollTop = chatLog.scrollHeight;
+                chatLog.dataset.msgCount = String(msgs.length);
+                if (msgs.length > prevCount) {
+                    chatLog.scrollTop = chatLog.scrollHeight;
+                }
             }
         }
 
         if (auditRows) {
-            auditRows.replaceChildren();
-            if (!state.auditLog?.length) {
-                const tr = document.createElement("tr");
-                const td = element("td", "mod-card-sub", "No peer actions recorded yet.");
-                td.colSpan = 5;
-                tr.append(td);
-                auditRows.append(tr);
-            } else {
-                for (const a of state.auditLog) {
+            const audit = state.auditLog || [];
+            const nextAuditSig = `${audit.length}|${audit[0]?.timestampMs || 0}`;
+            if (!fromPoll || nextAuditSig !== meshAuditSig) {
+                meshAuditSig = nextAuditSig;
+                auditRows.replaceChildren();
+                if (!audit.length) {
                     const tr = document.createElement("tr");
-                    tr.append(
-                        element("td", "", fmtTime(a.timestampMs)),
-                        element("td", "", a.peerName),
-                        element("td", "", a.action),
-                        element("td", "", a.detail),
-                        (() => { const td = document.createElement("td"); td.append(pill(a.allowed ? "OK" : "DENIED", a.allowed ? "ok" : "crit")); return td; })()
-                    );
+                    const td = element("td", "mod-card-sub", "No peer actions recorded yet.");
+                    td.colSpan = 5;
+                    tr.append(td);
                     auditRows.append(tr);
+                } else {
+                    for (const a of audit) {
+                        const tr = document.createElement("tr");
+                        tr.append(
+                            element("td", "", fmtTime(a.timestampMs)),
+                            element("td", "", a.peerName),
+                            element("td", "", a.action),
+                            element("td", "", a.detail),
+                            (() => { const td = document.createElement("td"); td.append(pill(a.allowed ? "OK" : "DENIED", a.allowed ? "ok" : "crit")); return td; })()
+                        );
+                        auditRows.append(tr);
+                    }
                 }
             }
         }
@@ -4069,16 +4196,17 @@ function createModulesHub(invoke, helpers) {
         const logEl = byId("mesh-console-log");
         const badge = byId("mesh-console-badge");
         const stamp = new Date().toLocaleTimeString();
-        const prefix = level === "ok" ? "[OK]" : level === "err" ? "[ERR]" : "[INFO]";
+        const lvl = String(level || "info").toLowerCase();
+        const prefix = lvl === "ok" ? "[OK]" : lvl === "err" ? "[ERR]" : lvl === "warn" ? "[WARN]" : "[INFO]";
         const line = `${stamp} ${prefix} ${message}`;
         meshConsoleLines.unshift(line);
         if (meshConsoleLines.length > 150) meshConsoleLines.length = 150;
         if (badge) {
-            badge.textContent = level === "ok" ? "OK" : level === "err" ? "ERROR" : "WORKING";
-            badge.className = `diag-pill diag-${level === "ok" ? "ok" : level === "err" ? "crit" : "neutral"}`;
+            badge.textContent = lvl === "ok" ? "OK" : lvl === "err" ? "ERROR" : lvl === "warn" ? "WARN" : "WORKING";
+            badge.className = `diag-pill diag-${lvl === "ok" ? "ok" : lvl === "err" ? "crit" : lvl === "warn" ? "warn" : "neutral"}`;
         }
         if (logEl) {
-            const row = element("div", `mesh-log-row mesh-log-${level}`, line);
+            const row = element("div", `mesh-log-row mesh-log-${lvl}`, line);
             logEl.prepend(row);
             while (logEl.children.length > 150) logEl.lastElementChild.remove();
         }
@@ -4133,6 +4261,7 @@ function createModulesHub(invoke, helpers) {
         else haMgr?.deactivate();
         if (active === "opnsense") void opnSenseMgr?.activate(focusId);
         else opnSenseMgr?.deactivate();
+        syncMeshPollTimer();
     }
     byId("homelab-subtabs")?.addEventListener("click", (ev) => {
         const btn = ev.target.closest("button[data-hl-tab]");
@@ -4273,7 +4402,7 @@ function createModulesHub(invoke, helpers) {
                         entry.badge.textContent = "✅ Pushed (5s auto-close)";
                         entry.detail.textContent = msg || "Verified & countdown started on target PC.";
                     }
-                    appendMeshConsole("OK", `[Fleet] ${p.name}: ${msg || "Update pushed."}`);
+                    logMeshEvent("ok", `[Fleet] ${p.name}: ${msg || "Update pushed."}`);
                     window.cwLog?.(`[LAN Mesh Fleet] ${p.name}: ${msg || "Update pushed."}`, "ok");
                 } catch (err) {
                     failCount++;
@@ -4283,7 +4412,7 @@ function createModulesHub(invoke, helpers) {
                         entry.badge.textContent = "❌ Failed";
                         entry.detail.textContent = errText;
                     }
-                    appendMeshConsole("ERR", `[Fleet] ${p.name}: ${errText}`);
+                    logMeshEvent("err", `[Fleet] ${p.name}: ${errText}`);
                     window.cwLog?.(`[LAN Mesh Fleet] ${p.name}: ${errText}`, "crit");
                 }
             }
@@ -4304,7 +4433,8 @@ function createModulesHub(invoke, helpers) {
         const nodeId = sel?.value || "";
         const text = inp?.value?.trim() || "";
         if (!nodeId) {
-            appendMeshConsole("WARN", "Pair with a PC first before sending a message.");
+            logMeshEvent("warn", "Pair with a PC first before sending a message.");
+            toast("Pair with a PC first before sending a message.", "warn", 4000);
             return;
         }
         if (!text) return;
@@ -4322,30 +4452,39 @@ function createModulesHub(invoke, helpers) {
     void window.__TAURI__?.event?.listen?.("lan-mesh-chat", (ev) => {
         const p = ev?.payload;
         if (p?.from && p?.text && meshData?.enabled) {
-            void invoke("lan_mesh_state").then((st) => st && renderLanMesh(st)).catch(() => {});
+            void invoke("lan_mesh_state").then((st) => st && renderLanMesh(st, { fromPoll: true })).catch(() => {});
         }
     });
 
     let meshPollTimer = null;
     let meshPollTick = 0;
+    let meshPollInFlight = false;
     function syncMeshPollTimer() {
         const panel = byId("viewHomelabPanel");
-        const active = Boolean(panel && !panel.hidden && meshData?.enabled);
+        const meshPane = byId("homelab-pane-mesh");
+        const active = Boolean(panel && !panel.hidden && (!meshPane || !meshPane.hidden) && meshData?.enabled);
         if (active && !meshPollTimer) {
             meshPollTimer = setInterval(async () => {
                 const p = byId("viewHomelabPanel");
-                if (!p || p.hidden || !meshData?.enabled) {
+                const mp = byId("homelab-pane-mesh");
+                if (!p || p.hidden || (mp && mp.hidden) || !meshData?.enabled) {
                     clearInterval(meshPollTimer);
                     meshPollTimer = null;
                     return;
                 }
-                meshPollTick += 1;
-                if (meshData?.peers?.length && meshPollTick % 2 === 0) {
-                    const res = await invoke("lan_mesh_action", { action: { kind: "refresh_peers" } }).catch(() => null);
-                    if (Array.isArray(res) && res[0]) renderLanMesh(res[0]);
-                } else {
-                    const st = await invoke("lan_mesh_state").catch(() => null);
-                    if (st) renderLanMesh(st);
+                if (meshPollInFlight) return;
+                meshPollInFlight = true;
+                try {
+                    meshPollTick += 1;
+                    if (meshData?.peers?.length && meshPollTick % 2 === 0) {
+                        const res = await invoke("lan_mesh_action", { action: { kind: "refresh_peers" } }).catch(() => null);
+                        if (Array.isArray(res) && res[0]) renderLanMesh(res[0], { fromPoll: true });
+                    } else {
+                        const st = await invoke("lan_mesh_state").catch(() => null);
+                        if (st) renderLanMesh(st, { fromPoll: true });
+                    }
+                } finally {
+                    meshPollInFlight = false;
                 }
             }, 3000);
         } else if (!active && meshPollTimer) {
