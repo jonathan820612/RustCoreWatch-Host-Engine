@@ -1,7 +1,6 @@
 # 📸 System Snapshots & Diff
 
-<!-- SCREENSHOT: snapshots-diff.png -->
-*![System Snapshots and Diff Screenshot Placeholder](assets/snapshots-diff.png)*
+![System Snapshots & Diff](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/snapshots-diff.png)
 
 Menu location: **`🛡️ Ops & Guard`** → **`📸 System Snapshots & Diff`**.
 

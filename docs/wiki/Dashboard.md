@@ -42,3 +42,15 @@ The **Dashboard** is the primary landing view (`tabDashboard`), presenting 7 mod
 ### 7. 📑 Log Console
 - Unified live activity & event stream with filter tabs (`All`, `System`, `Sources`, `Errors`), **Live System: ON/OFF** toggle (streams Windows Event Log updates on demand with `SYS`, `APP`, `PROC`, `SVC`, `DEF`, `NET`, and `HW` source badges), **Clear**, and **Copy**.
 - All in-app feedback, status receipts, and error messages from RustCoreWatch are logged permanently here with timestamps and a dedicated magenta **`RCWatch`** badge (never disappearing corner popups). Switches to a compact dropdown toolbar automatically when docked.
+
+---
+
+## Built-In Themes & Theme Studio
+
+RustCoreWatch ships with 12 built-in presets, live surface/accent pickers, card glass opacity & blur controls, RGB sync, and JSON preset import/export:
+
+![Theme Studio — Emerald Matrix](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/theme-studio-emerald-matrix.png)
+
+| Cyberpunk Neon | Amber Forge |
+| --- | --- |
+| ![Cyberpunk Neon Theme](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/theme-cyberpunk-neon.png) | ![Amber Forge Theme](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/theme-amber-forge.png) |

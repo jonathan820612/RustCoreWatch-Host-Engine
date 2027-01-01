@@ -1,6 +1,6 @@
 # 🧭 Tasks, Services & Ports
 
-![Tasks, Services & Ports Inspector](assets/tasks-ports.png)
+![Tasks, Services & Ports Inspector](https://raw.githubusercontent.com/jonathan820612/RustCoreWatch-Host-Engine/main/images/showcase/tasks-and-ports.png)
 
 Button location: Top Navigation Bar → **`🧭 Tasks & Ports`**.
 
