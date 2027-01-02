@@ -89,7 +89,14 @@
     height: 100%;
     width: 0%;
     background: linear-gradient(90deg, var(--cw-accent), #38bdf8);
-    transition: width 0.04s linear;
+    transition: width 0.04s linear, background 0.15s ease;
+}
+.gp-trigger-bar-fill.is-calibrated {
+    background: linear-gradient(90deg, #16a34a, #4ade80);
+    box-shadow: 0 0 8px rgba(74, 222, 128, 0.45);
+}
+.gp-trigger-bar-fill.is-calibrated-pending {
+    background: linear-gradient(90deg, #d97706, #fbbf24);
 }
 .gp-buttons-grid {
     display: grid;
@@ -118,6 +125,25 @@
 .gp-btn-pill.is-chatter {
     border-color: #f6e05e;
     box-shadow: 0 0 0 1px #f6e05e;
+}
+.gp-btn-pill.is-calibrated {
+    border-color: rgba(74, 222, 128, 0.7);
+    background: rgba(34, 197, 94, 0.14);
+    color: #bbf7d0;
+}
+.gp-btn-pill.is-calibrated.is-pressed {
+    background: rgba(34, 197, 94, 0.38);
+    border-color: #4ade80;
+    color: #fff;
+    box-shadow: 0 0 8px rgba(74, 222, 128, 0.45);
+}
+.gp-btn-pill.is-calibrated-pending {
+    border-color: rgba(251, 191, 36, 0.7);
+}
+.btn-fix-active {
+    background: rgba(34, 197, 94, 0.22) !important;
+    border-color: rgba(74, 222, 128, 0.75) !important;
+    color: #bbf7d0 !important;
 }
 .gp-rumble-row {
     display: flex;
@@ -335,6 +361,12 @@
 }
 .il-svg-trigger-fill {
     fill: #38bdf8;
+}
+.il-svg-part.is-calibrated .il-svg-trigger-fill {
+    fill: #4ade80;
+}
+.il-svg-part.is-calibrated .il-svg-key {
+    stroke: rgba(74, 222, 128, 0.85);
 }
 .il-svg-vector {
     stroke: #4ade80;

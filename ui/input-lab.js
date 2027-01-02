@@ -349,15 +349,19 @@ function createInputLab(invoke, opts = {}) {
         const rt = Math.max(0, Math.min(1, inp?.rt ?? 0));
         const labels = SHELL_LABELS[renderedShellStyle] || SHELL_LABELS.xbox;
 
+        const ltCal = Boolean(inp?.ltCalibrated);
+        const rtCal = Boolean(inp?.rtCalibrated);
         if (gpSvgMap.t_lt) {
             gpSvgMap.t_lt.fill.setAttribute("width", String(Math.round(gpSvgMap.t_lt.maxW * lt)));
-            gpSvgMap.t_lt.txt.textContent = `${labels.l2} ${Math.round(lt * 100)}%`;
+            gpSvgMap.t_lt.txt.textContent = `${labels.l2} ${Math.round(lt * 100)}%${ltCal ? " ✓" : ""}`;
             gpSvgMap.t_lt.g.classList.toggle("is-pressed", lt > 0.08);
+            gpSvgMap.t_lt.g.classList.toggle("is-calibrated", ltCal);
         }
         if (gpSvgMap.t_rt) {
             gpSvgMap.t_rt.fill.setAttribute("width", String(Math.round(gpSvgMap.t_rt.maxW * rt)));
-            gpSvgMap.t_rt.txt.textContent = `${labels.r2} ${Math.round(rt * 100)}%`;
+            gpSvgMap.t_rt.txt.textContent = `${labels.r2} ${Math.round(rt * 100)}%${rtCal ? " ✓" : ""}`;
             gpSvgMap.t_rt.g.classList.toggle("is-pressed", rt > 0.08);
+            gpSvgMap.t_rt.g.classList.toggle("is-calibrated", rtCal);
         }
         const moveStick = (tag, x, y) => {
             const s = gpSvgMap[`stick_${tag}`];

@@ -2,7 +2,20 @@
 
 ---
 
-## RustCoreWatch `v2.4.6` *(Latest Release)*
+## RustCoreWatch `v2.4.7` *(Latest Release)*
+
+- **🕹️ Input & HID Lab — Weak Trigger Auto-Fix & ViGEmBus Virtual Bridge Reliability (`src/vigem.rs`, `src/gamepad.rs`, `ui/gamepad-lab.js`, `ui/gamepad-lab.css`, `ui/input-lab.js`)**:
+  - Fixed a ViGEmBus virtual slot detection race where `IOCTL_XUSB_GET_USER_INDEX` returned stale `0` during `xusb22.sys` startup, falsely reporting a slot collision and immediately unplugging the virtual Xbox 360 controller even when a physical controller was connected.
+  - Wired `plugin_x360()` to submit one neutral `XusbReport::default()` to wake Windows slot assignment, added `resolve_virtual_slot()` (with unit test coverage) to prefer newly appeared XInput slots, and polled up to 2 seconds while validating occupied/free slots up front.
+  - Fixed **Auto-Fill from Measured Drift & Peaks** to automatically start the 250 Hz ViGEmBus Virtual Bridge when ViGEmBus is installed (or update live when running), guard against measuring the Virtual Bridge chip itself, restore `LT`/`RT Max` back to `100%` on a full squeeze, and avoid emitting a contradicting green toast if starting/updating the bridge fails.
+  - Added clear green/amber visual feedback across trigger progress bars, the virtual controller SVG (`LT/RT % ✓`), the button matrix pills, and the Auto-Fill button (`✓ Auto-Fix Active (Slot N)`), plus clarified the ViGEmBus status pill (`Installed (Idle)` / `Bridge Active · Slot N` / `Not Installed`).
+  - Fixed physical `sourceSlot` resolution in `buildCorrectionProfile()`, prevented W3C Gamepad slot collisions for the virtual bridge slot, persisted calibration/remap profiles in `localStorage` (`cw_gp_calibration_v1`) synced with active bridge state and `Reset Sliders`, and added an XInput vs. DirectInput registry calibration note for `VID_045E` Xbox controllers.
+- **🔋 Battery & Power — KPI Card Crash Fix (`ui/modules-hub.js`)**:
+  - Replaced undefined `kpiCard(...)` calls with `kpiChip(...)` in **Battery & Power** and **Sleep & Wake Drain Analysis** so telemetry KPIs render cleanly without `ReferenceError` failures.
+
+---
+
+## RustCoreWatch `v2.4.6`
 
 - **🕸️ CoreWatch LAN Mesh — Timed Shutdown Stability, Fleet Update Crash Fix & Polling Polish (`ui/modules-hub.js`, `ui/modules-hub.css`)**:
   - Updated `renderLanMesh()` to refresh status pills, telemetry chips, and pending shutdown countdown rows **in place** during the 3-second background poll instead of tearing down peer cards, keeping **Timed Shutdown** number/clock inputs focused and preventing the Messenger peer dropdown from snapping shut (structural changes defer until editing finishes).

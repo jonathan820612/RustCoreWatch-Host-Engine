@@ -562,7 +562,7 @@ impl VigemHandle {
         }
     }
 
-    fn plugin_x360(&self, serial_no: u32) -> Result<Option<u32>, String> {
+    fn plugin_x360(&self, serial_no: u32) -> Result<(), String> {
         let req = VigemPluginTarget {
             size: std::mem::size_of::<VigemPluginTarget>() as u32,
             serial_no,
@@ -576,16 +576,20 @@ impl VigemHandle {
             serial_no,
         };
         let _ = self.ioctl_in(IOCTL_VIGEM_WAIT_DEVICE_READY, &wait);
+        // Submit one neutral report to wake xusb22.sys slot assignment immediately.
+        let _ = self.submit_x360(serial_no, XusbReport::default());
+        Ok(())
+    }
+
+    fn get_x360_user_index(&self, serial_no: u32) -> Option<u32> {
         let mut idx = XusbGetUserIndex {
             size: std::mem::size_of::<XusbGetUserIndex>() as u32,
             serial_no,
             user_index: 0,
         };
-        let slot = self
-            .ioctl_inout(IOCTL_XUSB_GET_USER_INDEX, &mut idx)
+        self.ioctl_inout(IOCTL_XUSB_GET_USER_INDEX, &mut idx)
             .ok()
-            .map(|_| idx.user_index);
-        Ok(slot)
+            .map(|_| idx.user_index)
     }
 
     fn submit_x360(&self, serial_no: u32, report: XusbReport) -> Result<(), String> {
@@ -691,6 +695,30 @@ pub fn is_running() -> bool {
         .unwrap_or(false)
 }
 
+/// Resolves which XInput slot belongs to the newly plugged-in virtual Xbox 360 target.
+/// Prefers a slot that newly appeared in XInput after plug-in so stale `0` values returned
+/// by `IOCTL_XUSB_GET_USER_INDEX` during `xusb22.sys` startup never cause false collisions.
+fn resolve_virtual_slot(
+    before: [bool; 4],
+    after: [bool; 4],
+    reported: Option<u32>,
+    source_slot: u32,
+) -> Option<u32> {
+    for slot in 0..4 {
+        if !before[slot] && after[slot] {
+            return Some(slot as u32);
+        }
+    }
+    if let Some(s) = reported
+        && s < 4
+        && s != source_slot
+        && !before[s as usize]
+    {
+        return Some(s);
+    }
+    None
+}
+
 pub fn start_bridge(profile: CorrectionProfile) -> Result<VigemBridgeStatus, String> {
     if let Some(ac) = crate::game_profiles::detect_active_anticheat_now() {
         stop_bridge();
@@ -699,15 +727,52 @@ pub fn start_bridge(profile: CorrectionProfile) -> Result<VigemBridgeStatus, Str
         ));
     }
     stop_bridge();
-    let bus = VigemHandle::open()?;
-    let serial_no = 1u32;
-    let virtual_slot = bus.plugin_x360(serial_no)?;
-    if virtual_slot == Some(profile.source_slot) {
-        bus.unplug(serial_no);
+    let before_slots = [
+        crate::gamepad::read_raw_xinput_slot(0).is_some(),
+        crate::gamepad::read_raw_xinput_slot(1).is_some(),
+        crate::gamepad::read_raw_xinput_slot(2).is_some(),
+        crate::gamepad::read_raw_xinput_slot(3).is_some(),
+    ];
+    if profile.source_slot >= 4 || !before_slots[profile.source_slot as usize] {
         return Err(format!(
-            "Virtual controller landed on the same XInput slot ({}) as source. Connect the physical controller first.",
+            "No physical controller detected on XInput Slot {}. Connect or wake the controller first.",
             profile.source_slot + 1
         ));
+    }
+    if before_slots.iter().all(|&occupied| occupied) {
+        return Err(
+            "All 4 XInput slots are already occupied. Disconnect one controller before starting the Virtual Bridge."
+                .into(),
+        );
+    }
+
+    let bus = VigemHandle::open()?;
+    let serial_no = 1u32;
+    bus.plugin_x360(serial_no)?;
+
+    let mut virtual_slot: Option<u32> = None;
+    for _ in 0..80 {
+        let after_slots = [
+            crate::gamepad::read_raw_xinput_slot(0).is_some(),
+            crate::gamepad::read_raw_xinput_slot(1).is_some(),
+            crate::gamepad::read_raw_xinput_slot(2).is_some(),
+            crate::gamepad::read_raw_xinput_slot(3).is_some(),
+        ];
+        let reported = bus.get_x360_user_index(serial_no);
+        if let Some(slot) =
+            resolve_virtual_slot(before_slots, after_slots, reported, profile.source_slot)
+        {
+            virtual_slot = Some(slot);
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    if virtual_slot.is_none() {
+        bus.unplug(serial_no);
+        return Err(
+            "ViGEmBus created a virtual Xbox 360 target, but Windows XInput did not expose a new slot within 2s. Check Device Manager for Xbox 360 Peripherals or restart the ViGEmBus service."
+                .into(),
+        );
     }
 
     let stop = Arc::new(AtomicBool::new(false));
@@ -867,5 +932,49 @@ mod tests {
         assert!(report.s_thumb_ry < 0);
         assert!(report.s_thumb_lx < 0);
         assert!(report.s_thumb_ly < 0);
+    }
+
+    #[test]
+    fn resolves_virtual_slot_ignoring_stale_zero_index() {
+        // Physical on slot 0; driver reports stale Some(0), XInput shows slot 1 appeared -> Some(1)
+        assert_eq!(
+            resolve_virtual_slot(
+                [true, false, false, false],
+                [true, true, false, false],
+                Some(0),
+                0
+            ),
+            Some(1)
+        );
+        // Physical on slot 0; driver reports Some(1) before XInput polls -> Some(1)
+        assert_eq!(
+            resolve_virtual_slot(
+                [true, false, false, false],
+                [true, false, false, false],
+                Some(1),
+                0
+            ),
+            Some(1)
+        );
+        // Physical on slot 1; slot 0 free and newly populated -> Some(0)
+        assert_eq!(
+            resolve_virtual_slot(
+                [false, true, false, false],
+                [true, true, false, false],
+                Some(1),
+                1
+            ),
+            Some(0)
+        );
+        // No new slot appeared and driver returned stale Some(0) -> None
+        assert_eq!(
+            resolve_virtual_slot(
+                [true, false, false, false],
+                [true, false, false, false],
+                Some(0),
+                0
+            ),
+            None
+        );
     }
 }

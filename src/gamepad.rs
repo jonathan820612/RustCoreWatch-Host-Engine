@@ -1962,12 +1962,16 @@ fn write_windows_calibration(
         sub.set_raw_value("Calibration", &val)
             .map_err(|e| format!("Could not write axis {idx} calibration: {e}"))?;
     }
-    Ok(format!(
-        "Wrote custom DirectInput calibration for {} (LT max {}%, RT max {}%). Reconnect controller or restart game to apply.",
-        vid_pid.trim().to_ascii_uppercase(),
+    let upper_vp = vid_pid.trim().to_ascii_uppercase();
+    let mut msg = format!(
+        "Wrote custom DirectInput calibration for {upper_vp} (LT max {}%, RT max {}%). Reconnect controller or restart game to apply.",
         lt_max_pct.clamp(20, 100),
         rt_max_pct.clamp(20, 100)
-    ))
+    );
+    if upper_vp.starts_with("VID_045E") {
+        msg.push_str(" Note: Xbox/XInput games ignore Windows DirectInput registry calibration — keep the 250 Hz ViGEmBus Virtual Bridge running for XInput games.");
+    }
+    Ok(msg)
 }
 
 fn disable_gamepad_power_saving() -> Result<String, String> {

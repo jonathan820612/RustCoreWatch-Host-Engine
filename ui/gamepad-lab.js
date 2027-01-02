@@ -121,6 +121,7 @@ function createGamepadLab(invoke) {
     let deadzonePct = 5;
 
     // Software calibration & ViGEmBus virtual controller profile (XInput Y+ up for centers)
+    const CAL_STORAGE_KEY = "cw_gp_calibration_v1";
     const cal = {
         leftDeadzonePct: 6,
         rightDeadzonePct: 6,
@@ -143,6 +144,81 @@ function createGamepadLab(invoke) {
     let vigemStatus = null;
     let kbmStatus = null;
     let kbmProfile = null;
+
+    function clampNum(val, min, max, fallback) {
+        const n = Number(val);
+        return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+    }
+
+    function applyCalProfile(src) {
+        if (!src || typeof src !== "object") return;
+        cal.leftDeadzonePct = Math.round(clampNum(src.leftDeadzonePct, 0, 45, 6));
+        cal.rightDeadzonePct = Math.round(clampNum(src.rightDeadzonePct, 0, 45, 6));
+        cal.leftCenterX = clampNum(src.leftCenterX, -0.5, 0.5, 0);
+        cal.leftCenterY = clampNum(src.leftCenterY, -0.5, 0.5, 0);
+        cal.rightCenterX = clampNum(src.rightCenterX, -0.5, 0.5, 0);
+        cal.rightCenterY = clampNum(src.rightCenterY, -0.5, 0.5, 0);
+        cal.ltMinPct = Math.round(clampNum(src.ltMinPct, 0, 50, 0));
+        cal.ltMaxPct = Math.round(clampNum(src.ltMaxPct, 20, 100, 100));
+        if (cal.ltMaxPct < cal.ltMinPct + 10) cal.ltMaxPct = Math.min(100, cal.ltMinPct + 10);
+        cal.rtMinPct = Math.round(clampNum(src.rtMinPct, 0, 50, 0));
+        cal.rtMaxPct = Math.round(clampNum(src.rtMaxPct, 20, 100, 100));
+        if (cal.rtMaxPct < cal.rtMinPct + 10) cal.rtMaxPct = Math.min(100, cal.rtMinPct + 10);
+        cal.antiDeadzonePct = Math.round(clampNum(src.antiDeadzonePct, 0, 30, 0));
+        cal.debounceMs = Math.round(clampNum(src.debounceMs, 0, 60, 30));
+        cal.buttonMap = src.buttonMap && typeof src.buttonMap === "object" && !Array.isArray(src.buttonMap)
+            ? Object.fromEntries(Object.entries(src.buttonMap).map(([k, v]) => [String(k), String(v)]))
+            : {};
+        cal.swapSticks = Boolean(src.swapSticks);
+        cal.swapTriggers = Boolean(src.swapTriggers);
+        cal.invertLeftY = Boolean(src.invertLeftY);
+        cal.invertRightY = Boolean(src.invertRightY);
+    }
+
+    function saveCalProfile() {
+        try {
+            localStorage.setItem(CAL_STORAGE_KEY, JSON.stringify({
+                leftDeadzonePct: cal.leftDeadzonePct,
+                rightDeadzonePct: cal.rightDeadzonePct,
+                leftCenterX: cal.leftCenterX,
+                leftCenterY: cal.leftCenterY,
+                rightCenterX: cal.rightCenterX,
+                rightCenterY: cal.rightCenterY,
+                ltMinPct: cal.ltMinPct,
+                ltMaxPct: cal.ltMaxPct,
+                rtMinPct: cal.rtMinPct,
+                rtMaxPct: cal.rtMaxPct,
+                antiDeadzonePct: cal.antiDeadzonePct,
+                debounceMs: cal.debounceMs,
+                buttonMap: { ...cal.buttonMap },
+                swapSticks: Boolean(cal.swapSticks),
+                swapTriggers: Boolean(cal.swapTriggers),
+                invertLeftY: Boolean(cal.invertLeftY),
+                invertRightY: Boolean(cal.invertRightY)
+            }));
+        } catch { /* ignore */ }
+    }
+
+    function loadCalProfile() {
+        try {
+            const raw = localStorage.getItem(CAL_STORAGE_KEY);
+            if (!raw) return;
+            const parsed = JSON.parse(raw);
+            applyCalProfile(parsed);
+        } catch { /* ignore */ }
+    }
+
+    function syncRemapCheckboxes() {
+        for (const [cbId, key] of [
+            ["gp-remap-swap-sticks", "swapSticks"],
+            ["gp-remap-swap-triggers", "swapTriggers"],
+            ["gp-remap-inv-ly", "invertLeftY"],
+            ["gp-remap-inv-ry", "invertRightY"]
+        ]) {
+            const node = byId(cbId);
+            if (node) node.checked = Boolean(cal[key]);
+        }
+    }
 
     function confirmAction(title, message, label = "Confirm") {
         if (typeof confirmDashboardAction === "function") {
@@ -174,9 +250,24 @@ function createGamepadLab(invoke) {
         return Math.max(0, Math.min(1, adz + norm * (1 - adz)));
     }
 
+    function resolvePhysicalXInputSlot() {
+        const controllers = buildUnifiedControllers();
+        const active = controllers.length ? controllers[Math.min(selectedSlot, controllers.length - 1)] : null;
+        const vSlot = vigemStatus?.active && vigemStatus.virtualSlot != null ? vigemStatus.virtualSlot : null;
+        if (active && active.xinputSlot != null && active.xinputSlot !== vSlot) {
+            return active.xinputSlot;
+        }
+        if (vigemStatus?.active && vigemStatus.sourceSlot != null && vigemStatus.sourceSlot !== vSlot) {
+            return vigemStatus.sourceSlot;
+        }
+        const xslots = Array.isArray(lastXInput?.slots) ? lastXInput.slots : [];
+        const firstPhys = xslots.find((s) => s.slot !== vSlot);
+        return firstPhys ? firstPhys.slot : null;
+    }
+
     function buildCorrectionProfile() {
         return {
-            sourceSlot: selectedSlot,
+            sourceSlot: resolvePhysicalXInputSlot() ?? 0,
             leftDeadzonePct: cal.leftDeadzonePct,
             rightDeadzonePct: cal.rightDeadzonePct,
             leftCenterX: cal.leftCenterX,
@@ -195,6 +286,18 @@ function createGamepadLab(invoke) {
             invertLeftY: Boolean(cal.invertLeftY),
             invertRightY: Boolean(cal.invertRightY)
         };
+    }
+
+    function syncAutofillButtonState() {
+        const btn = byId("gp-cal-autofill");
+        if (!btn) return;
+        const hasAlteration = cal.ltMaxPct < 100 || cal.rtMaxPct < 100 || cal.ltMinPct > 0 || cal.rtMinPct > 0
+            || cal.leftCenterX !== 0 || cal.leftCenterY !== 0 || cal.rightCenterX !== 0 || cal.rightCenterY !== 0;
+        const isActiveFix = Boolean(vigemStatus?.active && hasAlteration);
+        btn.classList.toggle("btn-fix-active", isActiveFix);
+        btn.textContent = isActiveFix
+            ? `✓ Auto-Fix Active (Slot ${(vigemStatus.virtualSlot ?? 1) + 1})`
+            : "🎯 Auto-Fill from Measured Drift & Peaks";
     }
 
     function syncCalControls() {
@@ -217,6 +320,7 @@ function createGamepadLab(invoke) {
             "gp-cal-centers",
             `Resting bias: L(${cal.leftCenterX.toFixed(2)}, ${cal.leftCenterY.toFixed(2)}) · R(${cal.rightCenterX.toFixed(2)}, ${cal.rightCenterY.toFixed(2)})`
         );
+        syncAutofillButtonState();
         lastRenderKey = "";
     }
 
@@ -229,6 +333,8 @@ function createGamepadLab(invoke) {
 
     function renderVigemStatus(st) {
         vigemStatus = st;
+        lastRosterKey = "";
+        lastRenderKey = "";
         show("gp-vigem-msg", st?.message || "System-wide virtual Xbox 360 bridge standby.");
         const startBtn = byId("gp-vigem-start");
         const updBtn = byId("gp-vigem-update");
@@ -241,27 +347,34 @@ function createGamepadLab(invoke) {
             instBtn.hidden = false;
             if (st?.active) {
                 instBtn.className = "diag-pill diag-ok appmgr-pill-btn";
-                instBtn.textContent = `● ViGEmBus: Slot ${(st.virtualSlot ?? 1) + 1}`;
+                instBtn.textContent = `● Bridge Active · Slot ${(st.virtualSlot ?? 1) + 1}`;
                 instBtn.title = "Virtual Xbox 360 bridge active";
                 instBtn.disabled = true;
             } else if (st?.vigemInstalled) {
                 instBtn.className = "diag-pill diag-ok appmgr-pill-btn";
-                instBtn.textContent = "✓ ViGEmBus: ON";
-                instBtn.title = "ViGEmBus virtual controller driver installed";
+                instBtn.textContent = "✓ ViGEmBus: Installed (Idle)";
+                instBtn.title = "ViGEmBus driver installed — start Virtual Bridge or click Auto-Fill to activate";
                 instBtn.disabled = true;
             } else {
                 instBtn.className = "diag-pill diag-crit appmgr-pill-btn is-installable";
-                instBtn.textContent = "⬇ ViGEmBus: OFF";
+                instBtn.textContent = "⬇ ViGEmBus: Not Installed";
                 instBtn.title = "Click to install ViGEmBus virtual controller driver";
                 instBtn.disabled = false;
             }
         }
+        syncAutofillButtonState();
     }
 
     async function refreshVigemStatus() {
         try {
             const st = await invoke("gamepad_vigem_status");
             renderVigemStatus(st);
+            if (st?.active && st?.profile) {
+                applyCalProfile(st.profile);
+                syncCalControls();
+                syncRemapCheckboxes();
+                renderRemapGrid();
+            }
         } catch (err) {
             show("gp-vigem-msg", String(err));
         }
@@ -460,7 +573,8 @@ function createGamepadLab(invoke) {
         xslots.forEach((xs, xi) => {
             const xHid = (lastXInput?.hidControllers || []).find((c) => String(c.vid || "").replace(/^0x/i, "").toUpperCase() === "045E");
             const shellStyle = "xbox";
-            const w3cPad = xboxPads[xi] || xboxPads[xs.slot] || null;
+            const isVirtualBridge = Boolean(vigemStatus?.active && vigemStatus.virtualSlot != null && xs.slot === vigemStatus.virtualSlot);
+            const w3cPad = isVirtualBridge ? null : (xboxPads[xi] || xboxPads[xs.slot] || null);
             let lx, ly, rx, ry, lt, rt, btns, source, sig;
             if (w3cPad) {
                 const axes = w3cPad.axes || [];
@@ -503,17 +617,23 @@ function createGamepadLab(invoke) {
                 source = `${xHid?.transport || "XInput"} · Native ${lastXInput?.xinputDll || "XInput"}`;
                 sig = `xinput|${xs.slot}|${xs.packetNumber}`;
             }
+            if (isVirtualBridge) {
+                source = "CoreWatch 250 Hz ViGEmBus Output";
+            }
             const deviceKey = `xinput:${xs.slot}`;
             list.push({
                 deviceKey,
                 connected: true,
-                name: xHid?.model || `Xbox / XInput Controller (Slot ${xs.slot + 1})`,
+                name: isVirtualBridge
+                    ? `Virtual Xbox 360 Bridge (Slot ${xs.slot + 1} · Corrected)`
+                    : (xHid?.model || `Xbox / XInput Controller (Slot ${xs.slot + 1})`),
                 source,
                 detectedShellStyle: shellStyle,
                 hasTouchpad: false,
                 lx, ly, rx, ry, lt, rt, btns,
-                batteryText: `${xs.batteryType} · ${xs.batteryLevel}`,
+                batteryText: isVirtualBridge ? "250 Hz Bridge · Corrected" : `${xs.batteryType} · ${xs.batteryLevel}`,
                 xinputSlot: xs.slot,
+                isVirtualBridge,
                 hardwareHz: 0,
                 hardwareAvgMs: 0,
                 isActiveInput: Boolean(btns.some((b) => b.pressed) || Math.hypot(lx, ly) > 0.25 || Math.hypot(rx, ry) > 0.25 || lt > 0.1 || rt > 0.1),
@@ -577,11 +697,11 @@ function createGamepadLab(invoke) {
     function renderPlayerRoster(controllers, inspectedIdx) {
         const host = byId("gp-player-roster");
         if (!host) return;
-        const rKey = controllers.map((c, i) => `${i}:${c.deviceKey}:${i === inspectedIdx ? 1 : 0}`).join("|");
+        const rKey = controllers.map((c, i) => `${i}:${c.deviceKey}:${i === inspectedIdx ? 1 : 0}:${c.isVirtualBridge ? 1 : 0}`).join("|");
         if (rKey === lastRosterKey) {
             for (const c of controllers) {
                 const p = rosterPills.get(c.deviceKey);
-                if (p) p.className = "diag-pill " + (c.isActiveInput ? "diag-ok" : "diag-neutral");
+                if (p) p.className = "diag-pill " + ((c.isActiveInput || c.isVirtualBridge) ? "diag-ok" : "diag-neutral");
             }
             return;
         }
@@ -605,7 +725,7 @@ function createGamepadLab(invoke) {
                 lastRenderKey = "";
             });
 
-            const statusPill = pill(c.batteryText, c.isActiveInput ? "ok" : "neutral");
+            const statusPill = pill(c.batteryText, (c.isActiveInput || c.isVirtualBridge) ? "ok" : "neutral");
             rosterPills.set(c.deviceKey, statusPill);
             chip.append(
                 el("span", "gp-player-badge", `P${idx + 1}`),
@@ -670,7 +790,7 @@ function createGamepadLab(invoke) {
             lastPacketTime = now;
             lastPacketSig = inp.sig;
         }
-        const calKey = `${cal.leftDeadzonePct},${cal.rightDeadzonePct},${cal.leftCenterX},${cal.leftCenterY},${cal.rightCenterX},${cal.rightCenterY},${cal.ltMinPct},${cal.ltMaxPct},${cal.rtMinPct},${cal.rtMaxPct},${cal.antiDeadzonePct}`;
+        const calKey = `${cal.leftDeadzonePct},${cal.rightDeadzonePct},${cal.leftCenterX},${cal.leftCenterY},${cal.rightCenterX},${cal.rightCenterY},${cal.ltMinPct},${cal.ltMaxPct},${cal.rtMinPct},${cal.rtMaxPct},${cal.antiDeadzonePct},${vigemStatus?.active ? 1 : 0},${vigemStatus?.virtualSlot ?? -1}`;
         const renderKey = `${inp.connected ? 1 : 0}|${inp.name}|${inp.source}|${inp.batteryText}|${inp.sig}|${deadzonePct}|${trails.L.length}|${trails.R.length}|${calKey}`;
         if (renderKey === lastRenderKey) return;
         lastRenderKey = renderKey;
@@ -680,7 +800,21 @@ function createGamepadLab(invoke) {
         const hz = inp.hardwareHz > 0 ? inp.hardwareHz : rafHz;
         const avgDt = inp.hardwareAvgMs > 0 ? inp.hardwareAvgMs : rafAvgDt;
 
-        inputLab?.updateGamepadVisual?.(inp);
+        const isBridgedSource = Boolean(vigemStatus?.active && inp.xinputSlot != null && inp.xinputSlot === vigemStatus.sourceSlot);
+        const ltAltered = cal.ltMinPct > 0 || cal.ltMaxPct < 100;
+        const rtAltered = cal.rtMinPct > 0 || cal.rtMaxPct < 100;
+        const fixedLt = Math.round(correctTriggerPreview(inp.lt, cal.ltMinPct, cal.ltMaxPct) * 100);
+        const fixedRt = Math.round(correctTriggerPreview(inp.rt, cal.rtMinPct, cal.rtMaxPct) * 100);
+        const ltActiveFix = Boolean((isBridgedSource || inp.isVirtualBridge) && ltAltered);
+        const rtActiveFix = Boolean((isBridgedSource || inp.isVirtualBridge) && rtAltered);
+
+        inputLab?.updateGamepadVisual?.({
+            ...inp,
+            lt: (isBridgedSource && ltAltered) ? fixedLt / 100 : inp.lt,
+            rt: (isBridgedSource && rtAltered) ? fixedRt / 100 : inp.rt,
+            ltCalibrated: ltActiveFix,
+            rtCalibrated: rtActiveFix
+        });
 
         const lRes = drawStick("gp-canvas-l", inp.lx, inp.ly, trails.L, maxSectors.L, deadzonePct);
         const rRes = drawStick("gp-canvas-r", inp.rx, inp.ry, trails.R, maxSectors.R, deadzonePct);
@@ -726,18 +860,35 @@ function createGamepadLab(invoke) {
         show("gp-r-mag", `Offset: ${(rRes.mag * 100).toFixed(1)}%${rDrift ? " ⚠ DRIFT" : ""}`);
         show("gp-r-circ", `Circularity Err: ${rRes.circErr != null ? rRes.circErr.toFixed(1) + "%" : "Rotate 360°"}`);
 
-        const ltBar = byId("gp-lt-fill");
-        const rtBar = byId("gp-rt-fill");
-        if (ltBar) ltBar.style.width = `${Math.round(inp.lt * 100)}%`;
-        if (rtBar) rtBar.style.width = `${Math.round(inp.rt * 100)}%`;
-        show("gp-lt-val", `${Math.round(inp.lt * 100)}% (Peak ${Math.round(peakTriggers.L * 100)}%)`);
-        show("gp-rt-val", `${Math.round(inp.rt * 100)}% (Peak ${Math.round(peakTriggers.R * 100)}%)`);
-
         // Live Raw -> Corrected Software Preview (matches Rust ViGEmBus correction math 1:1)
-        const fixedLt = Math.round(correctTriggerPreview(inp.lt, cal.ltMinPct, cal.ltMaxPct) * 100);
-        const fixedRt = Math.round(correctTriggerPreview(inp.rt, cal.rtMinPct, cal.rtMaxPct) * 100);
         const fixedLs = correctStickMagPreview(inp.lx, inp.ly, cal.leftCenterX, cal.leftCenterY, cal.leftDeadzonePct, cal.antiDeadzonePct) * 100;
         const fixedRs = correctStickMagPreview(inp.rx, inp.ry, cal.rightCenterX, cal.rightCenterY, cal.rightDeadzonePct, cal.antiDeadzonePct) * 100;
+
+        const ltBar = byId("gp-lt-fill");
+        const rtBar = byId("gp-rt-fill");
+        if (ltBar) {
+            ltBar.style.width = `${(isBridgedSource && ltAltered) ? fixedLt : Math.round(inp.lt * 100)}%`;
+            ltBar.classList.toggle("is-calibrated", ltActiveFix);
+            ltBar.classList.toggle("is-calibrated-pending", !ltActiveFix && ltAltered);
+        }
+        if (rtBar) {
+            rtBar.style.width = `${(isBridgedSource && rtAltered) ? fixedRt : Math.round(inp.rt * 100)}%`;
+            rtBar.classList.toggle("is-calibrated", rtActiveFix);
+            rtBar.classList.toggle("is-calibrated-pending", !rtActiveFix && rtAltered);
+        }
+        show(
+            "gp-lt-val",
+            isBridgedSource && ltAltered
+                ? `Raw ${Math.round(inp.lt * 100)}% → Fixed ${fixedLt}% (Bridge Slot ${(vigemStatus.virtualSlot ?? 1) + 1})`
+                : `${Math.round(inp.lt * 100)}% (Peak ${Math.round(peakTriggers.L * 100)}%)`
+        );
+        show(
+            "gp-rt-val",
+            isBridgedSource && rtAltered
+                ? `Raw ${Math.round(inp.rt * 100)}% → Fixed ${fixedRt}% (Bridge Slot ${(vigemStatus.virtualSlot ?? 1) + 1})`
+                : `${Math.round(inp.rt * 100)}% (Peak ${Math.round(peakTriggers.R * 100)}%)`
+        );
+
         setPreviewChip("gp-prev-lt", "LT", `${Math.round(inp.lt * 100)}% → ${fixedLt}%`, fixedLt >= 98 ? "ok" : "");
         setPreviewChip("gp-prev-rt", "RT", `${Math.round(inp.rt * 100)}% → ${fixedRt}%`, fixedRt >= 98 ? "ok" : "");
         setPreviewChip("gp-prev-ls", "LS", `${(lRes.mag * 100).toFixed(1)}% → ${fixedLs.toFixed(1)}%`, lDrift && fixedLs === 0 ? "ok" : "");
@@ -768,6 +919,8 @@ function createGamepadLab(invoke) {
                 if (node) {
                     node.classList.toggle("is-pressed", b.pressed);
                     node.classList.toggle("is-chatter", (chatterCount.get(b.idx) || 0) > 0);
+                    node.classList.toggle("is-calibrated", (b.idx === 6 && ltActiveFix) || (b.idx === 7 && rtActiveFix));
+                    node.classList.toggle("is-calibrated-pending", (b.idx === 6 && !ltActiveFix && ltAltered) || (b.idx === 7 && !rtActiveFix && rtAltered));
                 }
             }
         }
@@ -783,8 +936,26 @@ function createGamepadLab(invoke) {
                 if (rDrift) notes.push(`⚠ Right Stick resting drift (${(rRes.mag * 100).toFixed(1)}%) — try Windows Calibration (joy.cpl) or raise in-game deadzone to ${recDz}%.`);
                 if (lRes.circErr != null && lRes.circErr > 12) notes.push(`⚠ Left Stick high circularity error (${lRes.circErr.toFixed(1)}%) — worn potentiometer or outer gate.`);
                 if (rRes.circErr != null && rRes.circErr > 12) notes.push(`⚠ Right Stick high circularity error (${rRes.circErr.toFixed(1)}%) — worn potentiometer or outer gate.`);
-                if (peakTriggers.L > 0.1 && peakTriggers.L < 0.95) notes.push(`⚠ Left Trigger only reached ${Math.round(peakTriggers.L * 100)}% max travel.`);
-                if (peakTriggers.R > 0.1 && peakTriggers.R < 0.95) notes.push(`⚠ Right Trigger only reached ${Math.round(peakTriggers.R * 100)}% max travel.`);
+                if (peakTriggers.L > 0.1 && peakTriggers.L < 0.95) {
+                    const peakFixedL = Math.round(correctTriggerPreview(peakTriggers.L, cal.ltMinPct, cal.ltMaxPct) * 100);
+                    if (isBridgedSource && peakFixedL >= 98) {
+                        notes.push(`✅ Left Trigger raw hardware peaked at ${Math.round(peakTriggers.L * 100)}%, actively rescaled to ${peakFixedL}% via Virtual Bridge (Slot ${(vigemStatus.virtualSlot ?? 1) + 1}).`);
+                    } else if (cal.ltMaxPct < 100 && peakFixedL >= 98) {
+                        notes.push(`⚠ Left Trigger only reached ${Math.round(peakTriggers.L * 100)}% max travel — LT Max set to ${cal.ltMaxPct}%; start the Virtual Bridge (250 Hz) below to output 100%.`);
+                    } else {
+                        notes.push(`⚠ Left Trigger only reached ${Math.round(peakTriggers.L * 100)}% max travel — click "Auto-Fill from Measured Drift & Peaks" below to compensate to 100%.`);
+                    }
+                }
+                if (peakTriggers.R > 0.1 && peakTriggers.R < 0.95) {
+                    const peakFixedR = Math.round(correctTriggerPreview(peakTriggers.R, cal.rtMinPct, cal.rtMaxPct) * 100);
+                    if (isBridgedSource && peakFixedR >= 98) {
+                        notes.push(`✅ Right Trigger raw hardware peaked at ${Math.round(peakTriggers.R * 100)}%, actively rescaled to ${peakFixedR}% via Virtual Bridge (Slot ${(vigemStatus.virtualSlot ?? 1) + 1}).`);
+                    } else if (cal.rtMaxPct < 100 && peakFixedR >= 98) {
+                        notes.push(`⚠ Right Trigger only reached ${Math.round(peakTriggers.R * 100)}% max travel — RT Max set to ${cal.rtMaxPct}%; start the Virtual Bridge (250 Hz) below to output 100%.`);
+                    } else {
+                        notes.push(`⚠ Right Trigger only reached ${Math.round(peakTriggers.R * 100)}% max travel — click "Auto-Fill from Measured Drift & Peaks" below to compensate to 100%.`);
+                    }
+                }
                 for (const [idx, cnt] of chatterCount.entries()) {
                     notes.push(`⚠ Switch chatter on ${STD_BUTTONS[idx] || "Btn " + (idx + 1)} (${cnt} rapid double-fires < 35ms).`);
                 }
@@ -920,6 +1091,7 @@ function createGamepadLab(invoke) {
         byId(id)?.addEventListener("input", (ev) => {
             setter(Number(ev.currentTarget.value) || 0);
             syncCalControls();
+            saveCalProfile();
         });
     }
     bindRange("gp-cal-ldz", (v) => { cal.leftDeadzonePct = v; });
@@ -945,6 +1117,10 @@ function createGamepadLab(invoke) {
 
     byId("gp-cal-autofill")?.addEventListener("click", async () => {
         const inp = readActiveInput();
+        if (inp.isVirtualBridge) {
+            toast("Select the physical controller (P1) before running Auto-Fill so raw hardware peaks can be measured.", "warn");
+            return;
+        }
         const notes = [];
         if (inp.connected) {
             const lMag = Math.hypot(inp.lx, inp.ly);
@@ -965,27 +1141,54 @@ function createGamepadLab(invoke) {
         if (peakTriggers.L >= 0.20 && peakTriggers.L < 0.96) {
             cal.ltMaxPct = Math.max(20, Math.min(100, Math.round(peakTriggers.L * 100) - 3));
             notes.push(`LT max ${cal.ltMaxPct}%`);
+        } else if (peakTriggers.L >= 0.96 && cal.ltMaxPct < 100) {
+            cal.ltMaxPct = 100;
+            notes.push("LT max restored to 100%");
         }
         if (peakTriggers.R >= 0.20 && peakTriggers.R < 0.96) {
             cal.rtMaxPct = Math.max(20, Math.min(100, Math.round(peakTriggers.R * 100) - 3));
             notes.push(`RT max ${cal.rtMaxPct}%`);
+        } else if (peakTriggers.R >= 0.96 && cal.rtMaxPct < 100) {
+            cal.rtMaxPct = 100;
+            notes.push("RT max restored to 100%");
         }
         syncCalControls();
+        saveCalProfile();
+        const physSlot = resolvePhysicalXInputSlot();
+        let bridgeFailed = false;
         if (vigemStatus?.active) {
             try {
                 const st = await invoke("gamepad_vigem_update", { profile: buildCorrectionProfile() });
                 renderVigemStatus(st);
                 notes.push("applied live to Virtual Bridge");
-            } catch (err) { toast(String(err), "crit"); }
+            } catch (err) {
+                bridgeFailed = true;
+                toast(String(err), "crit");
+            }
+        } else if (vigemStatus?.vigemInstalled && physSlot !== null && notes.length) {
+            try {
+                const st = await invoke("gamepad_vigem_start", { profile: buildCorrectionProfile() });
+                renderVigemStatus(st);
+                void pollXInputBackend(false);
+                notes.push(`started Virtual Bridge (Slot ${(st.virtualSlot ?? 1) + 1})`);
+            } catch (err) {
+                bridgeFailed = true;
+                show("gp-vigem-msg", String(err));
+                toast(String(err), "warn");
+            }
+        } else if (!vigemStatus?.vigemInstalled && notes.length) {
+            notes.push("install ViGEmBus or click Write Windows Calibration to apply");
         }
         const summary = notes.length
-            ? `Auto-filled calibration: ${notes.join(", ")}.`
+            ? `Auto-filled calibration: ${notes.join(", ")}.${bridgeFailed ? " (Virtual Bridge did not start — see message above.)" : ""}`
             : "Squeeze both triggers fully and release both sticks first so drift & peak travel can be measured.";
         show("gp-status", summary);
-        toast(summary, notes.length ? "ok" : "info");
+        if (!bridgeFailed) {
+            toast(summary, notes.length ? "ok" : "info");
+        }
     });
 
-    byId("gp-cal-reset-sliders")?.addEventListener("click", () => {
+    byId("gp-cal-reset-sliders")?.addEventListener("click", async () => {
         cal.leftDeadzonePct = 6;
         cal.rightDeadzonePct = 6;
         cal.leftCenterX = 0;
@@ -999,13 +1202,31 @@ function createGamepadLab(invoke) {
         cal.antiDeadzonePct = 0;
         cal.debounceMs = 30;
         syncCalControls();
+        try { localStorage.removeItem(CAL_STORAGE_KEY); } catch { /* ignore */ }
+        if (vigemStatus?.active) {
+            try {
+                const st = await invoke("gamepad_vigem_update", { profile: buildCorrectionProfile() });
+                renderVigemStatus(st);
+                toast("Reset software correction values and updated active Virtual Bridge.", "info");
+                return;
+            } catch (err) {
+                toast(String(err), "warn");
+            }
+        }
         toast("Reset software correction values to defaults.", "info");
     });
 
     byId("gp-vigem-start")?.addEventListener("click", async () => {
+        if (resolvePhysicalXInputSlot() === null) {
+            const msg = "No physical XInput/Xbox controller detected for the Virtual Xbox 360 Bridge. For PlayStation/DirectInput controllers, use Write Windows Calibration or Steam Input.";
+            show("gp-vigem-msg", msg);
+            toast(msg, "warn");
+            return;
+        }
         try {
             const st = await invoke("gamepad_vigem_start", { profile: buildCorrectionProfile() });
             renderVigemStatus(st);
+            void pollXInputBackend(false);
             show("gp-status", st.message);
             toast(st.message, "ok");
         } catch (err) {
@@ -1063,6 +1284,7 @@ function createGamepadLab(invoke) {
     ];
 
     async function pushLiveRemapIfActive() {
+        saveCalProfile();
         if (!vigemStatus?.active) return;
         try {
             const st = await invoke("gamepad_vigem_update", { profile: buildCorrectionProfile() });
@@ -1318,6 +1540,8 @@ function createGamepadLab(invoke) {
         }
     });
 
+    loadCalProfile();
+    syncRemapCheckboxes();
     renderRemapGrid();
 
     byId("gp-win-cal-write")?.addEventListener("click", () => {
