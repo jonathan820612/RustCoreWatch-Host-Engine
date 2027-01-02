@@ -705,10 +705,10 @@ function createModulesHub(invoke, helpers) {
                         ? `${Math.floor(primary.estimatedMinutes / 60)}h ${primary.estimatedMinutes % 60}m`
                         : (primary?.status || "AC Mains");
                     kpiEl.replaceChildren(
-                        kpiCard("Power Source", snap.hasBattery ? `${snap.batteries.length} Battery` : "Desktop AC", primary?.status || "Wall Power"),
-                        kpiCard("Active Plan", snap.powerPlan || "—"),
-                        kpiCard("Battery Health", primary?.healthPercent != null ? `${primary.healthPercent}%` : "N/A", primary?.wearPercent != null ? `Wear: ${primary.wearPercent}%` : "No internal cell"),
-                        kpiCard("Charge / Runtime", primary?.chargePercent != null ? `${primary.chargePercent}%` : "100% AC", runtime)
+                        kpiChip("Power Source", snap.hasBattery ? `${snap.batteries.length} Battery (${primary?.status || "Active"})` : "Desktop AC", snap.hasBattery ? "ok" : ""),
+                        kpiChip("Active Plan", snap.powerPlan || "—"),
+                        kpiChip("Battery Health", primary?.healthPercent != null ? `${primary.healthPercent}%${primary.wearPercent != null ? ` (Wear ${primary.wearPercent}%)` : ""}` : "N/A", primary?.healthPercent != null && primary.healthPercent < 70 ? "warn" : ""),
+                        kpiChip("Charge / Runtime", primary?.chargePercent != null ? `${primary.chargePercent}% · ${runtime}` : "100% AC", (primary?.chargePercent ?? 100) <= 20 ? "crit" : "ok")
                     );
                 }
                 batGrid.replaceChildren();
@@ -752,11 +752,11 @@ function createModulesHub(invoke, helpers) {
                 const kpiEl = byId("battery-sleep-kpi");
                 if (kpiEl) {
                     kpiEl.replaceChildren(
-                        kpiCard("7-Day Sleep Cycles", String(sa.sleepCount7d ?? 0)),
-                        kpiCard("Last Wake Source", sa.lastWakeSummary || "—"),
-                        kpiCard("Wake-Armed Devices", String(sa.wakeArmedDevices?.length ?? 0)),
-                        kpiCard("Sleep Blockers", String(sa.activePowerRequests?.length ?? 0), (sa.activePowerRequests?.length ?? 0) > 0 ? "warn" : "ok"),
-                        kpiCard("Avg Standby Drain", sa.avgDrainPctPerHr != null ? `${sa.avgDrainPctPerHr}% / hr` : "N/A")
+                        kpiChip("7-Day Sleep Cycles", String(sa.sleepCount7d ?? 0)),
+                        kpiChip("Last Wake Source", sa.lastWakeSummary || "—"),
+                        kpiChip("Wake-Armed Devices", String(sa.wakeArmedDevices?.length ?? 0)),
+                        kpiChip("Sleep Blockers", String(sa.activePowerRequests?.length ?? 0), (sa.activePowerRequests?.length ?? 0) > 0 ? "warn" : "ok"),
+                        kpiChip("Avg Standby Drain", sa.avgDrainPctPerHr != null ? `${sa.avgDrainPctPerHr}% / hr` : "N/A")
                     );
                 }
                 const warnEl = byId("battery-sleep-warnings");
