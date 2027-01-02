@@ -73,7 +73,12 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 
 ---
 
-## What's New in `v2.4.6`
+## What's New in `v2.4.7`
+
+- **🕹️ Input & HID Lab — Weak Trigger Auto-Fix & ViGEmBus Bridge Reliability**: Fixed the ViGEmBus virtual slot detection race (`IOCTL_XUSB_GET_USER_INDEX` returning stale `0` during `xusb22.sys` startup), wired **Auto-Fill from Measured Drift & Peaks** to auto-start/update the 250 Hz Virtual Bridge, added live emerald-green/amber feedback across trigger bars, the virtual controller SVG, the button matrix, and the Auto-Fill button, fixed physical `sourceSlot` resolution & W3C Gamepad slot collisions, persisted calibration in `localStorage`, and clarified XInput vs. DirectInput registry calibration messaging.
+- **🔋 Battery & Power Fix**: Replaced undefined `kpiCard` calls with `kpiChip` in **Battery & Power** and **Sleep & Wake Drain Analysis** so telemetry KPIs render cleanly without errors.
+
+### Previous Highlights (`v2.4.6`)
 
 - **🕸️ CoreWatch LAN Mesh Fixes**: Fixed **Timed Shutdown** inputs losing focus every 3 seconds during background polling (now updates peer cards in place), added compact input sizing with `Enter`/`Escape` shortcuts, fixed the `appendMeshConsole` crash in **Push Update to All** fleet rollouts and empty-peer chat, and paused LAN Mesh polling when viewing other Homelab sub-tabs.
 - **🛡️ Streamer Mode Privacy Hardening**: Hardened boot-time host/domain/username capture, redacted local LAN domains (`*.home`/`*.local`/`*.lan`/`*.internal`) & phone numbers, masked **Wi-Fi Analyzer** SSIDs/BSSIDs, censored LAN Mesh chat & Phone Link SMS toasts synchronously, scrubbed tooltips, and locked/re-hid `[data-toggle-secret]` fields while Streamer Mode is active.
@@ -134,7 +139,7 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 > [!NOTE]
 > **🛡️ Anti-Cheat Safe by Design:** RustCoreWatch uses zero DLL injection, zero game memory hooks, and ETW-based Micro-HUD FPS (`Microsoft-Windows-DXGI`). See the **[Anti-Cheat Safety & Guardrails Wiki](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** for PawnIO vs. legacy WinRing0 and ViGEmBus guidance.
 
-For full changelogs (`v2.4.6` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Release-Notes)**.
+For full changelogs (`v2.4.7` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Release-Notes)**.
 
 ---
 
